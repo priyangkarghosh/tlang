@@ -239,6 +239,33 @@ _QUALIFIER_WORDS = frozenset({
     'volatile', 'restrict', 'precise', 'invariant',
 })
 
+# GLSL memory qualifiers: legal only on a buffer (SSBO) block member.
+_MEMORY_QUALIFIER_WORDS = frozenset({'readonly', 'writeonly', 'coherent', 'volatile', 'restrict'})
+
+# GLSL interpolation/auxiliary qualifiers: legal only on a varying (in/out) member.
+_INTERPOLATION_QUALIFIER_WORDS = frozenset({'flat', 'noperspective', 'smooth', 'centroid', 'sample', 'patch'})
+
+
+def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMember, module: str) -> None:
+    """Raise if `word` (already confirmed a recognised qualifier) is meaningless GLSL on
+    an interface of this `kind`. `EXTERN` is exempt -- it never becomes a block, so no GLSL
+    memory/interpolation placement rule applies to it."""
+    if kind is InterfaceKind.EXTERN:
+        return
+    loc = SourceLocation(module, member.line)
+    if word in _MEMORY_QUALIFIER_WORDS and kind is not InterfaceKind.BUFFER:
+        raise TlangAttributeError(
+            f"[{kind.value}] member '{member.name}': memory qualifier '{word}' is only legal "
+            f"on a [buffer] member -- GLSL rejects memory qualifiers on {kind.value}",
+            loc,
+        )
+    if word in _INTERPOLATION_QUALIFIER_WORDS and kind is InterfaceKind.BUFFER:
+        raise TlangAttributeError(
+            f"[buffer] member '{member.name}': interpolation qualifier '{word}' is only legal "
+            f"on a [varyings] member -- GLSL rejects interpolation qualifiers on a buffer block",
+            loc,
+        )
+
 
 def _match_brace(text: str, open_pos: int) -> int | None:
     """Index of the '}' matching the '{' at `open_pos`, or None if unbalanced."""
@@ -269,7 +296,7 @@ def _line_at(src: str, offset: int) -> int:
 
 
 def _parse_member_statement(
-    masked_stmt: str, stmt_offset: int, src: str, module: str, struct_name: str,
+    masked_stmt: str, stmt_offset: int, src: str, module: str, struct_name: str, kind: InterfaceKind,
     *, allow_default: bool = False,
 ) -> list[InterfaceMember]:
     """One struct body statement -> one or more members.
@@ -281,6 +308,8 @@ def _parse_member_statement(
     carrying a '= <expr>' the same way an unparseable declarator always has -- a struct
     member or a `[buffer]` shorthand has nowhere in GLSL to put a default, so silently
     dropping one would be a worse outcome than the syntax error it already was.
+
+    `kind` gates which recognised qualifiers are legal here -- see `_check_qualifier_kind`.
     """
     consumed = 0
     qualifiers: list[str] = []
@@ -316,14 +345,17 @@ def _parse_member_statement(
             )
 
         name_offset = part_offset + dm.start(1)
-        members.append(InterfaceMember(
+        member = InterfaceMember(
             type_name=type_name,
             name=src[name_offset:name_offset + len(dm.group(1))],
             array=dm.group(2) or '',
             qualifiers=tuple(qualifiers),
             line=_line_at(src, name_offset),
             default=(dm.group(3) or '').strip(),
-        ))
+        )
+        for word in member.qualifiers:
+            _check_qualifier_kind(word, kind, member, module)
+        members.append(member)
     return members
 
 
@@ -365,7 +397,7 @@ def parse_struct_at(
     for start, end in _split_top_level(body):
         stmt = body[start:end]
         if not stmt.strip(): continue
-        members.extend(_parse_member_statement(stmt, open_brace + 1 + start, src, module, name))
+        members.extend(_parse_member_statement(stmt, open_brace + 1 + start, src, module, name, kind))
 
     if not members:
         raise TlangSyntaxError(f"struct '{name}' declares no members", loc)
@@ -443,7 +475,7 @@ def parse_declarator_at(
         )
 
     members = _parse_member_statement(
-        stmt, start_offset, src, module, '<buffer declarator>', allow_default=allow_default,
+        stmt, start_offset, src, module, '<buffer declarator>', kind, allow_default=allow_default,
     )
     if len(members) != 1:
         found = ', '.join(f'{m.type_name} {m.name}{m.array}' for m in members)

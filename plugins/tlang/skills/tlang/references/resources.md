@@ -103,6 +103,29 @@ struct form for a genuinely multi-member block:
 struct ContactCounts { uint contactPairs; uint pairOverflowCount; };
 ```
 
+### Memory qualifiers on a `[buffer]` member
+
+GLSL's memory qualifiers — `readonly`, `writeonly`, `coherent`, `volatile`, `restrict` —
+are written directly on the member, before its type, on both the shorthand and the struct
+form:
+
+```glsl
+[buffer] coherent float pressurePartials[];   // shorthand -- one line or two
+
+[buffer(std430)]
+struct S { readonly coherent uint a; float b[]; };
+```
+
+Each is emitted on that member's own line inside the generated block, in the order
+written; the handle is unaffected — `[buffer] coherent float pressurePartials[];` still
+binds by `pressurePartials`, exactly as it would without the qualifier.
+
+These are rejected — a build-time `TlangAttributeError` naming the member, the qualifier
+and the source line — on a `[uniforms]` or `[varyings]` member, since GLSL only allows a
+memory qualifier on a buffer block member. The converse also holds: an interpolation or
+auxiliary qualifier (`flat`, `smooth`, `noperspective`, `centroid`, `sample`, `patch`) is
+rejected on a `[buffer]` member, since GLSL only allows those on a varying.
+
 ## `[extern]` — host-supplied constants
 
 Declares a constant the *host* (Python) supplies, instead of the GLSL preprocessor:

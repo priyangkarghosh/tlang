@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name written — GLSL forbids a block sharing its member's name, so tlang synthesises the
   block name and hides it. The struct form covers multi-member blocks; raw GLSL is
   unchanged.
+- A `[buffer]` member (shorthand or struct form) now accepts GLSL memory qualifiers —
+  `readonly`, `writeonly`, `coherent`, `volatile`, `restrict` — emitted on the member,
+  handle unchanged. Placing one on a `[uniforms]`/`[varyings]` member, or an interpolation/
+  auxiliary qualifier (`flat`, `smooth`, `noperspective`, `centroid`, `sample`, `patch`) on
+  a `[buffer]` member, is now a build-time error naming the member, the qualifier and the
+  source line, rather than a driver compile failure at a generated line.
 - Texture units, image units and atomic counters are now allocated and bound by name, the
   way SSBO and UBO blocks already were. Without this every sampler in an artifact defaults
   to unit 0 and silently collides. `bind_texture`/`bind_image`/`bind_counter` mirror
@@ -62,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   64-bit atomics on NVIDIA.
 
 ### Fixed
+- An error raised while parsing a `[varyings]`/`[uniforms]`/`[buffer]` struct or the
+  `[buffer]` single-declarator shorthand, when the attribute and its declaration sit on
+  separate physical lines, pointed at the wrong line — off by the declaration's offset
+  into the file, since the parser works on a line-1-relative rejoin of the source and the
+  error path (unlike the success path) never rebased it back.
 - A `(` or `)` in an attribute's argument list — a comment containing prose, typically —
   could hang the preprocessor indefinitely. `ATTR_PATTERN`'s recursion was ambiguous, so a
   failed match enumerated an exponential space: 16 characters before a lone `(` took 5.3s,

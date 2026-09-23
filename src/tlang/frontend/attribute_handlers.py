@@ -308,20 +308,34 @@ class AttributeHandlers:
         indices = sorted(i for i in ctx.src_map if i >= start)
         joined = ''.join(ctx.src_map[i].data for i in indices)
         is_struct = bool(re.match(r'\s*struct\b', mask_comments_and_strings(ctx.src_map[start].data)))
+        rebase = start - 1
 
-        if is_struct:
-            result = parse_struct_at(joined, 0, ctx.shader_name, kind, **opts)
-        elif kind is InterfaceKind.BUFFER:
-            # the single-declarator shorthand: `[buffer] vec2 name[];` in
-            # place of the struct form -- reuses the same member parser, so
-            # emission/the interface table/cross-module comparison need no
-            # further change
+        if not is_struct and kind is InterfaceKind.BUFFER:
+            # the single-declarator shorthand: `[buffer] vec2 name[];` in place of the
+            # struct form -- reuses the same member parser, so emission/the interface
+            # table/cross-module comparison need no further change. This location is
+            # already absolute, unlike `joined`'s below, so it's raised outside the
+            # rebasing `try` -- rebasing it again would overshoot the real line.
             AttributeHandlers._reject_unnamed_block(
                 ctx, ctx.src_map[start].data, SourceLocation(ctx.shader_name, start))
-            block_name = opts.pop('name', None)
-            result = parse_declarator_at(joined, 0, ctx.shader_name, kind, block_name=block_name, **opts)
-        else:
-            result = None
+
+        try:
+            if is_struct:
+                result = parse_struct_at(joined, 0, ctx.shader_name, kind, **opts)
+            elif kind is InterfaceKind.BUFFER:
+                block_name = opts.pop('name', None)
+                result = parse_declarator_at(joined, 0, ctx.shader_name, kind, block_name=block_name, **opts)
+            else:
+                result = None
+        except TlangError as exc:
+            # `joined` line 1 == real source line `start` -- a location raised from inside
+            # the parser is relative to `joined`, so it must be rebased the same way the
+            # success path below rebases `decl`/its members, or it points at the wrong
+            # physical line for any struct/declarator that isn't a single line long.
+            loc = exc.location
+            if loc is not None and loc.line is not None:
+                loc = SourceLocation(loc.module, loc.line + rebase)
+            raise type(exc)(exc.message, loc) from None
 
         if result is None:
             raise TlangAttributeError(
@@ -331,9 +345,8 @@ class AttributeHandlers:
             )
         decl, end_offset = result
 
-        # `joined` line 1 == real source line `start` -- rebase both decl
-        # and member line numbers back onto the real file
-        rebase = start - 1
+        # rebase both decl and member line numbers back onto the real file (see the
+        # matching rebase on the error path above)
         decl = replace(decl, line=decl.line + rebase, members=tuple(
             replace(m, line=m.line + rebase) for m in decl.members
         ))
