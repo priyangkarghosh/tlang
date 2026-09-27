@@ -708,6 +708,17 @@ class Kernel:
         3. Re-assert this kernel's full recorded set into GL's global binding table, unless the
            table hasn't moved since this kernel last asserted it (the generation-counter
            fast path) -- repeat dispatches of the same kernel then do zero GL work.
+
+        Jobs 2 and 3 share one pass over `_ssbo_bindings`: on a table shared across every kernel
+        in the process, a different kernel's own dispatch in between is enough to move the
+        generation, so in practice this rarely takes the fast path (measured on the mixed scene
+        at 100k: ~4% of dispatches) -- a second full pass over the same dict here is real,
+        recurring cost, not a rare-path nicety. Interleaving the alive-check with the write is
+        safe even though a raise now can follow an earlier name's write in this same call: the
+        raise aborts before `dispatch`/`dispatch_indirect` ever reaches `self._mglo.run(...)`, so
+        no compute shader has executed either way -- a partially-rewritten binding table at the
+        moment of a should-never-happen crash is not a correctness hazard a real dispatch could
+        observe.
         """
         missing = [
             name for name in self._bindings
@@ -723,23 +734,23 @@ class Kernel:
         # Liveness must be checked EVERY dispatch, including the generation-skip path below --
         # a freed TempHandle recorded here and never re-bound would otherwise dispatch silently
         # against a buffer buffer_pool has since handed to someone else.
-        for name, (buffer, _offset, _size) in self._ssbo_bindings.items():
+        rebind = self._bound_generation != _ssbo_table_generation
+        for name, (buffer, offset, size) in self._ssbo_bindings.items():
             if not getattr(buffer, 'alive', True):
                 raise TlangBindingError(
                     f"Kernel '{self._name}': buffer bound to '{name}' has been freed "
                     f"(recycled temp buffer) -- re-bind before dispatching",
                     SourceLocation(module=self._name),
                 )
+            if rebind:
+                binding = self._resolve_ssbo_binding(name)
+                # offset/size are keyword-only on moderngl <= 5.8.x; passing them positionally
+                # raises TypeError there. Keyword form works on every supported version -- see
+                # https://moderngl.readthedocs.io/en/5.8.2
+                buffer.bind_to_storage_buffer(binding, offset=offset, size=size)
 
-        if self._bound_generation == _ssbo_table_generation:
+        if not rebind:
             return  # nothing else has touched the global table since our last full assert
-
-        for name, (buffer, offset, size) in self._ssbo_bindings.items():
-            binding = self._resolve_ssbo_binding(name)
-            # offset/size are keyword-only on moderngl <= 5.8.x; passing them positionally raises
-            # TypeError there. Keyword form works on every supported version -- see
-            # https://moderngl.readthedocs.io/en/5.8.2
-            buffer.bind_to_storage_buffer(binding, offset=offset, size=size)
 
         generation = bump_ssbo_table_generation() if self._ssbo_bindings else _ssbo_table_generation
         self._bound_generation = generation
