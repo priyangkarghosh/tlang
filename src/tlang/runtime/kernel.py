@@ -18,8 +18,6 @@ from moderngl import (
 )
 from OpenGL.GL import (
     glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER,
-    glDispatchComputeIndirect, GL_DISPATCH_INDIRECT_BUFFER,
-    glBindBuffer, glUseProgram,
     glGetProgramiv, GL_COMPUTE_WORK_GROUP_SIZE,
     glGetIntegeri_v, GL_ATOMIC_COUNTER_BUFFER_BINDING,
 )
@@ -298,9 +296,14 @@ class Kernel:
         allow_unbound: frozenset[str] | set[str] = frozenset(),
     ) -> None:
         self._assert_ssbo_bindings(allow_unbound)
-        self._assert_texture_bindings(allow_unbound)
-        self._assert_image_bindings(allow_unbound)
-        self._assert_counter_bindings(allow_unbound)
+        # An artifact that declares none of these has an unconditionally-empty required set AND
+        # recorded set (bind_texture/bind_image/bind_counter each validate against the required
+        # set before recording anything), so the assert would do nothing observable -- skip the
+        # call itself rather than pay four Python calls' overhead on every one of ~1600
+        # dispatches a frame for the ~93% that need none of the three.
+        if self._texture_units: self._assert_texture_bindings(allow_unbound)
+        if self._image_units: self._assert_image_bindings(allow_unbound)
+        if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
         self._mglo.run(group_x, group_y, group_z)
         if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self.default_barrier_bits)
 
@@ -351,12 +354,13 @@ class Kernel:
         allow_unbound: frozenset[str] | set[str] = frozenset(),
     ) -> None:
         self._assert_ssbo_bindings(allow_unbound)
-        self._assert_texture_bindings(allow_unbound)
-        self._assert_image_bindings(allow_unbound)
-        self._assert_counter_bindings(allow_unbound)
-        glUseProgram(self.glo)
-        glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, buffer.glo)
-        glDispatchComputeIndirect(offset)
+        if self._texture_units: self._assert_texture_bindings(allow_unbound)
+        if self._image_units: self._assert_image_bindings(allow_unbound)
+        if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
+        # moderngl's own indirect entry point, not raw PyOpenGL: one C call doing
+        # glUseProgram + glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER) + glDispatchComputeIndirect,
+        # the same driver work `dispatch`'s `self._mglo.run(...)` does for a direct call.
+        self._mglo.run_indirect(buffer, offset)
         if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self.default_barrier_bits)
 
     def dispatch_timed(
