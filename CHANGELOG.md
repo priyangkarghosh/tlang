@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `BufferPool.persistent_names()` returns the persistent buffers' names in registration
+  order, without pinned buffers or tagged temporaries.
 - `printf(...)` from inside shader code, streaming to the shader's stdout. The format
   string never reaches GLSL — tlang lifts it out at build time, so a specifier/argument
   mismatch fails the *build*, and each argument is cast at the call site per its

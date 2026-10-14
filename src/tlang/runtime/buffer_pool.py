@@ -165,6 +165,10 @@ class BufferPool(Mapping[str, Buffer]):
     def __len__(self) -> int:
         return len(self._persistent) + len(self._pinned) + len(self._tags)
 
+    def persistent_names(self) -> tuple[str, ...]:
+        """The persistent buffers' names, in registration order: no pinned buffer or tagged temp."""
+        return tuple(self._persistent)
+
     def _claim_name(self, name: str, kind: str) -> None:
         """Raise if `name` is already live anywhere else in the shared namespace. `kind` is what
         the CALLER is about to register ('persistent buffer', 'pinned buffer', or 'tagged temp'),
