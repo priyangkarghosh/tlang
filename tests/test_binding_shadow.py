@@ -11,7 +11,10 @@ import struct
 
 import moderngl
 import pytest
-from OpenGL.GL import GL_SHADER_STORAGE_BUFFER_BINDING, glBindBufferRange, GL_SHADER_STORAGE_BUFFER, glGetIntegeri_v
+from OpenGL.GL import (
+    GL_SHADER_STORAGE_BUFFER_BINDING, GL_SHADER_STORAGE_BUFFER_SIZE, GL_SHADER_STORAGE_BUFFER,
+    glBindBufferRange, glGetInteger64i_v, glGetIntegeri_v,
+)
 
 import tlang
 from tlang.errors import TlangBindingError
@@ -77,7 +80,7 @@ def _gl_bound(index) -> int:
 def test_shadow_hit_skips_binds_another_kernel_already_made(gl_ctx, shader, counter):
     a, b = shader.get_kernel('cs_a'), shader.get_kernel('cs_b')
     assert a.bindings['Shared'] == b.bindings['Shared']
-    buf = gl_ctx.buffer(reserve=8)
+    buf = gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', buf)
     b.bind_ssbo('Shared', buf)
 
@@ -93,7 +96,7 @@ def test_shadow_hit_skips_binds_another_kernel_already_made(gl_ctx, shader, coun
 def test_shadow_miss_when_another_kernel_overwrote_the_index(gl_ctx, shader, counter):
     a, other = shader.get_kernel('cs_a'), shader.get_kernel('cs_other')
     assert a.bindings['Shared'] == other.bindings['Other']
-    buf_a, buf_o = gl_ctx.buffer(reserve=8), gl_ctx.buffer(reserve=8)
+    buf_a, buf_o = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', buf_a)
     other.bind_ssbo('Other', buf_o)
 
@@ -108,7 +111,7 @@ def test_shadow_miss_when_another_kernel_overwrote_the_index(gl_ctx, shader, cou
 def test_invalidate_bindings_after_a_raw_rebind(gl_ctx, shader, counter):
     a = shader.get_kernel('cs_a')
     index = a.bindings['Shared']
-    buf, intruder = gl_ctx.buffer(reserve=8), gl_ctx.buffer(reserve=8)
+    buf, intruder = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', buf)
     a.dispatch(1, 1, 1)
     assert len(counter) == 1
@@ -126,7 +129,7 @@ def test_bump_generation_after_a_raw_rebind_also_invalidates(gl_ctx, shader, cou
 
     a = shader.get_kernel('cs_a')
     index = a.bindings['Shared']
-    buf, intruder = gl_ctx.buffer(reserve=8), gl_ctx.buffer(reserve=8)
+    buf, intruder = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', buf)
     a.dispatch(1, 1, 1)
 
@@ -138,7 +141,7 @@ def test_bump_generation_after_a_raw_rebind_also_invalidates(gl_ctx, shader, cou
 
 def test_released_buffer_whose_gl_name_is_reused_with_another_size(gl_ctx, shader):
     a = shader.get_kernel('cs_a')
-    first = gl_ctx.buffer(reserve=8)
+    first = gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', first)
     a.dispatch(1, 1, 1)
     name = first.glo
@@ -170,15 +173,37 @@ def test_pool_trim_then_new_temp_of_another_size(gl_ctx, shader):
     assert _words(h2, 1) == (111,)
 
 
-def test_resized_buffer_is_rebound(gl_ctx, shader, counter):
-    a = shader.get_kernel('cs_a')
-    buf = gl_ctx.buffer(reserve=8)
+def _gl_bound_size(index) -> int:
+    slot = (ctypes.c_int64 * 1)()
+    glGetInteger64i_v(GL_SHADER_STORAGE_BUFFER_SIZE, index, slot)
+    return slot[0]
+
+
+def test_resized_buffer_is_rebound_once_the_table_has_moved(gl_ctx, shader, counter):
+    a, other = shader.get_kernel('cs_a'), shader.get_kernel('cs_other')
+    buf, buf_o = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', buf)
+    other.bind_ssbo('Other', buf_o)
+    index = a.bindings['Shared']
     a.dispatch(1, 1, 1)
+    assert _gl_bound_size(index) == 8
+
     buf.orphan(64)
-    a.bind_ssbo('Shared', buf)
+    other.dispatch(1, 1, 1)   # moves the table, so a's next dispatch re-asserts
     a.dispatch(1, 1, 1)
-    assert len(counter) == 2
+    assert _gl_bound(index) == buf.glo
+    assert _gl_bound_size(index) == 64
+
+
+def test_unchanged_buffer_is_not_rebound_after_the_table_moved(gl_ctx, shader, counter):
+    a, b = shader.get_kernel('cs_a'), shader.get_kernel('cs_b')
+    buf = gl_ctx.buffer(bytes(8))
+    a.bind_ssbo('Shared', buf)
+    b.bind_ssbo('Shared', buf)
+    a.dispatch(1, 1, 1)
+    b.dispatch(1, 1, 1)
+    a.dispatch(1, 1, 1)
+    assert len(counter) == 1
 
 
 def test_freed_temp_raises_on_every_kernel_holding_it(gl_ctx, shader):
@@ -218,26 +243,29 @@ def test_freed_temp_raises_even_when_the_table_already_holds_it(gl_ctx, shader, 
 
 def test_required_block_unbound_still_raises_when_another_kernel_filled_the_index(gl_ctx, shader):
     a, pair = shader.get_kernel('cs_a'), shader.get_kernel('cs_pair')
-    buf = gl_ctx.buffer(reserve=8)
+    buf = gl_ctx.buffer(bytes(8))
     a.bind_ssbo('Shared', buf)
     a.dispatch(1, 1, 1)
-    pair.bind_ssbo('Other', gl_ctx.buffer(reserve=8))
+    pair.bind_ssbo('Other', gl_ctx.buffer(bytes(8)))
     with pytest.raises(TlangBindingError, match='Second'):
         pair.dispatch(1, 1, 1)
 
 
 def test_two_kernels_sharing_indices_with_different_buffers_never_cross_wire(gl_ctx, shader):
     a, other, pair = shader.get_kernel('cs_a'), shader.get_kernel('cs_other'), shader.get_kernel('cs_pair')
-    buf_a, buf_o, buf_p1, buf_p2 = (gl_ctx.buffer(reserve=8) for _ in range(4))
+    buf_a, buf_o, buf_p1, buf_p2 = (gl_ctx.buffer(bytes(8)) for _ in range(4))
     a.bind_ssbo('Shared', buf_a)
     other.bind_ssbo('Other', buf_o)
     pair.bind_ssbos(Other=buf_p1, Second=buf_p2)
 
     for _ in range(5):
         a.dispatch(1, 1, 1)
-        pair.dispatch(1, 1, 1)
-        other.dispatch(1, 1, 1)
         assert _gl_bound(a.bindings['Shared']) == buf_a.glo
+        pair.dispatch(1, 1, 1)
+        assert _gl_bound(pair.bindings['Other']) == buf_p1.glo
+        assert _gl_bound(pair.bindings['Second']) == buf_p2.glo
+        other.dispatch(1, 1, 1)
+        assert _gl_bound(other.bindings['Other']) == buf_o.glo
     assert _words(buf_a, 1) == (111,)
     assert _words(buf_o, 1) == (333,)
     assert _words(buf_p1, 2) == (0, 444)
