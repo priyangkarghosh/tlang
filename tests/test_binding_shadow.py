@@ -358,7 +358,7 @@ def test_pool_release_of_a_bound_buffer_is_seen_by_a_kernel_on_the_fast_path(gl_
 def test_raw_release_of_a_buffer_the_shadow_holds_is_not_dispatched_silently(gl_ctx, rel_kernels):
     kx, ky = rel_kernels
     bx, by = gl_ctx.buffer(bytes(16)), gl_ctx.buffer(bytes(16))
-    kx.bind_ssbo('RelX', bx)
+    kx.bind_ssbo('RelX', bx, 0, 16)
     ky.bind_ssbo('RelY', by)
     kx.dispatch(1, 1, 1)
     ky.dispatch(1, 1, 1)   # moves the table; the shadow still holds bx at index 0
