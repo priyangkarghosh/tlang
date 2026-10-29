@@ -22,8 +22,8 @@ from tlang.errors import TlangBindingError
 pytestmark = pytest.mark.gl
 
 SRC = '''\
-layout(std430) buffer Shared { uint shared_data[]; };
-layout(std430) buffer Other { uint other_data[]; };
+layout(std430, binding = 0) buffer Shared { uint shared_data[]; };
+layout(std430, binding = 0) buffer Other { uint other_data[]; };
 layout(std430) buffer Second { uint second_data[]; };
 
 [shader('compute')]

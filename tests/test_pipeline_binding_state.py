@@ -9,9 +9,9 @@
 #                at, mirroring Kernel's dispatch-time asserts exactly.
 #
 #                XWIRE_SRC declares a [program(...)] and an unrelated compute kernel whose
-#                single SSBO blocks have different names but, since binding allocation restarts
-#                at 0 for every artifact, land at the SAME numeric GL binding -- the exact
-#                precondition test_kernel_binding_state.py uses for the Kernel side of this bug.
+#                single SSBO blocks have different names but are both pinned to binding 0, so they
+#                land at the SAME numeric GL binding -- the exact precondition
+#                test_kernel_binding_state.py uses for the Kernel side of this bug.
 # -------------------------------------------------------------
 
 import struct
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.gl
 
 
 XWIRE_SRC = '''\
-layout(std430) buffer PipelineColor { vec4 color; };
+layout(std430, binding = 0) buffer PipelineColor { vec4 color; };
 
 [program('draw', vert='vs_main', frag='fs_main')]
 
@@ -45,7 +45,7 @@ void fs_main() {
     fragColor = color;
 }
 
-layout(std430) buffer KernelJunk { vec4 junk; };
+layout(std430, binding = 0) buffer KernelJunk { vec4 junk; };
 
 [shader('compute')]
 [numthreads(1, 1, 1)]
@@ -87,8 +87,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
 
 def test_pipeline_render_reasserts_after_intervening_kernel_dispatch(gl_ctx, make_shader_dir):
     """The headline reproduction. PipelineColor (draw's only SSBO) and KernelJunk (cs_clobber's
-    only SSBO) are different names that both land at GL binding 0, since each artifact's
-    BindingRegistry starts numbering at 0 independently. Binding the pipeline, dispatching the
+    only SSBO) are different names pinned to GL binding 0. Binding the pipeline, dispatching the
     kernel, then calling pipeline.render(...) must still draw with the PIPELINE's buffer -- if
     render() skipped the re-assert, this would read cs_clobber's last-written contents instead."""
     shader = _build(gl_ctx, make_shader_dir, 'xwire_pipeline', XWIRE_SRC)

@@ -184,8 +184,11 @@ Allocation happens **per compiled artifact**, after dead-code elimination:
 2. `Shader._build` assembles an entry point's source, then runs
    `remove_unused_buffers` on it.
 3. `BindingRegistry.allocate_artifact` reserves explicit `layout(binding = N)` pins
-   first, then assigns remaining live blocks to the lowest free index in preference-rank
-   order.
+   first, then gives each remaining live SSBO block a context-wide index from its
+   preference rank, so one name sits on one index in every artifact. Ranks past the
+   binding-index ceiling share the top indices counting down; a name whose index is
+   already taken in the artifact takes the lowest free one. Uniform blocks take the lowest
+   free index in preference-rank order.
 4. After linking, `verify_link` reflects the program's storage blocks and asserts the
    map matches what tlang intended.
 
