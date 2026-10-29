@@ -270,3 +270,113 @@ def test_two_kernels_sharing_indices_with_different_buffers_never_cross_wire(gl_
     assert _words(buf_o, 1) == (333,)
     assert _words(buf_p1, 2) == (0, 444)
     assert _words(buf_p2, 1) == (555,)
+
+
+WRAP_SRC = '''layout(std430) buffer WrapP { uint wrap_p[]; };
+layout(std430) buffer WrapQ { uint wrap_q[]; };
+layout(std430) buffer WrapR { uint wrap_r[]; };
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_q() { wrap_q[0] = 11u; }
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_r() { wrap_r[0] = 22u; }
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_qr() { wrap_q[1] = 33u; wrap_r[1] = 44u; }
+'''
+
+
+def test_indices_shared_through_wrap_and_clash_never_cross_wire(gl_ctx, make_shader_dir, monkeypatch):
+    monkeypatch.setitem(gl_ctx.info, 'GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS', 2)
+    d = make_shader_dir({'wrapgl.tlang': WRAP_SRC})
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    s = sm.get_shader('wrapgl')
+    assert s is not None
+    q, r, qr = s.get_kernel('cs_q'), s.get_kernel('cs_r'), s.get_kernel('cs_qr')
+
+    # ranks tie-break by name: WrapP 0, WrapQ 1, WrapR 2 -> R wraps onto Q's index 1
+    assert q.bindings['WrapQ'] == r.bindings['WrapR'] == 1
+    # together, R's wrapped index is taken, so it falls back to the lowest free one
+    assert qr.bindings['WrapQ'] == 1 and qr.bindings['WrapR'] == 0
+
+    buf_q, buf_r, buf_a, buf_b = (gl_ctx.buffer(bytes(8)) for _ in range(4))
+    q.bind_ssbo('WrapQ', buf_q)
+    r.bind_ssbo('WrapR', buf_r)
+    qr.bind_ssbos(WrapQ=buf_a, WrapR=buf_b)
+    for _ in range(4):
+        q.dispatch(1, 1, 1)
+        assert _gl_bound(1) == buf_q.glo
+        r.dispatch(1, 1, 1)
+        assert _gl_bound(1) == buf_r.glo
+        qr.dispatch(1, 1, 1)
+        assert _gl_bound(1) == buf_a.glo and _gl_bound(0) == buf_b.glo
+    assert _words(buf_q, 1) == (11,)
+    assert _words(buf_r, 1) == (22,)
+    assert _words(buf_a, 2) == (0, 33)
+    assert _words(buf_b, 2) == (0, 44)
+
+
+REL_SRC = '''layout(std430, binding = 0) buffer RelX { uint rel_x[]; };
+layout(std430, binding = 1) buffer RelY { uint rel_y[]; };
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_x() { rel_x[0] = 5u; }
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_y() { rel_y[0] = 6u; }
+'''
+
+
+@pytest.fixture
+def rel_kernels(gl_ctx, make_shader_dir):
+    d = make_shader_dir({'rel.tlang': REL_SRC})
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    s = sm.get_shader('rel')
+    assert s is not None
+    return s.get_kernel('cs_x'), s.get_kernel('cs_y')
+
+
+def test_pool_release_of_a_bound_buffer_is_seen_by_a_kernel_on_the_fast_path(gl_ctx, rel_kernels):
+    kx, _ = rel_kernels
+    pool = tlang.BufferPool(gl_ctx)
+    buf = pool.persistent_buffer('rel_buf', size=16)
+    kx.bind_ssbo('RelX', buf)
+    kx.dispatch(1, 1, 1)
+    kx.dispatch(1, 1, 1)
+
+    pool.clear()
+    with pytest.raises(Exception):
+        kx.dispatch(1, 1, 1)
+
+
+def test_raw_release_of_a_buffer_the_shadow_holds_is_not_dispatched_silently(gl_ctx, rel_kernels):
+    kx, ky = rel_kernels
+    bx, by = gl_ctx.buffer(bytes(16)), gl_ctx.buffer(bytes(16))
+    kx.bind_ssbo('RelX', bx)
+    ky.bind_ssbo('RelY', by)
+    kx.dispatch(1, 1, 1)
+    ky.dispatch(1, 1, 1)   # moves the table; the shadow still holds bx at index 0
+
+    bx.release()
+    with pytest.raises(Exception):
+        kx.dispatch(1, 1, 1)
+
+
+def test_size_minus_one_with_an_offset_records_the_bound_range(gl_ctx, shader):
+    from OpenGL.GL import GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, glGetIntegerv
+    from tlang.runtime.binding_shadow import shadow_for
+
+    align = int(glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT))
+    a = shader.get_kernel('cs_a')
+    buf = gl_ctx.buffer(bytes(4 * align))
+    a.bind_ssbo('Shared', buf, offset=align)
+    a.dispatch(1, 1, 1)
+    index = a.bindings['Shared']
+    assert _gl_bound_size(index) == 3 * align
+    assert shadow_for(gl_ctx).slots[index][2] == 3 * align

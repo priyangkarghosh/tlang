@@ -8,12 +8,12 @@
 #                a superset dict by name, and a freed/recycled temp buffer is caught rather
 #                than silently dispatched against.
 #
-#                All tests share one module (see `xwire_shader`, module-scoped) declaring two
-#                kernels with DIFFERENT SSBO sets so their per-artifact binding indices
-#                overlap numerically -- the exact precondition for the T12 cross-wiring bug
-#                (binding through kernel A's object, then dispatching kernel B, silently runs
-#                B against A's buffer contents at the same GL index) this mechanism exists to
-#                close.
+#                The XWIRE_SRC module declares two kernels with DIFFERENT SSBO sets whose blocks
+#                are pinned so that BufOne and BufTwo share one binding index -- the exact
+#                precondition for the T12 cross-wiring bug (binding through kernel A's object,
+#                then dispatching kernel B, silently runs B against A's buffer contents at
+#                the same GL index) this mechanism exists to close. The cross-wiring test
+#                asserts the shared index so the precondition cannot be lost silently.
 # -------------------------------------------------------------
 
 import struct
@@ -26,9 +26,9 @@ pytestmark = pytest.mark.gl
 
 
 XWIRE_SRC = '''\
-layout(std430) buffer BufOne { uint one_data[]; };
-layout(std430) buffer BufTwo { uint two_data[]; };
-layout(std430) buffer BufThree { uint three_data[]; };
+layout(std430, binding = 0) buffer BufOne { uint one_data[]; };
+layout(std430, binding = 0) buffer BufTwo { uint two_data[]; };
+layout(std430, binding = 1) buffer BufThree { uint three_data[]; };
 
 [shader('compute')]
 [numthreads(1, 1, 1)]
@@ -83,6 +83,7 @@ def test_cross_wiring_two_kernels_different_buffer_sets_dispatch_correctly(gl_ct
 
     assert set(kernel_one.bindings) == {'BufOne'}
     assert set(kernel_two.bindings) == {'BufTwo', 'BufThree'}
+    assert kernel_one.bindings['BufOne'] == kernel_two.bindings['BufTwo']
 
     buf_one = gl_ctx.buffer(reserve=4)
     buf_two = gl_ctx.buffer(reserve=4)

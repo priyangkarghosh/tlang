@@ -259,8 +259,9 @@ class BindingRegistry():
         """Assign bindings for every live `keyword` block across `stage_sources`, from one pool.
 
         Explicit `layout(binding = N)` pins are honoured first and never moved; the rest are
-        auto-assigned (SSBO blocks: to a rank-derived index shared by every artifact, see below). Raises `TlangBindingError`
-        for the same conditions `allocate_artifact` documents, scoped to this one pool.
+        auto-assigned (SSBO blocks: to a rank-derived index shared by every artifact, see
+        below). Raises `TlangBindingError` for the same conditions `allocate_artifact`
+        documents, scoped to this one pool.
         """
         pattern = BLOCK_PATTERN[keyword]
         noun = BLOCK_NOUN[keyword]

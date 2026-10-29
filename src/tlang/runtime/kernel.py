@@ -23,7 +23,7 @@ from OpenGL.GL import (
 )
 
 from tlang.errors import SourceLocation, TlangBindingError
-from tlang.runtime.binding_shadow import death_epoch, forget_all, shadow_for
+from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
 
 logger = logging.getLogger(__name__)
@@ -59,8 +59,14 @@ def invalidate_bindings(ctx=None) -> None:
     """Forget what tlang believes GL's SSBO binding table holds (for `ctx`, or every context).
 
     Call after any code outside tlang has written the table (raw `glBindBufferRange`/
-    `glBindBuffersRange`, `bind_to_storage_buffer`); the next dispatch of every kernel then
-    rewrites its bindings. Also moves the generation so no kernel takes its fast path.
+    `glBindBuffersRange`, `bind_to_storage_buffer`), or has changed a bound buffer behind
+    tlang's back (`Buffer.orphan(new_size)`, which changes the bound range). The next dispatch
+    of every kernel then rewrites its bindings. Also moves the generation so no kernel takes
+    its fast path.
+
+    A raw `Buffer.release()` of a bound buffer is detected when the table has moved (the
+    dispatch then raises as moderngl does); a kernel whose table has not moved since its last
+    assert still takes the fast path, so call this after such a release too.
     """
     forget_all(ctx)
     bump_ssbo_table_generation()
@@ -768,20 +774,23 @@ class Kernel:
         shadow = self._shadow
         slots = shadow.slots
         if shadow.gen != _ssbo_table_generation: slots.clear()
-        for buffer, offset, size, index, raw in self._ssbo_bindings.values():
-            extent = size if size >= 0 else raw.size
-            cur = slots.get(index)
-            if cur is None or cur[0] is not raw or cur[1] != offset or cur[2] != extent:
+        wrote = False
+        try:
+            for buffer, offset, size, index, raw in self._ssbo_bindings.values():
+                extent = (size if size >= 0 else raw.size - offset)
+                cur = slots.get(index)
+                if cur is not None and cur[0] is raw and cur[1] == offset and cur[2] == extent:
+                    if not is_released(raw): continue
+                    del slots[index]
                 # offset/size are keyword-only on moderngl <= 5.8.x; passing them positionally
                 # raises TypeError there. Keyword form works on every supported version -- see
                 # https://moderngl.readthedocs.io/en/5.8.2
+                wrote = True
                 buffer.bind_to_storage_buffer(index, offset=offset, size=size)
                 slots[index] = (raw, offset, extent)
-
-        if self._ssbo_bindings:
-            shadow.gen = self._bound_generation = bump_ssbo_table_generation()
-        else:
-            self._bound_generation = _ssbo_table_generation
+        finally:
+            if wrote: shadow.gen = self._bound_generation = bump_ssbo_table_generation()
+        if not wrote: self._bound_generation = _ssbo_table_generation
 
     def _resolve_texture_unit(self, name: str) -> int:
         """Resolve `name`'s GL texture unit from the static canon (`self._texture_units`,

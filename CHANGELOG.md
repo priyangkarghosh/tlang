@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `tlang.invalidate_bindings(ctx=None)`: tell tlang that code outside it wrote GL's SSBO
+  binding table or resized a bound buffer, so every kernel rewrites its bindings.
 - `BufferPool.persistent_names()` returns the persistent buffers' names in registration
   order, without pinned buffers or tagged temporaries.
 - `printf(...)` from inside shader code, streaming to the shader's stdout. The format
@@ -53,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Shader.ok`/`.failures`, `ShaderManager.failures`, and `__version__`/`build_info()`.
 
 ### Changed
+- SSBO binding indices are derived from a block name's usage rank, so one name sits on one
+  index in every artifact (an explicit `binding = N` is still honoured). Dispatch writes only
+  the indices GL does not already hold, and a buffer released through tlang invalidates the
+  fast path.
 - `[resourceblock(...)]` is now `[glsl(...)]` — it means "stop preprocessing, this is raw
   GLSL". `resourceblock` remains as an alias, so no shader needs editing.
 - A declaration may share its attribute's line: `[varyings] struct VertexOut { ... };`.
