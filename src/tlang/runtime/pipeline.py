@@ -19,6 +19,8 @@ from OpenGL.GL import (
 )
 
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime.binding_shadow import shadow_for
+from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.kernel import (
     bump_counter_table_generation, bump_image_table_generation, bump_ssbo_table_generation,
     bump_texture_table_generation, counter_table_generation, image_table_generation,
@@ -214,10 +216,14 @@ class Pipeline:
         """
         binding = self._resolve_ssbo_binding(buffer_name)
         # offset/size are keyword-only on moderngl <= 5.8.x; positional args raise TypeError there.
+        shadow = shadow_for(self._ctx)
+        if shadow.gen != ssbo_table_generation(): shadow.slots.clear()
         buffer.bind_to_storage_buffer(binding, offset=offset, size=size)
+        raw = buffer._buffer if type(buffer) is TempHandle else buffer
+        shadow.slots[binding] = (raw, offset, size if size >= 0 else raw.size)
         self._ssbo_bindings[buffer_name] = (buffer, offset, size)
         was_current = self._bound_generation == ssbo_table_generation()
-        generation = bump_ssbo_table_generation()
+        shadow.gen = generation = bump_ssbo_table_generation()
         self._bound_generation = generation if was_current else -1
 
     def bind(self, **explicit: Buffer | tuple[Buffer, int, int]) -> None:
@@ -400,11 +406,22 @@ class Pipeline:
         if self._bound_generation == ssbo_table_generation():
             return  # nothing else has touched the global table since our last full assert
 
+        shadow = shadow_for(self._ctx)
+        slots = shadow.slots
+        if shadow.gen != ssbo_table_generation(): slots.clear()
         for name, (buffer, offset, size) in self._ssbo_bindings.items():
             binding = self._resolve_ssbo_binding(name)
-            buffer.bind_to_storage_buffer(binding, offset=offset, size=size)
+            raw = buffer._buffer if type(buffer) is TempHandle else buffer
+            extent = size if size >= 0 else raw.size
+            cur = slots.get(binding)
+            if cur is None or cur[0] is not raw or cur[1] != offset or cur[2] != extent:
+                buffer.bind_to_storage_buffer(binding, offset=offset, size=size)
+                slots[binding] = (raw, offset, extent)
 
-        self._bound_generation = bump_ssbo_table_generation() if self._ssbo_bindings else ssbo_table_generation()
+        if self._ssbo_bindings:
+            shadow.gen = self._bound_generation = bump_ssbo_table_generation()
+        else:
+            self._bound_generation = ssbo_table_generation()
 
     def _assert_texture_bindings(self) -> None:
         """Texture-unit counterpart of `_assert_ssbo_bindings` -- same jobs, same

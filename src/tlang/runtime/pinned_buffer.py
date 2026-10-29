@@ -26,6 +26,7 @@ from OpenGL.GL import (
 from OpenGL.GL.ARB.buffer_storage import glBufferStorage
 
 from tlang.errors import TlangError
+from tlang.runtime.binding_shadow import forget_buffer
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +219,7 @@ class PinnedBuffer:
         """
         if self._released: return
         self._released = True
+        forget_buffer(self)
         if self._fence is not None:
             glDeleteSync(self._fence)
             self._fence = None
@@ -299,6 +301,7 @@ class PinnedBufferFallback:
         self._buf.write(data, offset)
 
     def release(self) -> None:
+        forget_buffer(self)
         self._buf.release()
 
     def __repr__(self) -> str:
