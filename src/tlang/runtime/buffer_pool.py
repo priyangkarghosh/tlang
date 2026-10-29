@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from moderngl import Buffer, Context
 
 from tlang.errors import TlangError
+from tlang.runtime.binding_shadow import death_epoch, forget_buffer
 from tlang.runtime.pinned_buffer import PinnedBuffer, PinnedBufferFallback, create_pinned_buffer
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,11 @@ def clear_buffer(buffer: Buffer, pattern: bytes | None = None, *, size: int = -1
     just another command in the GL stream and orphaning would only force a needless reallocation.
     """
     buffer.clear(size=size, offset=offset, chunk=pattern)
+
+
+def _release(buf) -> None:
+    forget_buffer(buf)
+    buf.release()
 
 
 @dataclass(slots=True, frozen=True)
@@ -66,6 +72,7 @@ class TempHandle:
     def _kill(self) -> Buffer:
         if not self._alive: raise TlangError("Buffer handle already freed (double free)")
         self._alive = False
+        death_epoch[0] += 1
         return self._buffer
 
     @property
@@ -373,7 +380,7 @@ class BufferPool(Mapping[str, Buffer]):
         """
         released = self._bytes_pooled
         for bucket in self._free.values():
-            for buf in bucket: buf.release()
+            for buf in bucket: _release(buf)
         self._free.clear()
         self._bytes_pooled = 0
         if released: logger.info(f"Trimmed {released} bytes of idle pooled buffers")
@@ -388,13 +395,13 @@ class BufferPool(Mapping[str, Buffer]):
         if self._checked_out:
             logger.warning(f"Clearing BufferPool with {len(self._checked_out)} buffer(s) still checked out")
 
-        for buf in self._persistent.values(): buf.release()
+        for buf in self._persistent.values(): _release(buf)
         for buf in self._pinned.values(): buf.release()
         for buf in self._pinned_untagged: buf.release()
         for bucket in self._free.values():
-            for buf in bucket: buf.release()
+            for buf in bucket: _release(buf)
         for handle in list(self._checked_out.values()):
-            handle._kill().release()
+            _release(handle._kill())
 
         self._persistent.clear()
         self._pinned.clear()

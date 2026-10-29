@@ -23,6 +23,8 @@ from OpenGL.GL import (
 )
 
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
+from tlang.runtime.buffer_pool import TempHandle
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,23 @@ def bump_ssbo_table_generation() -> int:
     global _ssbo_table_generation
     _ssbo_table_generation += 1
     return _ssbo_table_generation
+
+
+def invalidate_bindings(ctx=None) -> None:
+    """Forget what tlang believes GL's SSBO binding table holds (for `ctx`, or every context).
+
+    Call after any code outside tlang has written the table (raw `glBindBufferRange`/
+    `glBindBuffersRange`, `bind_to_storage_buffer`), or has changed a bound buffer behind
+    tlang's back (`Buffer.orphan(new_size)`, which changes the bound range). The next dispatch
+    of every kernel then rewrites its bindings. Also moves the generation so no kernel takes
+    its fast path.
+
+    A raw `Buffer.release()` of a bound buffer is detected when the table has moved (the
+    dispatch then raises as moderngl does); a kernel whose table has not moved since its last
+    assert still takes the fast path, so call this after such a release too.
+    """
+    forget_all(ctx)
+    bump_ssbo_table_generation()
 
 
 def ssbo_table_generation() -> int:
@@ -122,7 +141,7 @@ def counter_table_generation() -> int:
 class Kernel:
     __slots__ = (
         '_ctx', '_name', '_mglo', '_uniform_cache', '_binding_cache', '_bindings', '_ubo_cache',
-        '_ssbo_bindings', '_bound_generation', '_buffer_source',
+        '_ssbo_bindings', '_bound_generation', '_buffer_source', '_shadow', '_mortal', '_death_seen',
         '_texture_units', '_image_units', '_texture_bindings', '_image_bindings',
         '_bound_texture_generation', '_bound_image_generation',
         '_atomic_counters', '_counter_bindings', '_bound_counter_generation',
@@ -156,7 +175,14 @@ class Kernel:
         # name -> (buffer, offset, size) recorded by `bind_ssbo`/`bind_ssbos`/`bind`, NOT yet
         # written to GL. Asserted into the real binding table at the top of every dispatch entry
         # point -- see `_assert_ssbo_bindings`.
-        self._ssbo_bindings: dict[str, tuple[Buffer, int, int]] = {}
+        # name -> (buffer, offset, size, binding index, raw buffer): the index is resolved at
+        # record time, and `raw` is the buffer object GL actually sees (a TempHandle's inner one).
+        self._ssbo_bindings: dict[str, tuple[Buffer, int, int, int, Buffer]] = {}
+        self._shadow = shadow_for(ctx)
+        # name -> TempHandle among the records; only these can die between dispatches.
+        self._mortal: dict[str, TempHandle] = {}
+        # `death_epoch` as of the last liveness check of `_mortal`; -1 forces a check.
+        self._death_seen: int = -1
         # `_ssbo_table_generation` as of this kernel's last full assert; -1 means "never
         # asserted", which always forces a rebind on the first dispatch.
         self._bound_generation: int = -1
@@ -433,12 +459,19 @@ class Kernel:
         is a no-op: it does not touch `_ssbo_bindings` or force a re-assert. A caller re-binding
         the same buffer every dispatch of a loop pays only the validation and the dict lookup.
         """
-        self._resolve_ssbo_binding(buffer_name)  # validate now; raises TlangBindingError on typo
+        index = self._resolve_ssbo_binding(buffer_name)  # raises TlangBindingError on typo
         prev = self._ssbo_bindings.get(buffer_name)
         if prev is not None and prev[0] is buffer and prev[1] == offset and prev[2] == size:
             return  # record unchanged -- leave _bound_generation alone, the fast path in
             # `_assert_ssbo_bindings` still applies on this kernel's next dispatch
-        self._ssbo_bindings[buffer_name] = (buffer, offset, size)
+        if type(buffer) is TempHandle:
+            raw = buffer._buffer
+            self._mortal[buffer_name] = buffer
+            self._death_seen = -1
+        else:
+            raw = buffer
+            self._mortal.pop(buffer_name, None)
+        self._ssbo_bindings[buffer_name] = (buffer, offset, size, index, raw)
         # Recorded set changed -- force a re-assert on this kernel's next dispatch even if no
         # other kernel/pipeline has touched the global table in the meantime.
         self._bound_generation = -1
@@ -705,20 +738,10 @@ class Kernel:
         2. Check every recorded buffer is still alive -- a recycled `TempHandle` (freed, then
            handed back out by `buffer_pool` to someone else) must never be dispatched against
            silently just because the generation counter looks unchanged.
-        3. Re-assert this kernel's full recorded set into GL's global binding table, unless the
-           table hasn't moved since this kernel last asserted it (the generation-counter
-           fast path) -- repeat dispatches of the same kernel then do zero GL work.
-
-        Jobs 2 and 3 share one pass over `_ssbo_bindings`: on a table shared across every kernel
-        in the process, a different kernel's own dispatch in between is enough to move the
-        generation, so in practice this rarely takes the fast path (measured on the mixed scene
-        at 100k: ~4% of dispatches) -- a second full pass over the same dict here is real,
-        recurring cost, not a rare-path nicety. Interleaving the alive-check with the write is
-        safe even though a raise now can follow an earlier name's write in this same call: the
-        raise aborts before `dispatch`/`dispatch_indirect` ever reaches `self._mglo.run(...)`, so
-        no compute shader has executed either way -- a partially-rewritten binding table at the
-        moment of a should-never-happen crash is not a correctness hazard a real dispatch could
-        observe.
+        3. Re-assert this kernel's recorded set into GL's global binding table, unless the table
+           has not moved since this kernel last asserted it (the generation-counter fast path).
+           Only the indices where the context's `BindingShadow` differs from the record are
+           written; a stale shadow (its `gen` behind the counter) is discarded first.
         """
         missing = [
             name for name in self._bindings
@@ -731,29 +754,43 @@ class Kernel:
                 SourceLocation(module=self._name),
             )
 
-        # Liveness must be checked EVERY dispatch, including the generation-skip path below --
-        # a freed TempHandle recorded here and never re-bound would otherwise dispatch silently
-        # against a buffer buffer_pool has since handed to someone else.
-        rebind = self._bound_generation != _ssbo_table_generation
-        for name, (buffer, offset, size) in self._ssbo_bindings.items():
-            if not getattr(buffer, 'alive', True):
-                raise TlangBindingError(
-                    f"Kernel '{self._name}': buffer bound to '{name}' has been freed "
-                    f"(recycled temp buffer) -- re-bind before dispatching",
-                    SourceLocation(module=self._name),
-                )
-            if rebind:
-                binding = self._resolve_ssbo_binding(name)
+        # Liveness is checked on every dispatch, including the generation-skip path below, but
+        # only when a TempHandle has died since the last check -- a freed handle recorded here
+        # and never re-bound would otherwise dispatch against a buffer buffer_pool has since
+        # handed to someone else.
+        if self._mortal and self._death_seen != death_epoch[0]:
+            for name, handle in self._mortal.items():
+                if not handle._alive:
+                    raise TlangBindingError(
+                        f"Kernel '{self._name}': buffer bound to '{name}' has been freed "
+                        f"(recycled temp buffer) -- re-bind before dispatching",
+                        SourceLocation(module=self._name),
+                    )
+            self._death_seen = death_epoch[0]
+
+        if self._bound_generation == _ssbo_table_generation:
+            return  # nothing else has touched the global table since our last full assert
+
+        shadow = self._shadow
+        slots = shadow.slots
+        if shadow.gen != _ssbo_table_generation: slots.clear()
+        wrote = False
+        try:
+            for buffer, offset, size, index, raw in self._ssbo_bindings.values():
+                extent = (size if size >= 0 else raw.size - offset)
+                cur = slots.get(index)
+                if cur is not None and cur[0] is raw and cur[1] == offset and cur[2] == extent:
+                    if not is_released(raw): continue
+                    del slots[index]
                 # offset/size are keyword-only on moderngl <= 5.8.x; passing them positionally
                 # raises TypeError there. Keyword form works on every supported version -- see
                 # https://moderngl.readthedocs.io/en/5.8.2
-                buffer.bind_to_storage_buffer(binding, offset=offset, size=size)
-
-        if not rebind:
-            return  # nothing else has touched the global table since our last full assert
-
-        generation = bump_ssbo_table_generation() if self._ssbo_bindings else _ssbo_table_generation
-        self._bound_generation = generation
+                wrote = True
+                buffer.bind_to_storage_buffer(index, offset=offset, size=size)
+                slots[index] = (raw, offset, extent)
+        finally:
+            if wrote: shadow.gen = self._bound_generation = bump_ssbo_table_generation()
+        if not wrote: self._bound_generation = _ssbo_table_generation
 
     def _resolve_texture_unit(self, name: str) -> int:
         """Resolve `name`'s GL texture unit from the static canon (`self._texture_units`,

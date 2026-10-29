@@ -259,8 +259,9 @@ class BindingRegistry():
         """Assign bindings for every live `keyword` block across `stage_sources`, from one pool.
 
         Explicit `layout(binding = N)` pins are honoured first and never moved; the rest are
-        auto-assigned in `pref_rank` order to the lowest free index. Raises `TlangBindingError`
-        for the same conditions `allocate_artifact` documents, scoped to this one pool.
+        auto-assigned (SSBO blocks: to a rank-derived index shared by every artifact, see
+        below). Raises `TlangBindingError` for the same conditions `allocate_artifact`
+        documents, scoped to this one pool.
         """
         pattern = BLOCK_PATTERN[keyword]
         noun = BLOCK_NOUN[keyword]
@@ -305,11 +306,26 @@ class BindingRegistry():
                 )
             owner_of[bind] = block
 
-        # Auto-assign every live, unpinned block in `pref_rank` order to the lowest free index.
+        # Auto-assign every live, unpinned block in `pref_rank` order.
         live = {b for names in per_stage_blocks.values() for b in names}
         canon: dict[str, int] = dict(explicit)
         reserved = set(explicit.values())
         remaining = sorted((b for b in live if b not in canon), key=lambda b: (pref_rank.get(b, len(pref_rank)), b))
+
+        # SSBO blocks take a context-wide index derived from their rank, so one name sits on one
+        # index in every artifact and the binding shadow hits across kernels. Ranks below the
+        # binding-index ceiling use the rank itself; the colder names beyond it share the top
+        # indices, counting down, so they displace only the coldest ranked names. A name whose
+        # index an explicit pin or another live block holds falls back to the lowest free one.
+        if keyword == 'buffer':
+            for block in remaining:
+                rank = pref_rank.get(block)
+                if rank is None: continue
+                index = rank if rank < max_pool else max_pool - 1 - (rank - max_pool) % max_pool
+                if index in reserved: continue
+                canon[block] = index
+                reserved.add(index)
+            remaining = [b for b in remaining if b not in canon]
 
         slot = 0
         for block in remaining:
