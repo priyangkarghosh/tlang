@@ -47,7 +47,7 @@ class DependencyManager:
             if node in tree: raise TlangDependencyError(f"Circular dependency detected at '{node}'", SourceLocation(module=node))
 
             tree.add(node)
-            for dep in self.dps_graph.get(node, set()):
+            for dep in sorted(self.dps_graph.get(node, set())):
                 if dep not in self.modules:
                     raise TlangDependencyError(f"Missing dependency: '{dep}'", SourceLocation(module=node))
                 dfs(dep)

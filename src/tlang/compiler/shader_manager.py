@@ -8,10 +8,11 @@
 
 import logging
 
-from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.binding_registry import BindingRegistry, context_limits
 logger = logging.getLogger(__name__)
 
 import itertools
+import os
 import sys
 import time
 from pathlib import Path
@@ -22,7 +23,8 @@ from tlang.compiler.dependency_manager import DependencyManager
 from tlang.errors import SourceLocation, TlangAttributeError, TlangBuildError, TlangDependencyError
 from tlang.frontend.function_manager import param_type_signature
 from tlang.frontend.interface_registry import InterfaceDecl, InterfaceTable, extern_literal
-from tlang.compiler.shader import Shader
+from tlang.compiler.build_cache import BuildCache, LogCapture, LogLine, TreeRecord, cache_enabled, tree_key
+from tlang.compiler.shader import Shader, ShaderRecord
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
 
@@ -106,6 +108,7 @@ class ShaderManager:
     def __init__(
         self, ctx: Context, version: str, dir: str, constants: dict | None = None, strict: bool = True,
         keep_sources: bool = False, debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
+        cache: bool | None = None, cache_dir: str | os.PathLike | None = None,
     ) -> None:
         # strict: forwarded to every built `Shader`. True raises TlangCompileError/TlangLinkError
         # on a failed compile/link; False logs and continues, leaving that kernel/program missing.
@@ -148,20 +151,86 @@ class ShaderManager:
         if not path.is_dir():
             raise TlangDependencyError(f"Shader directory does not exist: '{path}'", SourceLocation(module=dir))
 
-        filepaths = list(path.rglob(f'*{FILE_EXT}'))
+        filepaths = sorted(path.rglob(f'*{FILE_EXT}'))
         if not filepaths:
             raise TlangDependencyError(f"No '{FILE_EXT}' files found under '{path}'", SourceLocation(module=dir))
 
-        dm = DependencyManager(constants)
-        processors: dict[str, ShaderProcessor] = {}
+        sources: list[tuple[str, Path, str]] = []
+        seen: set[str] = set()
         for fp in filepaths:
             name = '.'.join(fp.relative_to(path).with_suffix('').parts)
-            if name in processors:
+            if name in seen:
                 raise TlangDependencyError(
                     f"Duplicate module name '{name}' (from '{fp}')", SourceLocation(module=name)
                 )
+            seen.add(name)
+            sources.append((name, fp, fp.read_text(encoding='utf-8')))
 
-            process = ShaderProcessor(name, fp.read_text(encoding='utf-8'), strict=self._strict)
+        self._shaders: dict[str, Shader] = {}
+        self._failures: dict[str, list[Exception]] = {}
+
+        # cache: None defers to the TLANG_CACHE environment variable (on unless '0'/'false'/
+        # 'off'/'no'); cache_dir: None defers to TLANG_CACHE_DIR, then the per-user default
+        # (see `build_cache.default_cache_dir`). A hit skips the whole front end but still links
+        # fresh GL objects, so no two managers ever share a program or its uniform state.
+        self.cache_status = 'off'
+        store: BuildCache | None = None
+        key = ''
+        if ctx is not None and cache_enabled(cache):
+            store = BuildCache(cache_dir)
+            key = tree_key(
+                {name: text for name, _, text in sources}, constants, version,
+                {'strict': strict, 'keep_sources': keep_sources, 'debug': debug,
+                 'debug_log_capacity': debug_log_capacity},
+                context_limits(ctx),
+            )
+            record, self.cache_status = store.get(key)
+            if record is not None and not self._load_tree(ctx, version, record, keep_sources, debug):
+                first = next(iter(self._failures.values()))[0]
+                logger.warning("Cached shader build %s failed to link (%s); discarding it and rebuilding", key[:12], first)
+                store.forget(key)
+                self._shaders, self._failures = {}, {}
+                self._printf_table.restore([], [])
+                self.cache_status = 'miss'
+
+        if self.cache_status in ('off', 'miss'):
+            if store is None:
+                self._build_tree(ctx, version, sources, constants, keep_sources, debug)
+            else:
+                capture = LogCapture()
+                with capture.capture():
+                    self._build_tree(ctx, version, sources, constants, keep_sources, debug)
+                if not self._failures: self._store_tree(store, key, capture.lines)
+
+        if self._strict and self._failures:
+            named = [(name, err) for name, errs in self._failures.items() for err in errs]
+            if len(named) == 1:
+                raise named[0][1]  # sole failure: preserve its exact type/attributes
+
+            lines = '\n'.join(f'{name}: {err}' for name, err in named)
+            raise TlangBuildError(
+                f"{len(self._failures)} shader module(s) failed to build:\n{lines}",
+                failures=dict(self._failures),
+            )
+
+        t1 = time.perf_counter()
+        logger.info(
+            'Built and compiled %d shaders in %.2f seconds',
+            len(self._shaders), t1 - t0
+        )
+
+        # buffer source shared by every Shader (and, transitively, every kernel/pipeline) in the
+        # tree -- see the `source` property.
+        self._buffer_source: Mapping[str, Buffer] | None = None
+
+    def _build_tree(
+        self, ctx: Context, version: str, sources: list[tuple[str, Path, str]], constants: dict,
+        keep_sources: bool, debug: bool,
+    ) -> None:
+        dm = DependencyManager(constants)
+        processors: dict[str, ShaderProcessor] = {}
+        for name, fp, text in sources:
+            process = ShaderProcessor(name, text, strict=self._strict)
             # Must run before `dm.register` below: that call snapshots this module's text for
             # the {{ CONSTANT }}/[include] pass, so an [extern] constant has to already be
             # resolved to its final `const ...;` line by then, or the snapshot never sees it.
@@ -218,8 +287,6 @@ class ShaderManager:
         # must never prevent the rest of the tree from building, and must never be reported only
         # as "the first thing that went wrong" -- under strict=True every module is still
         # attempted, and every failure collected, before a single error is raised at the end.
-        self._shaders: dict[str, Shader] = {}
-        self._failures: dict[str, list[Exception]] = {}
         for name, common in commons.items():
             process = processors[name]
 
@@ -254,26 +321,38 @@ class ShaderManager:
             self._shaders[name] = shader
             if not shader.ok: self._failures[name] = shader.failures
 
-        if self._strict and self._failures:
-            named = [(name, err) for name, errs in self._failures.items() for err in errs]
-            if len(named) == 1:
-                raise named[0][1]  # sole failure: preserve its exact type/attributes
+    def _store_tree(self, store: BuildCache, key: str, log: list[LogLine]) -> None:
+        shaders: dict[str, ShaderRecord] = {}
+        for name, shader in self._shaders.items():
+            if (rec := shader.record()) is None: return
+            shaders[name] = rec
+        formats, callsites = self._printf_table.snapshot()
+        store.put(key, TreeRecord(shaders=shaders, printf_formats=formats, printf_callsites=callsites, log=list(log)))
 
-            lines = '\n'.join(f'{name}: {err}' for name, err in named)
-            raise TlangBuildError(
-                f"{len(self._failures)} shader module(s) failed to build:\n{lines}",
-                failures=dict(self._failures),
+    def _load_tree(self, ctx: Context, version: str, record: TreeRecord, keep_sources: bool, debug: bool) -> bool:
+        """Link a cached tree. True on success; False leaves partial state for the caller to
+        discard. The front end's warnings are replayed only once every artifact has linked."""
+        self._printf_table.restore(record.printf_formats, record.printf_callsites)
+
+        def make(name: str, rec: ShaderRecord, variants: dict | None = None) -> Shader:
+            return Shader(
+                ctx, name, version, None, None, strict=self._strict, keep_sources=keep_sources,
+                debug=debug, printf_table=self._printf_table, printf_log=self._printf_log,
+                variants=variants, record=rec,
             )
 
-        t1 = time.perf_counter()
-        logger.info(
-            'Built and compiled %d shaders in %.2f seconds',
-            len(self._shaders), t1 - t0
-        )
-
-        # buffer source shared by every Shader (and, transitively, every kernel/pipeline) in the
-        # tree -- see the `source` property.
-        self._buffer_source: Mapping[str, Buffer] | None = None
+        for name, rec in record.shaders.items():
+            try:
+                variants = {key: make(name, vrec) for key, vrec in rec.variants.items()}
+                shader = make(name, rec, variants)
+            except Exception as e:
+                self._failures[name] = [e]
+                continue
+            self._shaders[name] = shader
+            if not shader.ok: self._failures[name] = shader.failures
+        if self._failures: return False
+        for line in record.log: logging.getLogger(line.logger).log(line.level, '%s', line.message)
+        return True
 
     @staticmethod
     def _build_precompiled_variants(

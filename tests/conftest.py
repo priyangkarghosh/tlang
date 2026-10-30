@@ -86,3 +86,16 @@ def build_manager(gl_ctx):
         )
 
     return _build
+
+
+@pytest.fixture(autouse=True)
+def _isolated_build_cache(tmp_path_factory, monkeypatch):
+    """Every test starts with an empty in-process memo and its own on-disk cache directory,
+    so no test is served another test's build and the user's cache is never touched."""
+    from tlang.compiler.build_cache import BuildCache
+
+    BuildCache.clear_memo()
+    monkeypatch.setenv("TLANG_CACHE_DIR", str(tmp_path_factory.mktemp("tlang-cache")))
+    monkeypatch.delenv("TLANG_CACHE", raising=False)
+    yield
+    BuildCache.clear_memo()

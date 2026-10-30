@@ -85,3 +85,35 @@ def test_resolve_dependencies_is_memoized():
     second = dm.resolve_dependencies('a')
     assert first == second
     assert first is second  # memoized result object, not just equal
+
+
+_ORDER_SCRIPT = '''\
+import sys
+from tlang.compiler.dependency_manager import DependencyManager
+from tlang.compiler.shader_processor import ShaderProcessor
+
+dm = DependencyManager({})
+leaves = ['m%d' % i for i in range(12)]
+for name in leaves:
+    dm.register(ShaderProcessor(name, ''))
+dm.register(ShaderProcessor('root', ''.join('[include(%s)]' % n + chr(10) for n in leaves)))
+print(','.join(dm.resolve_dependencies('root')))
+'''
+
+
+def test_include_order_does_not_depend_on_the_hash_seed(tmp_path):
+    """Sibling includes resolve in name order, so the generated text -- and so the driver's
+    own shader cache key -- is identical in every process."""
+    import os
+    import subprocess
+    import sys
+
+    script = tmp_path / 'order.py'
+    script.write_text(_ORDER_SCRIPT, encoding='utf-8')
+    outputs = set()
+    for seed in ('1', '2', '3', '4'):
+        env = {**os.environ, 'PYTHONHASHSEED': seed}
+        result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, check=True)
+        outputs.add(result.stdout.strip())
+    assert len(outputs) == 1
+    assert outputs.pop() == ','.join(sorted('m%d' % i for i in range(12))) + ',root'
