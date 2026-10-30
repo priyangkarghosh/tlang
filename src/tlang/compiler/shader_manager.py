@@ -151,7 +151,7 @@ class ShaderManager:
         if not path.is_dir():
             raise TlangDependencyError(f"Shader directory does not exist: '{path}'", SourceLocation(module=dir))
 
-        filepaths = list(path.rglob(f'*{FILE_EXT}'))
+        filepaths = sorted(path.rglob(f'*{FILE_EXT}'))
         if not filepaths:
             raise TlangDependencyError(f"No '{FILE_EXT}' files found under '{path}'", SourceLocation(module=dir))
 
@@ -185,19 +185,22 @@ class ShaderManager:
                 context_limits(ctx),
             )
             record, self.cache_status = store.get(key)
-            if record is not None:
-                self._load_tree(ctx, version, record, keep_sources, debug)
+            if record is not None and not self._load_tree(ctx, version, record, keep_sources, debug):
+                first = next(iter(self._failures.values()))[0]
+                logger.warning("Cached shader build %s failed to link (%s); discarding it and rebuilding", key[:12], first)
+                store.forget(key)
+                self._shaders, self._failures = {}, {}
+                self._printf_table.restore([], [])
+                self.cache_status = 'miss'
 
         if self.cache_status in ('off', 'miss'):
-            capture = LogCapture() if store is not None else None
-            tlang_logger = logging.getLogger('tlang')
-            if capture is not None: tlang_logger.addHandler(capture)
-            try:
+            if store is None:
                 self._build_tree(ctx, version, sources, constants, keep_sources, debug)
-            finally:
-                if capture is not None: tlang_logger.removeHandler(capture)
-            if store is not None and capture is not None and not self._failures:
-                self._store_tree(store, key, capture.lines)
+            else:
+                capture = LogCapture()
+                with capture.capture():
+                    self._build_tree(ctx, version, sources, constants, keep_sources, debug)
+                if not self._failures: self._store_tree(store, key, capture.lines)
 
         if self._strict and self._failures:
             named = [(name, err) for name, errs in self._failures.items() for err in errs]
@@ -326,9 +329,10 @@ class ShaderManager:
         formats, callsites = self._printf_table.snapshot()
         store.put(key, TreeRecord(shaders=shaders, printf_formats=formats, printf_callsites=callsites, log=list(log)))
 
-    def _load_tree(self, ctx: Context, version: str, record: TreeRecord, keep_sources: bool, debug: bool) -> None:
+    def _load_tree(self, ctx: Context, version: str, record: TreeRecord, keep_sources: bool, debug: bool) -> bool:
+        """Link a cached tree. True on success; False leaves partial state for the caller to
+        discard. The front end's warnings are replayed only once every artifact has linked."""
         self._printf_table.restore(record.printf_formats, record.printf_callsites)
-        for line in record.log: logging.getLogger(line.logger).log(line.level, '%s', line.message)
 
         def make(name: str, rec: ShaderRecord, variants: dict | None = None) -> Shader:
             return Shader(
@@ -346,6 +350,9 @@ class ShaderManager:
                 continue
             self._shaders[name] = shader
             if not shader.ok: self._failures[name] = shader.failures
+        if self._failures: return False
+        for line in record.log: logging.getLogger(line.logger).log(line.level, '%s', line.message)
+        return True
 
     @staticmethod
     def _build_precompiled_variants(

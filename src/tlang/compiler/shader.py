@@ -9,6 +9,7 @@
 import logging
 
 from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.build_cache import link_step
 from tlang.compiler.dead_code import find_missing_export_calls, remove_dead_blocks, remove_dead_functions
 from tlang.errors import SourceLocation, TlangAttributeError, TlangBindingError, TlangCompileError, TlangError, TlangLinkError
 logger = logging.getLogger(__name__)
@@ -639,6 +640,9 @@ class Shader:
             if self._strict: raise err from e
 
     def _link_kernel(self, plan: KernelPlan) -> None:
+        with link_step(): self._link_kernel_gl(plan)
+
+    def _link_kernel_gl(self, plan: KernelPlan) -> None:
         shader = self._ctx.compute_shader(plan.source)
         BindingRegistry.verify_link(shader, plan.canon, plan.name, plan.uniform_canon)
         BindingRegistry.assign_opaque_units(shader, plan.texture_units, plan.image_units)
@@ -652,6 +656,9 @@ class Shader:
         self._attach_printf_log(kernel)
 
     def _link_program(self, plan: ProgramPlan) -> None:
+        with link_step(): self._link_program_gl(plan)
+
+    def _link_program_gl(self, plan: ProgramPlan) -> None:
         program = self._ctx.program(
             vertex_shader=plan.sources.get(ShaderStage.VERT),
             fragment_shader=plan.sources.get(ShaderStage.FRAG),

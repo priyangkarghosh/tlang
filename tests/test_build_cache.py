@@ -8,12 +8,14 @@
 import logging
 import os
 import struct
+import sys
 from pathlib import Path
 
 import pytest
 
 from tlang.compiler import build_cache
 from tlang.compiler.build_cache import BuildCache
+from tlang.compiler.shader import KernelPlan
 
 LIB_SRC = '''\
 [export]
@@ -197,9 +199,10 @@ def _modified(files, name, text):
 @pytest.mark.gl
 @pytest.mark.parametrize('change', [
     'module_text', 'included_module_text', 'added_module', 'constant_value', 'constant_type',
-    'version', 'keep_sources', 'tlang_source',
+    'version', 'keep_sources', 'strict', 'debug_log_capacity', 'precompile_axis', 'extern_default',
+    'tlang_source', 'jinja2', 'regex', 'moderngl',
 ])
-def test_every_input_invalidates(gl_ctx, make_shader_dir, tmp_path_factory, monkeypatch, change):
+def test_every_input_invalidates(gl_ctx, make_shader_dir, monkeypatch, change):
     from tlang import ShaderManager
 
     d = make_shader_dir(FILES)
@@ -223,8 +226,19 @@ def test_every_input_invalidates(gl_ctx, make_shader_dir, tmp_path_factory, monk
         kwargs['version'] = '450 core'
     elif change == 'keep_sources':
         kwargs['keep_sources'] = False
+    elif change == 'strict':
+        kwargs['strict'] = False
+    elif change == 'debug_log_capacity':
+        kwargs['debug_log_capacity'] = 32
+    elif change == 'precompile_axis':
+        (d / 'axis.tlang').write_text(AXIS_SRC.replace('precompile=[false, true]', 'precompile=[true, false]'), encoding='utf-8')
+    elif change == 'extern_default':
+        (d / 'main.tlang').write_text(MAIN_SRC.replace('[extern] int OFFSET;', '[extern] int OFFSET = 9;'), encoding='utf-8')
     elif change == 'tlang_source':
         monkeypatch.setattr(build_cache, '_fingerprint', 'a-different-tlang')
+    else:
+        versions = tuple((name, 'other' if name == change else v) for name, v in build_cache.dependency_versions())
+        monkeypatch.setattr(build_cache, '_dependency_versions', versions)
 
     if 'version' in kwargs:
         sm = ShaderManager(ctx=gl_ctx, version=kwargs['version'], dir=str(d), constants=constants, keep_sources=True)
@@ -354,7 +368,7 @@ def test_disk_store_prunes_oldest_entries_over_the_size_cap(tmp_path, monkeypatc
     for i in range(5):
         store.put(f'{i:064x}', record)
         os.utime(tmp_path / f'{i:064x}.tree', (i + 1, i + 1))
-    store._prune()
+    build_cache.prune_directory(tmp_path, '*.tree')
     total = sum(p.stat().st_size for p in tmp_path.glob('*.tree'))
     assert total <= 0.001 * 1024 * 1024
     assert (tmp_path / f'{4:064x}.tree').exists()
@@ -398,7 +412,7 @@ def _sample_record():
 
 def test_disk_encoding_round_trips_every_shape():
     record = _sample_record()
-    decoded = build_cache.decode_record(build_cache.encode_record(record))
+    decoded = build_cache.decode_record(build_cache.encode_record(record, 'k' * 64), 'k' * 64)
     assert decoded == record
     externs = decoded.shaders['main'].externs
     assert type(externs['OFFSET'].value) is int and type(externs['SCALE'].value) is float
@@ -411,15 +425,18 @@ def test_disk_encoding_is_json_not_pickle():
     import json
     import zlib
 
-    payload = json.loads(zlib.decompress(build_cache.encode_record(_sample_record())))
+    payload = json.loads(zlib.decompress(build_cache.encode_record(_sample_record(), 'k' * 64)))
     assert payload['format'] == build_cache.FORMAT
 
 
 @pytest.mark.parametrize('payload', [
-    {'format': build_cache.FORMAT, 'record': {'d': 'Popen', 'f': {'args': 'calc'}}},
-    {'format': build_cache.FORMAT, 'record': {'d': 'TreeRecord', 'f': {'shaders': {'m': []}}}},
-    {'format': build_cache.FORMAT, 'record': {'e': 'TreeRecord', 'v': 1}},
-    {'format': build_cache.FORMAT - 1, 'record': None},
+    {'format': build_cache.FORMAT, 'key': 'f' * 64, 'record': {'d': 'Popen', 'f': {'args': 'calc'}}},
+    {'format': build_cache.FORMAT, 'key': 'f' * 64, 'record': {'d': 'TreeRecord', 'f': {'shaders': {'m': []}}}},
+    {'format': build_cache.FORMAT, 'key': 'f' * 64, 'record': {'e': 'TreeRecord', 'v': 1}},
+    {'format': build_cache.FORMAT - 1, 'key': 'f' * 64, 'record': None},
+    {'format': build_cache.FORMAT, 'key': 'f' * 64, 'record': {'d': 'TreeRecord', 'f': {
+        'shaders': {'m': []}, 'printf_formats': [], 'printf_callsites': [],
+        'log': [{'d': 'LogLine', 'f': {'logger': 'x', 'level': 'thirty', 'message': 'm'}}]}}},
     ['not', 'a', 'record'],
 ])
 def test_foreign_old_or_malformed_entries_are_a_miss(tmp_path, caplog, payload):
@@ -433,3 +450,150 @@ def test_foreign_old_or_malformed_entries_are_a_miss(tmp_path, caplog, payload):
         assert store.get(key) == (None, 'miss')
     (tmp_path / f'{key}.tree').write_bytes(b'\x00garbage')
     assert store.get(key) == (None, 'miss')
+
+
+@pytest.mark.gl
+def test_a_cached_build_that_fails_to_link_is_discarded_and_rebuilt(gl_ctx, make_shader_dir):
+    import dataclasses
+
+    d = make_shader_dir(FILES)
+    fresh = _build(gl_ctx, d)
+    (entry,) = Path(os.environ['TLANG_CACHE_DIR']).glob('*.tree')
+    key = entry.stem
+    record = build_cache.decode_record(entry.read_bytes(), key)
+    main = record.shaders['main']
+    broken = tuple(dataclasses.replace(p, source=p.source.replace('void main()', 'void main() { undefined_name; }\nvoid unused()'))
+                   if isinstance(p, KernelPlan) else p for p in main.plans)
+    record.shaders['main'] = dataclasses.replace(main, plans=broken)
+    entry.write_bytes(build_cache.encode_record(record, key))
+    BuildCache.clear_memo()
+
+    rebuilt = _build(gl_ctx, d)
+    assert rebuilt.cache_status == 'miss'
+    assert not rebuilt.failures
+    assert _snapshot(rebuilt) == _snapshot(fresh)
+    restored = build_cache.decode_record(entry.read_bytes(), key)
+    assert 'undefined_name' not in restored.shaders['main'].plans[0].source
+    BuildCache.clear_memo()
+    assert _build(gl_ctx, d).cache_status == 'disk'
+
+
+@pytest.mark.gl
+def test_an_entry_copied_to_another_key_is_a_miss(gl_ctx, make_shader_dir):
+    d = make_shader_dir(FILES)
+    _build(gl_ctx, d)
+    (entry,) = Path(os.environ['TLANG_CACHE_DIR']).glob('*.tree')
+    other = 'e' * 64
+    (entry.parent / f'{other}.tree').write_bytes(entry.read_bytes())
+    assert BuildCache(entry.parent).get(other) == (None, 'miss')
+
+
+def test_an_entry_past_the_decompressed_cap_is_a_miss(tmp_path, monkeypatch):
+    store = BuildCache(tmp_path)
+    key = 'a' * 64
+    store.put(key, _sample_record())
+    BuildCache.clear_memo()
+    monkeypatch.setattr(build_cache, 'MAX_DECOMPRESSED', 64)
+    assert store.get(key) == (None, 'miss')
+    monkeypatch.undo()
+    assert store.get(key)[1] == 'disk'
+
+
+@pytest.mark.gl
+def test_each_warning_is_logged_exactly_once_on_a_hit(gl_ctx, make_shader_dir, caplog, monkeypatch):
+    from tlang.compiler import binding_registry
+
+    real = binding_registry.BindingRegistry.verify_link
+
+    def noisy(linked, canon, artifact, uniform_canon=None):
+        logging.getLogger('tlang.compiler.binding_registry').warning('LINKWARN %s', artifact)
+        return real(linked, canon, artifact, uniform_canon)
+
+    monkeypatch.setattr(binding_registry.BindingRegistry, 'verify_link', staticmethod(noisy))
+    d = make_shader_dir(FILES)
+    for expected in ('miss', 'memo'):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert _build(gl_ctx, d).cache_status == expected
+        messages = [r.getMessage() for r in caplog.records]
+        assert sum('fs_orphan' in m for m in messages) == 1, expected
+        assert messages.count('LINKWARN cs_main') == 1, expected
+
+
+@pytest.mark.gl
+def test_warnings_are_captured_even_when_tlang_logging_is_quieter(gl_ctx, make_shader_dir, caplog):
+    d = make_shader_dir(FILES)
+    tlang_logger = logging.getLogger('tlang')
+    tlang_logger.setLevel(logging.ERROR)
+    try:
+        with caplog.at_level(logging.WARNING):
+            _build(gl_ctx, d)
+        assert not [r for r in caplog.records if 'fs_orphan' in r.getMessage()]
+    finally:
+        tlang_logger.setLevel(logging.NOTSET)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert _build(gl_ctx, d).cache_status == 'memo'
+    assert sum('fs_orphan' in r.getMessage() for r in caplog.records) == 1
+
+
+def test_prune_ignores_fresh_temps_and_removes_stale_ones(tmp_path):
+    young = tmp_path / '.tmp-young.tree'
+    old = tmp_path / '.tmp-old.tree'
+    for path in (young, old):
+        path.write_bytes(b'x' * 100)
+    os.utime(old, (1, 1))
+    build_cache.prune_directory(tmp_path, '*.tree')
+    assert young.exists() and not old.exists()
+
+
+@pytest.mark.parametrize('value', ['0', '-5', 'nan', 'inf', 'lots'])
+def test_bad_size_limit_falls_back_to_the_default(monkeypatch, caplog, value):
+    monkeypatch.setenv('TLANG_CACHE_MAX_MB', value)
+    with caplog.at_level(logging.WARNING):
+        assert build_cache._size_limit() == build_cache.DEFAULT_MAX_MB * 1024 * 1024
+    assert 'TLANG_CACHE_MAX_MB' in caplog.text
+
+
+def test_a_disk_hit_refreshes_the_entry_time(tmp_path):
+    store = BuildCache(tmp_path)
+    key = 'b' * 64
+    store.put(key, _sample_record())
+    path = tmp_path / f'{key}.tree'
+    os.utime(path, (1, 1))
+    BuildCache.clear_memo()
+    assert store.get(key)[1] == 'disk'
+    assert path.stat().st_mtime > 1e9
+
+
+_CANONICAL_SCRIPT = '''\
+from tlang.compiler import build_cache
+print(build_cache._canonical({'alpha', 'beta', 'gamma', 'delta', 'epsilon', frozenset({'x', 'y', 'z'})}))
+print(build_cache._canonical({'b': {'q', 'r'}, 'a': 1}))
+'''
+
+
+def test_set_and_dict_constants_canonicalise_independently_of_the_hash_seed(tmp_path):
+    import subprocess
+
+    script = tmp_path / 'canonical.py'
+    script.write_text(_CANONICAL_SCRIPT, encoding='utf-8')
+    outputs = {
+        subprocess.run([sys.executable, str(script)], env={**os.environ, 'PYTHONHASHSEED': seed},
+                       capture_output=True, text=True, check=True).stdout
+        for seed in ('1', '2', '3', '4')
+    }
+    assert len(outputs) == 1
+
+
+def test_a_well_typed_hand_written_entry_decodes(tmp_path):
+    import json
+    import zlib
+
+    key = 'f' * 64
+    payload = {'format': build_cache.FORMAT, 'key': key, 'record': {'d': 'TreeRecord', 'f': {
+        'shaders': {'m': []}, 'printf_formats': [], 'printf_callsites': [],
+        'log': [{'d': 'LogLine', 'f': {'logger': 'x', 'level': 30, 'message': 'm'}}]}}}
+    (tmp_path / f'{key}.tree').write_bytes(zlib.compress(json.dumps(payload).encode()))
+    record, status = BuildCache(tmp_path).get(key)
+    assert status == 'disk' and record.log == [build_cache.LogLine('x', 30, 'm')]
