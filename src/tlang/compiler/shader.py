@@ -373,7 +373,7 @@ class Shader:
         t0 = time.perf_counter()
         logger.info("Starting build for %s...", self._name)
 
-        ext_lines = [f"#extension {ext}" for ext in process.ext]
+        ext_lines = [f"#extension {ext}" for ext in sorted(process.ext)]
         base = '\n'.join(['#line 1 "VCTX_EXTENSION_LIST"', *ext_lines, module]) + '\n'
 
         # Pass 1: assemble + dead-code-eliminate every stage entry point's source. Bindings are
