@@ -35,8 +35,16 @@ def mask(src: str) -> str:
     Same length, same newline positions as `src` -- offsets computed
     against the result stay valid against the original.
     """
-    blank = lambda m: ''.join(c if c == '\n' else ' ' for c in m.group(0))
-    return MASK_PATTERN.sub(blank, src)
+    return MASK_PATTERN.sub(_blank, src)
+
+
+_NOT_NEWLINE = re.compile(r'[^\n]')
+
+
+def _blank(match: re.Match) -> str:
+    text = match.group(0)
+    if '\n' not in text: return ' ' * len(text)
+    return _NOT_NEWLINE.sub(' ', text)
 
 
 def match_brace(text: str, open_pos: int) -> int | None:
