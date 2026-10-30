@@ -10,6 +10,7 @@
 import ctypes
 import logging
 from collections import defaultdict
+from typing import Any
 from moderngl import ComputeShader, Context, Program, StorageBlock, Uniform, UniformBlock
 from OpenGL.GL import (
     GL_ACTIVE_RESOURCES, GL_ATOMIC_COUNTER_BUFFER, GL_BUFFER_BINDING,
@@ -197,6 +198,16 @@ ATOMIC_COUNTER_PATTERN = re.compile(
 # `offset = M` inside a matched `layout(...)` argument string -- the atomic-counter-specific
 # counterpart of `BINDING_PATTERN`.
 OFFSET_PATTERN = re.compile(r"\boffset\s*=\s*(\d+)\b")
+
+
+def context_limits(ctx: Context) -> dict[str, Any]:
+    """Every `ctx.info` entry the allocators read, plus the driver's identity strings: the
+    context-dependent inputs of a build, for the build cache's key."""
+    keys = {'GL_VENDOR', 'GL_RENDERER', 'GL_VERSION', *MAX_POOL_KEY.values()}
+    for per_stage in STAGE_LIMIT_KEYS.values(): keys.update(per_stage.values())
+    info = ctx.info
+    return {key: info.get(key) for key in sorted(keys)}
+
 
 class BindingRegistry():
     @staticmethod

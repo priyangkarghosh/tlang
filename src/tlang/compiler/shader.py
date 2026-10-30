@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 import difflib
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Mapping
 import regex as re
 from moderngl import Buffer, Context, Program
@@ -37,14 +37,58 @@ DRIVER_LOCATION_PATTERN = re.compile(
     r'|"(?P<colon_module>[^"]+)"\s*:\s*(?P<colon_line>\d+)'
 )
 
+
+@dataclass(frozen=True)
+class KernelPlan:
+    """One compute artifact as the front end leaves it: the exact GLSL for the driver plus the
+    canons that GLSL was patched with. Canon keys are emitted GLSL block names."""
+    name: str
+    source: str
+    canon: dict[str, int]
+    uniform_canon: dict[str, int]
+    texture_units: dict[str, int]
+    image_units: dict[str, int]
+    counters: dict[str, tuple[int, int]]
+
+
+@dataclass(frozen=True)
+class ProgramPlan:
+    name: str
+    sources: dict[ShaderStage, str]
+    entries: dict[ShaderStage, str]
+    canon: dict[str, int]
+    uniform_canon: dict[str, int]
+    texture_units: dict[str, int]
+    image_units: dict[str, int]
+    counters: dict[str, tuple[int, int]]
+
+
+@dataclass(frozen=True)
+class ShaderRecord:
+    """A successfully built `Shader` minus its GL objects; `Shader.from_record` links fresh
+    GL objects from it. `plans` is in build order; `sources` is `Shader.sources` as the build
+    left it."""
+    name: str
+    interfaces: dict[str, InterfaceDecl]
+    externs: dict[str, ExternConst]
+    handle_of: dict[str, str]
+    declared_entries: frozenset[str]
+    plans: tuple['KernelPlan | ProgramPlan', ...]
+    sources: dict[str, str]
+    variants: dict[tuple[tuple[str, Any], ...], 'ShaderRecord']
+
+
 class Shader:
     def __init__(
-        self, ctx: Context, name: str, version: str, module: str, processor: ShaderProcessor,
+        self, ctx: Context, name: str, version: str, module: str | None, processor: ShaderProcessor | None,
         pref_rank: dict[str, int] | None = None, strict: bool = True,
         dep_plain_funcs: dict[str, str] | None = None, keep_sources: bool = False,
         debug: bool = False, printf_table: PrintfTable | None = None, printf_log: PrintfLog | None = None,
         variants: Mapping[tuple[tuple[str, Any], ...], 'Shader'] | None = None,
+        record: ShaderRecord | None = None,
     ) -> None:
+        # record: link fresh GL objects from a cached front-end result instead of running the
+        # front end; `module`/`processor` are then unused (see `from_record`).
         self._ctx = ctx
         self._name = name
         self._version = version
@@ -71,27 +115,14 @@ class Shader:
         self._programs: dict[str, Program] = {}
         self._pipelines: dict[str, Pipeline] = {}
         self._sources: dict[str, str] = {}
-        self._interfaces: dict[str, InterfaceDecl] = {d.name: d for d in processor.resolved_interfaces}
-        # [extern] constants this module declares, resolved (see ExternConst.value/.literal)
-        # by the time `processor` reached here -- ShaderManager resolves them right after
-        # constructing each ShaderProcessor, before this Shader is ever built. Snapshotted
-        # with `replace(e)` (a shallow copy of each small dataclass), not just re-keyed into a
-        # new dict: `processor.funcs.externs`'s own `ExternConst` objects are mutated in place,
-        # once per declared `[extern(precompile=[...])]` value, while `ShaderManager` builds
-        # each precompiled variant of this same module (see `_build_precompiled_variants`) --
-        # without this copy, this `Shader`'s `.externs` would go stale the moment the NEXT
-        # variant (or the module's own default reset) overwrites the same `ExternConst` object.
-        self._externs: dict[str, ExternConst] = {n: replace(e) for n, e in processor.externs.items()}
-        # emitted GLSL block name -> HANDLE (InterfaceDecl.name), for every [buffer] interface.
-        # Identity for a struct-form block or raw GLSL (never in this map at all, so a lookup
-        # miss just falls back to the emitted name itself) -- only the [buffer] single-
-        # declarator shorthand's synthesised block name differs from its handle. `BindingRegistry`
-        # scans emitted GLSL, so its canon comes back keyed by emitted name; every canon handed
-        # to a `Kernel`/`Pipeline` below is re-keyed through `_to_handles` before construction,
-        # so `kernel.bindings`/`bind()`/`bind_ssbo`/`declared_blocks` only ever see handles.
-        self._handle_of: dict[str, str] = {
-            d.emitted_name: d.name for d in processor.resolved_interfaces if d.kind is InterfaceKind.BUFFER
-        }
+        self._plans: list[KernelPlan | ProgramPlan] = []
+        if record is not None:
+            self._interfaces = dict(record.interfaces)
+            self._externs = {n: replace(e) for n, e in record.externs.items()}
+            self._handle_of = dict(record.handle_of)
+        else:
+            assert processor is not None
+            self._init_from_processor(processor)
         self._failures: list[Exception] = []
         self._declared_entries: set[str] = set()
         self._ok = True
@@ -119,8 +150,49 @@ class Shader:
             self._ok = all(v.ok for v in self._variants.values())
             self._failures = [f for v in self._variants.values() for f in v.failures]
             self._declared_entries = set().union(*(v._declared_entries for v in self._variants.values()))
+        elif record is not None:
+            self._replay(record)
         else:
+            assert module is not None and processor is not None
             self._build(module, processor, pref_rank or {}, dep_plain_funcs or {})
+
+    def _init_from_processor(self, processor: ShaderProcessor) -> None:
+        self._interfaces: dict[str, InterfaceDecl] = {d.name: d for d in processor.resolved_interfaces}
+        # [extern] constants this module declares, resolved (see ExternConst.value/.literal)
+        # by the time `processor` reached here -- ShaderManager resolves them right after
+        # constructing each ShaderProcessor, before this Shader is ever built. Snapshotted
+        # with `replace(e)` (a shallow copy of each small dataclass), not just re-keyed into a
+        # new dict: `processor.funcs.externs`'s own `ExternConst` objects are mutated in place,
+        # once per declared `[extern(precompile=[...])]` value, while `ShaderManager` builds
+        # each precompiled variant of this same module (see `_build_precompiled_variants`) --
+        # without this copy, this `Shader`'s `.externs` would go stale the moment the NEXT
+        # variant (or the module's own default reset) overwrites the same `ExternConst` object.
+        self._externs: dict[str, ExternConst] = {n: replace(e) for n, e in processor.externs.items()}
+        # emitted GLSL block name -> HANDLE (InterfaceDecl.name), for every [buffer] interface.
+        # Identity for a struct-form block or raw GLSL (never in this map at all, so a lookup
+        # miss just falls back to the emitted name itself) -- only the [buffer] single-
+        # declarator shorthand's synthesised block name differs from its handle. `BindingRegistry`
+        # scans emitted GLSL, so its canon comes back keyed by emitted name; every canon handed
+        # to a `Kernel`/`Pipeline` below is re-keyed through `_to_handles` before construction,
+        # so `kernel.bindings`/`bind()`/`bind_ssbo`/`declared_blocks` only ever see handles.
+        self._handle_of: dict[str, str] = {
+            d.emitted_name: d.name for d in processor.resolved_interfaces if d.kind is InterfaceKind.BUFFER
+        }
+
+    def record(self) -> ShaderRecord | None:
+        """This Shader's front-end result for the build cache, or None when anything failed
+        (a failed build is never cached)."""
+        if not self._ok or self._failures: return None
+        variants: dict[tuple[tuple[str, Any], ...], ShaderRecord] = {}
+        for key, shader in self._variants.items():
+            if (rec := shader.record()) is None: return None
+            variants[key] = rec
+        return ShaderRecord(
+            name=self._name, interfaces=dict(self._interfaces),
+            externs={n: replace(e) for n, e in self._externs.items()},
+            handle_of=dict(self._handle_of), declared_entries=frozenset(self._declared_entries),
+            plans=tuple(self._plans), sources=dict(self._sources), variants=variants,
+        )
 
     @property
     def ok(self) -> bool:
@@ -451,7 +523,7 @@ class Shader:
             if stage != ShaderStage.COMP: continue
             logger.info("-> Compiling kernel: %s", name)
 
-            try:
+            def plan_kernel(name: str = name) -> KernelPlan:
                 patched, canon, uniform_canon = BindingRegistry.allocate_artifact(
                     self._ctx, name, {ShaderStage.COMP: dced[name]}, pref_rank
                 )
@@ -463,35 +535,9 @@ class Shader:
                     self._ctx, name, {ShaderStage.COMP: src}
                 )
                 src = self._sources[name] = counter_patched[ShaderStage.COMP]
+                return KernelPlan(name, src, canon, uniform_canon, texture_canon, image_canon, counter_canon)
 
-                shader = self._ctx.compute_shader(src)
-                BindingRegistry.verify_link(shader, canon, name, uniform_canon)
-                BindingRegistry.assign_opaque_units(shader, texture_canon, image_canon)
-                active_bindings = BindingRegistry.active_atomic_counter_bindings(shader)
-                counter_canon = {n: pos for n, pos in counter_canon.items() if pos[0] in active_bindings}
-                kernel = self._kernels[name] = Kernel(
-                    self._ctx, name, shader, bindings=self._to_handles(canon),
-                    texture_units=texture_canon, image_units=image_canon,
-                    atomic_counters=counter_canon,
-                )
-                self._attach_printf_log(kernel)
-
-            except TlangBindingError as e:
-                logger.error(str(e))
-                self._failures.append(e)
-                failed_entries.add(name)
-                if self._strict: raise
-
-            except Exception as e:
-                logger.error("Failed to compile %s shader '%s': %s", stage, name, e)
-                err = TlangCompileError(
-                    f"Failed to compile {stage} shader '{name}': {e}",
-                    Shader._parse_error_location(str(e), self._name),
-                    stage=str(stage), entry_point=name, source=dced[name],
-                )
-                self._failures.append(err)
-                failed_entries.add(name)
-                if self._strict: raise err from e
+            self._kernel_artifact(name, plan_kernel, dced[name], failed_entries)
 
         # Pass 3: programs -- every stage of one [program(...)] is one
         # artifact, so a block shared across e.g. vertex + fragment keeps
@@ -499,7 +545,7 @@ class Shader:
         for prog_name, pdef in process.programs.items():
             logger.info("-> Linking program: %s", prog_name)
 
-            try:
+            def plan_program(prog_name: str = prog_name, pdef=pdef) -> ProgramPlan:
                 # `pdef.stages` was fully validated in ShaderProcessor, so `dced[fn.name]` is
                 # guaranteed to exist here.
                 stage_srcs: dict[ShaderStage, str] = {stage: dced[fn.name] for stage, fn in pdef.stages.items()}
@@ -509,41 +555,11 @@ class Shader:
                 texture_canon, image_canon = BindingRegistry.allocate_opaque_units(self._ctx, prog_name, patched)
                 patched, counter_canon = BindingRegistry.allocate_atomic_counters(self._ctx, prog_name, patched)
                 for stage, entry in entries.items(): self._sources[entry] = patched[stage]
-
-                program = self._ctx.program(
-                    vertex_shader=patched.get(ShaderStage.VERT),
-                    fragment_shader=patched.get(ShaderStage.FRAG),
-                    geometry_shader=patched.get(ShaderStage.GEOM),
-                    tess_control_shader=patched.get(ShaderStage.TESC),
-                    tess_evaluation_shader=patched.get(ShaderStage.TESE),
+                return ProgramPlan(
+                    prog_name, dict(patched), entries, canon, uniform_canon, texture_canon, image_canon, counter_canon,
                 )
-                BindingRegistry.verify_link(program, canon, prog_name, uniform_canon)
-                BindingRegistry.assign_opaque_units(program, texture_canon, image_canon)
-                active_bindings = BindingRegistry.active_atomic_counter_bindings(program)
-                counter_canon = {n: pos for n, pos in counter_canon.items() if pos[0] in active_bindings}
-                self._programs[prog_name] = program
-                pipeline = self._pipelines[prog_name] = Pipeline(
-                    self._ctx, prog_name, program, bindings=self._to_handles(canon),
-                    texture_units=texture_canon, image_units=image_canon,
-                    atomic_counters=counter_canon,
-                )
-                self._attach_printf_log(pipeline)
 
-            except (TlangLinkError, TlangBindingError) as e:
-                logger.error(str(e))
-                self._failures.append(e)
-                failed_entries.update(fn.name for fn in pdef.stages.values())
-                if self._strict: raise
-
-            except Exception as e:
-                logger.error("Failed to link program '%s': %s", prog_name, e)
-                err = TlangLinkError(
-                    f"Failed to link program '{prog_name}': {e}",
-                    Shader._parse_error_location(str(e), self._name),
-                )
-                self._failures.append(err)
-                failed_entries.update(fn.name for fn in pdef.stages.values())
-                if self._strict: raise err from e
+            self._program_artifact(prog_name, plan_program, [fn.name for fn in pdef.stages.values()], failed_entries)
 
         # A declared entry point is "ok" when it produced a kernel (compute) or belongs to a
         # program that linked (raster). A raster entry orphaned from every [program(...)] was
@@ -575,6 +591,102 @@ class Shader:
             'Shader built in %.2f seconds with %d kernels and %d programs',
             t1 - t0, len(self._kernels), len(self._programs)
         )
+
+    def _kernel_artifact(self, name: str, make_plan, error_source: str, failed_entries: set[str]) -> None:
+        stage = ShaderStage.COMP
+        try:
+            plan = make_plan()
+            self._plans.append(plan)
+            self._link_kernel(plan)
+
+        except TlangBindingError as e:
+            logger.error(str(e))
+            self._failures.append(e)
+            failed_entries.add(name)
+            if self._strict: raise
+
+        except Exception as e:
+            logger.error("Failed to compile %s shader '%s': %s", stage, name, e)
+            err = TlangCompileError(
+                f"Failed to compile {stage} shader '{name}': {e}",
+                Shader._parse_error_location(str(e), self._name),
+                stage=str(stage), entry_point=name, source=error_source,
+            )
+            self._failures.append(err)
+            failed_entries.add(name)
+            if self._strict: raise err from e
+
+    def _program_artifact(self, prog_name: str, make_plan, entry_names: list[str], failed_entries: set[str]) -> None:
+        try:
+            plan = make_plan()
+            self._plans.append(plan)
+            self._link_program(plan)
+
+        except (TlangLinkError, TlangBindingError) as e:
+            logger.error(str(e))
+            self._failures.append(e)
+            failed_entries.update(entry_names)
+            if self._strict: raise
+
+        except Exception as e:
+            logger.error("Failed to link program '%s': %s", prog_name, e)
+            err = TlangLinkError(
+                f"Failed to link program '{prog_name}': {e}",
+                Shader._parse_error_location(str(e), self._name),
+            )
+            self._failures.append(err)
+            failed_entries.update(entry_names)
+            if self._strict: raise err from e
+
+    def _link_kernel(self, plan: KernelPlan) -> None:
+        shader = self._ctx.compute_shader(plan.source)
+        BindingRegistry.verify_link(shader, plan.canon, plan.name, plan.uniform_canon)
+        BindingRegistry.assign_opaque_units(shader, plan.texture_units, plan.image_units)
+        active_bindings = BindingRegistry.active_atomic_counter_bindings(shader)
+        counters = {n: pos for n, pos in plan.counters.items() if pos[0] in active_bindings}
+        kernel = self._kernels[plan.name] = Kernel(
+            self._ctx, plan.name, shader, bindings=self._to_handles(plan.canon),
+            texture_units=dict(plan.texture_units), image_units=dict(plan.image_units),
+            atomic_counters=counters,
+        )
+        self._attach_printf_log(kernel)
+
+    def _link_program(self, plan: ProgramPlan) -> None:
+        program = self._ctx.program(
+            vertex_shader=plan.sources.get(ShaderStage.VERT),
+            fragment_shader=plan.sources.get(ShaderStage.FRAG),
+            geometry_shader=plan.sources.get(ShaderStage.GEOM),
+            tess_control_shader=plan.sources.get(ShaderStage.TESC),
+            tess_evaluation_shader=plan.sources.get(ShaderStage.TESE),
+        )
+        BindingRegistry.verify_link(program, plan.canon, plan.name, plan.uniform_canon)
+        BindingRegistry.assign_opaque_units(program, plan.texture_units, plan.image_units)
+        active_bindings = BindingRegistry.active_atomic_counter_bindings(program)
+        counters = {n: pos for n, pos in plan.counters.items() if pos[0] in active_bindings}
+        self._programs[plan.name] = program
+        pipeline = self._pipelines[plan.name] = Pipeline(
+            self._ctx, plan.name, program, bindings=self._to_handles(plan.canon),
+            texture_units=dict(plan.texture_units), image_units=dict(plan.image_units),
+            atomic_counters=counters,
+        )
+        self._attach_printf_log(pipeline)
+
+    def _replay(self, record: ShaderRecord) -> None:
+        """Link fresh GL objects for every artifact of a cached build, in build order."""
+        self._declared_entries = set(record.declared_entries)
+        self._sources = dict(record.sources)
+        failed_entries: set[str] = set()
+        for plan in record.plans:
+            if isinstance(plan, KernelPlan):
+                logger.info("-> Compiling kernel: %s", plan.name)
+                self._kernel_artifact(plan.name, lambda plan=plan: plan, plan.source, failed_entries)
+                if plan.name in failed_entries: self._sources[plan.name] = plan.source
+            else:
+                logger.info("-> Linking program: %s", plan.name)
+                self._program_artifact(plan.name, lambda plan=plan: plan, list(plan.entries.values()), failed_entries)
+                for stage, entry in plan.entries.items():
+                    if entry in failed_entries: self._sources[entry] = plan.sources[stage]
+        self._ok = not self._failures
 
     @staticmethod
     def build_map(map: dict[int, ShaderSourceLine]) -> str:

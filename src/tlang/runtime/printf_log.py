@@ -177,6 +177,16 @@ class PrintfTable:
     def __len__(self) -> int:
         return len(self._callsites)
 
+    def snapshot(self) -> tuple[list[str], list['PrintfCallSite']]:
+        return list(self._format_list), list(self._callsites)
+
+    def restore(self, formats: list[str], callsites: list['PrintfCallSite']) -> None:
+        """Replace this table's contents with a `snapshot()`, in place, so a `PrintfLog`
+        already holding this table decodes against the restored ids."""
+        self._format_list = list(formats)
+        self._formats = {text: fid for fid, text in enumerate(self._format_list)}
+        self._callsites = list(callsites)
+
 
 # ---------------------------------------------------------------------------
 # Formatting: a call site's raw format text (with tlang's %d/%u/%f/%x/%%) translated once
