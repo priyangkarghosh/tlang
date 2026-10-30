@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_glsl_scan_mask.py
-# @description   `glsl_scan.mask` against the per-character reference it replaced: byte-identical
+# @description   `glsl_scan.mask` against a per-character reference blanking (`_reference`): byte-identical
 #                on a synthetic corpus and, when PBD_TREE names a pbd checkout, on every text a
 #                GL-free build of that tree masks, and on the tree's final generated GLSL.
 # -------------------------------------------------------------
