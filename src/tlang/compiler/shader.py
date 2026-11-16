@@ -10,7 +10,8 @@ import logging
 
 from tlang.compiler.binding_registry import BindingRegistry
 from tlang.compiler.build_cache import link_step
-from tlang.compiler.dead_code import find_missing_export_calls, remove_dead_blocks, remove_dead_functions
+from tlang.compiler.dead_code import CALL_SITE_PATTERN, find_missing_export_calls, remove_dead_blocks, remove_dead_functions
+from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangAttributeError, TlangBindingError, TlangCompileError, TlangError, TlangLinkError
 logger = logging.getLogger(__name__)
 
@@ -385,12 +386,37 @@ class Shader:
         return f.stage is None and f.exported
 
     @staticmethod
+    def _dependency_order(links: list[FunctionDef]) -> list[FunctionDef]:
+        """`links` reordered so every helper follows the linked helpers it calls (GLSL needs a
+        definition before its call site). Among helpers that are ready, the earliest in the source
+        file goes first, so the order is deterministic. Calls are found textually, on masked text.
+        A cycle (illegal in GLSL) falls back to source order and is left for the driver to report.
+        """
+        if len(links) < 2: return list(links)
+        by_name = {f.name: f for f in links}
+        callees: dict[int, set[str]] = {}
+        for f in links:
+            called = {m.group(1) for m in CALL_SITE_PATTERN.finditer(mask(Shader.build_map(f.line_body)))}
+            callees[id(f)] = (called & by_name.keys()) - {f.name}
+
+        pending = sorted(links, key=lambda f: f.line_start)
+        emitted: set[str] = set()
+        ordered: list[FunctionDef] = []
+        while pending:
+            ready = next((f for f in pending if callees[id(f)] <= emitted), pending[0])
+            pending.remove(ready)
+            ordered.append(ready)
+            emitted.add(ready.name)
+        return ordered
+
+    @staticmethod
     def _func_header_regex(ret_type: str, name: str) -> re.Pattern:
         ret = r'\s+'.join([re.escape(w) for w in ret_type.split()])
         return re.compile(rf'\b{ret}\s+{re.escape(name)}\s*\(', re.MULTILINE)
 
     def _raise_missing_export(
         self, func: FunctionDef, missing: set[str], process: ShaderProcessor, dep_plain_funcs: dict[str, str],
+        links: list[FunctionDef] | tuple[FunctionDef, ...] = (),
     ) -> None:
         """Raises for the first `missing` name (sorted for determinism) that resolves to a
         real module-scope function -- same file or an [include]d one -- so T15's raw driver
@@ -400,8 +426,24 @@ class Shader:
         """
         same_file = {f.name: f for f in process.funcs.items if f.stage is None}
 
+        def linked_caller(name: str) -> FunctionDef | None:
+            # The [link]ed helper whose own body makes the call, if the entry point's doesn't.
+            pattern = re.compile(rf'\b{re.escape(name)}\s*\(')
+            if pattern.search(mask(Shader.build_map(func.line_body))): return None
+            return next((f for f in links if pattern.search(mask(Shader.build_map(f.line_body)))), None)
+
         for name in sorted(missing):
-            if (helper := same_file.get(name)) is not None:
+            if (helper := same_file.get(name)) is not None and (via := linked_caller(name)) is not None:
+                # [link] is not transitive: a linked helper's callees need their own [link].
+                raise TlangAttributeError(
+                    f"'{via.name}' (linked into '{func.name}') calls '{name}', a module-scope function "
+                    f"defined in '{self._name}' but never emitted into this translation unit. [link(...)] "
+                    f"emits only the helpers it names, not the helpers they call. Fix: add "
+                    f"[link('{name}')] on '{func.name}', or [export()] to '{name}'.",
+                    SourceLocation(self._name, helper.line_start),
+                )
+
+            if helper is not None:
                 note = ''
                 if helper.links:
                     # T10: [link(...)] was attached to the helper instead of the caller, so
@@ -465,7 +507,8 @@ class Shader:
             # Linked helpers are emitted from `f.line_body` (already processed: attributes
             # rewritten, constants substituted), not raw `f.body`. Skip helpers already folded
             # into the shared module so each appears exactly once.
-            links = [f for f in func.links if not Shader._in_shared_module(f)]
+            # Callees before callers, regardless of the order the [link(...)]s are listed in.
+            links = Shader._dependency_order([f for f in func.links if not Shader._in_shared_module(f)])
             body_text = ''.join(Shader.build_map(f.line_body) for f in links)
             body_text += pattern.sub('void main(', Shader.build_map(func.line_body), count=1)
 
@@ -496,7 +539,7 @@ class Shader:
             # sites are gone; a reachable caller's aren't, but the check is cheap enough
             # to just always run here rather than depend on that distinction.
             if (missing := find_missing_export_calls(src)):
-                self._raise_missing_export(func, missing, process, dep_plain_funcs)
+                self._raise_missing_export(func, missing, process, dep_plain_funcs, links)
 
             # strip functions unreachable from `main` -- must run before the block DCE below
             # so it only sees blocks text `main` can actually reach.

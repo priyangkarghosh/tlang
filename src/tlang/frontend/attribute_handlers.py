@@ -615,7 +615,9 @@ SPECS: list[AttrSpec] = [
     AttrSpec(
         name='link', scope=Scope.GLOBAL, params=(Param('name', str, positional=0),),
         handler=AttributeHandlers.link,
-        summary="Inlines another function's body immediately before this one's, in its stage source.",
+        summary="Inlines another function's body immediately before this one's, in its stage source. "
+                "Several [link]s are emitted callees-first, whatever order they are written in; "
+                "not transitive (a linked helper's own callees need linking too).",
         example="[link('helper')]",
     ),
     AttrSpec(
@@ -638,9 +640,10 @@ SPECS: list[AttrSpec] = [
         example="[numthreads(64, 1, 1)]",
     ),
     AttrSpec(
-        name='glsl', scope=Scope.GLOBAL, deferred=True, aliases=('resourceblock',),
+        name='glsl', scope=Scope.GLOBAL, deferred=True, aliases=('resourceblock',), raw=True,
         handler=AttributeHandlers.glsl,
-        summary="Escapes into raw GLSL: injects the text verbatim immediately before this function's body.",
+        summary="Escapes into raw GLSL: injects the text verbatim immediately before this function's body. "
+                "The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine.",
         example="[glsl(out vec4 fragColor;)]",
     ),
 

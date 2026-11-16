@@ -104,6 +104,7 @@ class AttrSpec:
     literal: str | None = None   # bare pragmas that just emit fixed text (unroll, flatten, ...)
     sets: tuple[str, Any] | None = None  # (settings-slot, fixed value | USE_ARG) for markers
     variadic: bool = False       # accepts arbitrary/dynamic kwargs beyond `params` (e.g. [program(vert=..., frag=...)])
+    raw: bool = False            # the whole argument text is opaque (raw GLSL for [glsl]): never split into args/kwargs
     summary: str = ""
     example: str = ""
 
@@ -321,6 +322,10 @@ class AttrRegistry:
         # Every row sharing a name must agree on scope/deferred-ness: attach-time dispatch has
         # to decide "run now or push to fn.attrs" before the stage is known.
         for name, rows in self._by_name.items():
+            if len({r.raw for r in rows}) > 1:
+                raise ValueError(f"attribute '{name}' has rows disagreeing on raw-ness")
+            if any(r.raw and (r.params or r.variadic) for r in rows):
+                raise ValueError(f"attribute '{name}' is raw, so it cannot declare params")
             if len({r.scope for r in rows}) > 1:
                 raise ValueError(f"attribute '{name}' has rows disagreeing on scope")
             if len({r.deferred for r in rows}) > 1:
@@ -333,6 +338,10 @@ class AttrRegistry:
 
     def rows(self, name: str) -> list[AttrSpec]:
         return self._by_name.get(self.canonical(name), [])
+
+    def is_raw(self, name: str) -> bool:
+        """True when `name` (or an alias of it) takes its argument text verbatim, e.g. [glsl]."""
+        return any(r.raw for r in self.rows(name))
 
     def _suggest(self, name: str) -> str:
         matches = difflib.get_close_matches(name, self.all_names, n=1)
@@ -386,7 +395,7 @@ def generate_docs(registry: AttrRegistry) -> str:
     for name in registry.all_names:
         for spec in registry.rows(name):
             stages = ', '.join(s.value for s in sorted(spec.stages, key=lambda s: s.value)) if spec.stages else 'any'
-            params = '; '.join(
+            params = 'raw GLSL (verbatim, not parsed as arguments)' if spec.raw else '; '.join(
                 f"{p.name}: {p.type.__name__}"
                 + (f" ∈ {{{','.join(p.choices)}}}" if p.choices else "")
                 + (f" = {p.default!r}" if p.default is not _MISSING else "")
