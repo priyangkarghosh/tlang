@@ -13,8 +13,9 @@ import time
 from collections.abc import Mapping
 from typing import Any
 from moderngl import (
-    ATOMIC_COUNTER_BARRIER_BIT, SHADER_STORAGE_BARRIER_BIT, Buffer, ComputeShader,
-    Context, StorageBlock, Texture, Uniform, UniformBlock
+    ATOMIC_COUNTER_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
+    SHADER_STORAGE_BARRIER_BIT, TEXTURE_FETCH_BARRIER_BIT, TEXTURE_UPDATE_BARRIER_BIT, Buffer,
+    ComputeShader, Context, StorageBlock, Texture, Uniform, UniformBlock
 )
 from OpenGL.GL import (
     glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER,
@@ -28,6 +29,15 @@ from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, s
 from tlang.runtime.buffer_pool import TempHandle
 
 logger = logging.getLogger(__name__)
+
+# Barrier bits after a kernel that writes an image, one per common next reader: `imageLoad`
+# (SHADER_IMAGE_ACCESS), `texture()`/`texelFetch` (TEXTURE_FETCH), `Texture.read`/`write`
+# (TEXTURE_UPDATE), use as a framebuffer attachment (FRAMEBUFFER). PIXEL_BUFFER is omitted:
+# it orders buffer-object transfers, not textures.
+IMAGE_WRITE_BARRIER_BITS = (
+    SHADER_IMAGE_ACCESS_BARRIER_BIT | TEXTURE_FETCH_BARRIER_BIT | TEXTURE_UPDATE_BARRIER_BIT
+    | FRAMEBUFFER_BARRIER_BIT
+)
 
 # sentinel distinguishing "never cached" from a cached value of `None`
 _NOT_CACHED = object()
@@ -146,7 +156,7 @@ class Kernel:
         '_texture_units', '_image_units', '_texture_bindings', '_image_bindings',
         '_bound_texture_generation', '_bound_image_generation',
         '_atomic_counters', '_counter_bindings', '_bound_counter_generation',
-        '_local_size',
+        '_local_size', '_resource_names',
     )
 
     def __init__(
@@ -226,6 +236,10 @@ class Kernel:
         # change. See `local_size`.
         self._local_size: tuple[int, int, int] | None = None
 
+        # Names `bind()` routes beyond SSBO blocks (samplers, images, counters, plain uniforms);
+        # computed on first use, since the canons above are final once the kernel exists.
+        self._resource_names: frozenset[str] | None = None
+
     @property
     def ctx(self): return self._ctx # mgl context
 
@@ -284,14 +298,18 @@ class Kernel:
     @property
     def default_barrier_bits(self) -> int:
         """`SHADER_STORAGE_BARRIER_BIT`, plus `ATOMIC_COUNTER_BARRIER_BIT` when this artifact
-        declares a genuinely-used (per `atomic_counters`) counter. Consumers used to hand-write
-        that OR themselves, with a comment explaining why -- tlang knows its own artifact's
-        counter set, so it derives this instead. This is what `dispatch`/`dispatch_indirect` use
+        declares a genuinely-used (per `atomic_counters`) counter, plus `IMAGE_WRITE_BARRIER_BITS`
+        (image access, texture fetch, texture update, framebuffer) when it declares a
+        genuinely-used (per `image_units`) image uniform. This is what `dispatch`/`dispatch_indirect` use
         whenever `barrier_bits` is not passed explicitly; an explicit value always wins
         unchanged. Exposed read-only so a caller can inspect what a bare `dispatch()` will use
-        without needing to trigger one."""
+        without needing to trigger one.
+
+        Samplers alone add nothing: a kernel that only reads textures leaves nothing for a later
+        command to wait on."""
         bits = SHADER_STORAGE_BARRIER_BIT
         if self._atomic_counters: bits |= ATOMIC_COUNTER_BARRIER_BIT
+        if self._image_units: bits |= IMAGE_WRITE_BARRIER_BITS
         return bits
 
     @property
@@ -477,10 +495,11 @@ class Kernel:
         # other kernel/pipeline has touched the global table in the meantime.
         self._bound_generation = -1
 
-    def bind(self, **explicit: Buffer | tuple[Buffer, int, int]) -> None:
+    def bind(self, **explicit: Any) -> None:
         """Bind exactly this kernel's REQUIRED set (`self.bindings`, the artifact's declared SSBO
         blocks) by name, drawn from `explicit` first and then from `self.buffer_source` (see the
-        `source` property).
+        `source` property) -- and, from `explicit` alone, every texture, image, atomic counter and
+        uniform this artifact uses (see "Not only buffers" below).
 
         Called with no arguments, every required block is resolved from `self.buffer_source` alone:
 
@@ -500,6 +519,19 @@ class Kernel:
         source) or "not found in the bound buffer source" (fell through to `self.buffer_source` and it
         doesn't have it either) -- the two mean different fixes. Accepts the same value shapes as
         `bind_ssbos`: a bare `Buffer`, or `(Buffer, offset, size)`.
+
+        **Not only buffers.** Any other name in `explicit` that this artifact uses is routed to
+        the strict method for its kind -- a sampler to `bind_texture`, an image to `bind_image`
+        (a `Texture`, or the `bind_images` tuple), an atomic counter to `bind_counter`, a plain
+        uniform to `set_uniform` -- and every name it does not use is ignored, exactly as for
+        buffers. A uniform the compiler optimized out, or a texture a sibling kernel samples but
+        this one never does, is simply skipped, so one dict can serve every kernel:
+
+            kernel.bind(Particles=buf, _mergeTex=tex, _mainTex=img, time=t)
+
+        These come from `explicit` only, never from `buffer_source`, and are not checked for
+        completeness here: a required texture/image never bound raises at dispatch.
+        `bind_texture`/`bind_image`/`set_uniform` stay strict (an unknown name raises).
         """
         for buffer_name in self._bindings:
             if buffer_name in explicit:
@@ -520,6 +552,29 @@ class Kernel:
                 )
             if isinstance(value, tuple): self.bind_ssbo(buffer_name, *value)
             else: self.bind_ssbo(buffer_name, value)
+
+        # One set intersection: names this artifact doesn't use cost nothing per call.
+        if (names := self._resource_names) is None: names = self._resource_names = self._collect_resource_names()
+        if names and (hits := names.intersection(explicit)):
+            for name in hits: self._bind_resource(name, explicit[name])
+
+    def _collect_resource_names(self) -> frozenset[str]:
+        """Every non-SSBO name `bind()` routes: the artifact's used samplers, images and atomic
+        counters, plus every plain uniform the linked program still reflects (an optimized-out
+        uniform is not reflected, so `bind()` skips it)."""
+        uniforms = {n for n in self._mglo if isinstance(self._mglo[n], Uniform)}
+        names = uniforms | self._texture_units.keys() | self._image_units.keys() | self._atomic_counters.keys()
+        return frozenset(names - self._bindings.keys())
+
+    def _bind_resource(self, name: str, value: Any) -> None:
+        if name in self._texture_units: self.bind_texture(name, value)
+        elif name in self._image_units:
+            if isinstance(value, tuple): self.bind_image(name, *value)
+            else: self.bind_image(name, value)
+        elif name in self._atomic_counters:
+            if isinstance(value, tuple): self.bind_counter(name, *value)
+            else: self.bind_counter(name, value)
+        else: self.set_uniform(name, value)
 
     def _suggest_from_source(self, name: str) -> str:
         if self._buffer_source is None: return ''
