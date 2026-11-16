@@ -26,6 +26,7 @@ from OpenGL.GL import (
 from OpenGL.GL.ARB.buffer_storage import glBufferStorage
 
 from tlang.errors import TlangError
+from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import forget_buffer
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,7 @@ class PinnedBuffer:
 
         # PyOpenGL hands back a numpy uint32 when numpy is installed and a plain int when
         # it is not, so `glo`'s type would depend on the environment. Pin it to int.
+        gl_raw.clear_stale_errors('glGenBuffers')  # allocating calls must not be retried
         glo = int(glGenBuffers(1))
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, glo)
         try:
@@ -160,13 +162,14 @@ class PinnedBuffer:
         """
         self._check_alive()
         sz = self._size - offset if size == -1 else size
-        glBindBufferRange(GL_SHADER_STORAGE_BUFFER, binding, self._glo, offset, sz)
+        gl_raw.call(glBindBufferRange, GL_SHADER_STORAGE_BUFFER, binding, self._glo, offset, sz)
 
     def fence(self) -> None:
         """Record a fence covering every GL command submitted so far. Call this immediately
         after issuing GPU work that reads or writes this buffer. Replaces (and deletes) any
         fence recorded by a previous call."""
         self._check_alive()
+        gl_raw.clear_stale_errors('glFenceSync')  # deleting/creating a sync must not be retried
         if self._fence is not None: glDeleteSync(self._fence)
         self._fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
 
@@ -178,6 +181,7 @@ class PinnedBuffer:
         """
         self._check_alive()
         if self._fence is None: return
+        gl_raw.clear_stale_errors('glClientWaitSync')
         status = glClientWaitSync(self._fence, GL_SYNC_FLUSH_COMMANDS_BIT, timeout_ns)
         if status == GL_WAIT_FAILED:
             raise TlangError("glClientWaitSync failed while waiting on a pinned buffer's fence")
@@ -220,6 +224,7 @@ class PinnedBuffer:
         if self._released: return
         self._released = True
         forget_buffer(self)
+        gl_raw.clear_stale_errors('glDeleteBuffers')
         if self._fence is not None:
             glDeleteSync(self._fence)
             self._fence = None

@@ -19,6 +19,7 @@ from OpenGL.GL import (
 )
 
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.kernel import (
@@ -337,7 +338,7 @@ class Pipeline:
             raise TlangBindingError(f"'{name}' is not a declared atomic counter uniform", SourceLocation(module=self._name))
         binding, _counter_offset = pos
         size = max(o + 4 for b, o in self._atomic_counters.values() if b == binding)
-        glBindBufferRange(GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
+        gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
         self._counter_bindings[name] = (buffer, offset)
         was_current = self._bound_counter_generation == counter_table_generation()
         generation = bump_counter_table_generation()
@@ -503,7 +504,7 @@ class Pipeline:
             slot = (ctypes.c_int * 1)()
             for name in sorted(unbound):
                 binding, _off = self._atomic_counters[name]
-                glGetIntegeri_v(GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, slot)
+                gl_raw.call(glGetIntegeri_v, GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, slot)
                 if slot[0]: continue
                 raise TlangBindingError(
                     f"Pipeline '{self._name}' rendered with atomic counter '{name}' unbound: "
@@ -532,7 +533,7 @@ class Pipeline:
 
         for binding, (buffer, offset) in by_binding.items():
             size = max(o + 4 for b, o in self._atomic_counters.values() if b == binding)
-            glBindBufferRange(GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
+            gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
 
         self._bound_counter_generation = (
             bump_counter_table_generation() if self._counter_bindings else counter_table_generation()

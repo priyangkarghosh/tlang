@@ -96,8 +96,7 @@ def test_texture_unit_pool_exhaustion_raises():
 
 
 def test_image_unit_ceiling_falls_back_when_driver_omits_it(caplog):
-    """GL_MAX_IMAGE_UNITS is not reported at all on the reference machine this feature was
-    measured against -- `_max_pool`'s existing fallback path must cover it, loudly."""
+    """A context reporting no GL_MAX_IMAGE_UNITS at all takes `_max_pool`'s fallback path, loudly."""
     import logging
 
     ctx = _ctx()  # no GL_MAX_IMAGE_UNITS key

@@ -9,6 +9,7 @@
 
 import ctypes
 import logging
+import weakref
 from collections import defaultdict
 from typing import Any
 from moderngl import ComputeShader, Context, Program, StorageBlock, Uniform, UniformBlock
@@ -20,6 +21,7 @@ import regex as re
 
 from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime import gl_raw
 from tlang.shader_stages import ShaderStage
 
 logger = logging.getLogger(__name__)
@@ -47,9 +49,7 @@ UNIFORM_STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
 
 # Same, for atomic counter BUFFERS (not counters themselves -- GL packs many counters into
 # one buffer binding, so this is the cap on distinct *bindings* a stage may reference, exactly
-# like the SSBO/UBO limits above are caps on distinct *blocks*). GL_MAX_COMPUTE_ATOMIC_COUNTER_
-# BUFFERS=8 IS reported on the reference machine (RTX 3090 / GL 4.6 / moderngl 5.12) -- unlike
-# GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS below, which is not.
+# like the SSBO/UBO limits above are caps on distinct *blocks*).
 ATOMIC_COUNTER_STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.COMP: 'GL_MAX_COMPUTE_ATOMIC_COUNTER_BUFFERS',
     ShaderStage.VERT: 'GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS',
@@ -70,14 +70,11 @@ STAGE_LIMIT_KEYS: dict[str, dict[ShaderStage, str]] = {
 MAX_POOL_KEY: dict[str, str] = {
     'buffer': 'GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS',
     'uniform': 'GL_MAX_UNIFORM_BUFFER_BINDINGS',
-    # texture and image units are their own separate pools too (verified on an RTX 3090 / GL
-    # 4.6 / moderngl 5.12: GL_MAX_TEXTURE_IMAGE_UNITS=32; GL_MAX_IMAGE_UNITS is not reported by
-    # `ctx.info` at all on that driver, so it always takes the fallback path below).
+    # texture and image units are their own separate pools too. moderngl's `ctx.info` table
+    # (5.12) has GL_MAX_TEXTURE_IMAGE_UNITS but omits GL_MAX_IMAGE_UNITS and
+    # GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, so `context_limit` queries those two from GL itself.
     'texture': 'GL_MAX_TEXTURE_IMAGE_UNITS',
     'image': 'GL_MAX_IMAGE_UNITS',
-    # atomic counter BUFFER binding-index ceiling -- NOT reported by `ctx.info` at all on the
-    # reference machine (RTX 3090 / GL 4.6 / moderngl 5.12), so this pool always takes the
-    # `_max_pool` fallback path below, exactly like 'image' does there.
     'counter': 'GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS',
 }
 
@@ -200,13 +197,50 @@ ATOMIC_COUNTER_PATTERN = re.compile(
 OFFSET_PATTERN = re.compile(r"\boffset\s*=\s*(\d+)\b")
 
 
+# Per-context results of direct GL limit queries: key -> value (None = GL reports nothing).
+# Weak-keyed, so an entry is dropped with its context.
+_resolved_limits: 'weakref.WeakKeyDictionary[Any, dict[str, int | None]]' = weakref.WeakKeyDictionary()
+# Per-context keys whose fallback has been logged: a missing limit warns once per context.
+_warned_fallbacks: 'weakref.WeakKeyDictionary[Any, set[str]]' = weakref.WeakKeyDictionary()
+
+
+def context_limit(ctx: Any, key: str) -> int | None:
+    """The context's value for GL limit `key`, or `None` when it reports none.
+
+    `ctx.info` (moderngl's table) is read first. It lacks some limits a GL 4.6 driver reports
+    (GL_MAX_IMAGE_UNITS, GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, several per-stage counts), so
+    for a real `moderngl.Context` a missing key is queried from GL directly, once per context.
+    Duck-typed stand-ins (tests' fakes) are answered from `.info` alone.
+    """
+    if (value := ctx.info.get(key)) is not None: return int(value)
+    if not isinstance(ctx, Context): return None
+    try:
+        cache = _resolved_limits.setdefault(ctx, {})
+    except TypeError:  # pragma: no cover -- an un-weakref-able context; just don't cache
+        cache = {}
+    if key not in cache: cache[key] = gl_raw.get_integer(key)
+    return cache[key]
+
+
+def _warn_fallback_once(ctx: Any, key: str, message: str, *args: Any) -> None:
+    try:
+        warned = _warned_fallbacks.setdefault(ctx, set())
+    except TypeError:  # pragma: no cover
+        warned = set()
+    if key in warned: return
+    warned.add(key)
+    logger.warning(message, *args)
+
+
 def context_limits(ctx: Context) -> dict[str, Any]:
-    """Every `ctx.info` entry the allocators read, plus the driver's identity strings: the
+    """Every limit the allocators read, plus the driver's identity strings: the
     context-dependent inputs of a build, for the build cache's key."""
-    keys = {'GL_VENDOR', 'GL_RENDERER', 'GL_VERSION', *MAX_POOL_KEY.values()}
-    for per_stage in STAGE_LIMIT_KEYS.values(): keys.update(per_stage.values())
+    limit_keys = set(MAX_POOL_KEY.values())
+    for per_stage in STAGE_LIMIT_KEYS.values(): limit_keys.update(per_stage.values())
     info = ctx.info
-    return {key: info.get(key) for key in sorted(keys)}
+    out: dict[str, Any] = {key: info.get(key) for key in ('GL_VENDOR', 'GL_RENDERER', 'GL_VERSION')}
+    out.update({key: context_limit(ctx, key) for key in limit_keys})
+    return dict(sorted(out.items()))
 
 
 class BindingRegistry():
@@ -240,9 +274,10 @@ class BindingRegistry():
     def _stage_limit(ctx: Context, stage: ShaderStage, keyword: str = 'buffer') -> tuple[int, str]:
         """The max number of distinct `keyword` blocks `stage` may declare at once."""
         key = STAGE_LIMIT_KEYS[keyword][stage]
-        if (val := ctx.info.get(key)) is not None:
-            return int(val), key
-        logger.warning(
+        if (val := context_limit(ctx, key)) is not None:
+            return val, key
+        _warn_fallback_once(
+            ctx, key,
             "%s not reported by this driver/context -- falling back to %d for "
             "stage '%s'. This is a conservative guess, not a verified hardware "
             "limit; if builds mysteriously fail to link, check the real value.",
@@ -254,9 +289,10 @@ class BindingRegistry():
     def _max_pool(ctx: Context, keyword: str) -> tuple[int, str]:
         """Binding-index ceiling for `keyword`'s pool."""
         key = MAX_POOL_KEY[keyword]
-        if (val := ctx.info.get(key)) is not None:
-            return int(val), key
-        logger.warning(
+        if (val := context_limit(ctx, key)) is not None:
+            return val, key
+        _warn_fallback_once(
+            ctx, key,
             "%s not reported by this driver/context -- falling back to %d.",
             key, FALLBACK_MAX_BINDINGS,
         )
@@ -623,12 +659,12 @@ class BindingRegistry():
         `main` happens to touch.
         """
         prog = linked.glo
-        count = glGetProgramInterfaceiv(prog, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES)
+        count = gl_raw.call(glGetProgramInterfaceiv, prog, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES)
         props = (ctypes.c_uint * 1)(GL_BUFFER_BINDING)
         bindings: set[int] = set()
         for i in range(count):
             params = (ctypes.c_int * 1)()
-            glGetProgramResourceiv(prog, GL_ATOMIC_COUNTER_BUFFER, i, 1, props, 1, None, params)
+            gl_raw.call(glGetProgramResourceiv, prog, GL_ATOMIC_COUNTER_BUFFER, i, 1, props, 1, None, params)
             bindings.add(int(params[0]))
         return bindings
 

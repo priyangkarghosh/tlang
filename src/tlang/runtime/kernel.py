@@ -23,6 +23,7 @@ from OpenGL.GL import (
 )
 
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
 
@@ -308,7 +309,7 @@ class Kernel:
         """
         if self._local_size is None:
             sizes = (ctypes.c_int * 3)()
-            glGetProgramiv(self.glo, GL_COMPUTE_WORK_GROUP_SIZE, sizes)
+            gl_raw.call(glGetProgramiv, self.glo, GL_COMPUTE_WORK_GROUP_SIZE, sizes)
             self._local_size = (sizes[0], sizes[1], sizes[2])
         return self._local_size
 
@@ -658,7 +659,7 @@ class Kernel:
             slot = (ctypes.c_int * 1)()
             for name in sorted(unbound):
                 binding, _off = self._atomic_counters[name]
-                glGetIntegeri_v(GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, slot)
+                gl_raw.call(glGetIntegeri_v, GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, slot)
                 if slot[0]: continue
                 raise TlangBindingError(
                     f"Kernel '{self._name}' dispatched with atomic counter '{name}' unbound: "
@@ -688,7 +689,7 @@ class Kernel:
 
         for binding, (buffer, offset) in by_binding.items():
             size = max(o + 4 for b, o in self._atomic_counters.values() if b == binding)
-            glBindBufferRange(GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
+            gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
 
         generation = bump_counter_table_generation() if self._counter_bindings else _counter_table_generation
         self._bound_counter_generation = generation
@@ -700,7 +701,7 @@ class Kernel:
         `buffer` to the RAW `binding` index immediately (no deferral, no name validation, no
         generation-counter tracking). Prefer `bind_counter`/`bind_counters` for anything tlang
         itself assigned a binding to -- this one takes the number you hand it, on faith."""
-        glBindBufferRange(GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, 4)
+        gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, 4)
 
     def bind_atomic_counters(
         self, *buffers: tuple[int, Buffer] | tuple[int, Buffer, int]
