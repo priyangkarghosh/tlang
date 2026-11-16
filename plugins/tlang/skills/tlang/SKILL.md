@@ -151,11 +151,18 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   entry point can't reach are removed first, then blocks nothing surviving references.
   So `kernel.bindings` is "what this kernel's code actually touches" — an `[export()]`ed
   helper's buffers don't leak into kernels that never call it.
-- **Prefer `kernel.bind(**buffers)` over `bind_ssbos`.** Pass the whole superset you
-  own; the kernel takes the blocks its artifact declares and ignores the rest, so no
-  per-kernel name list has to be kept in sync with the GLSL. A *required* block missing
-  from what you pass raises. `bind_ssbo`/`bind_ssbos` stay the explicit form and still
-  raise on a name the artifact doesn't declare (that's a typo).
+- **Prefer `kernel.bind(**resources)` over the per-kind methods.** Pass the whole superset
+  you own — buffers, textures, images, atomic counters and uniform values in one dict; the
+  kernel (or pipeline) takes what its artifact uses and ignores the rest (another kernel's
+  texture, a uniform the compiler optimized out), so no per-kernel name list has to be
+  kept in sync with the GLSL. A *required* block missing from what you pass raises at
+  `bind()`; a required texture/image never bound raises at dispatch. `bind_ssbo(s)`,
+  `bind_texture(s)`, `bind_image(s)`, `set_uniform(s)` stay the explicit form and still
+  raise on a name the artifact doesn't use (that's a typo).
+- **Don't pass `barrier_bits` just for images.** A bare `dispatch()` already adds the
+  image-access/texture-fetch/texture-update/framebuffer barrier bits when the kernel uses
+  an image (and the atomic-counter bit when it uses a counter); see
+  `kernel.default_barrier_bits`.
 - **Binds are recorded on the kernel and applied at dispatch, not immediately.**
   `dispatch`/`dispatch_for`/`dispatch_indirect`/`dispatch_timed` re-assert that kernel's
   whole set first, so binding through one kernel and dispatching another can no longer
@@ -170,7 +177,12 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
 - **A module-scope helper needs `[export()]`** (module-wide) or `[link('name')]` on the
   entry point (that one kernel). This is deliberate — it's what keeps artifacts small.
   Calling a helper that has neither is now a tlang error naming the helper and the
-  attribute it needs, not a raw GLSL "undefined variable".
+  attribute it needs, not a raw GLSL "undefined variable". Several `[link]`s may be listed
+  in any order (callees are emitted first), but `[link]` is not transitive: a linked
+  helper's own callees need a `[link]` (or `[export()]`) too.
+- **`[glsl(...)]` text is raw GLSL**, never parsed as attribute arguments, so
+  `layout(rgba16f, binding=0) uniform writeonly image2D img;` is fine inside it, and the
+  explicit binding is honoured.
 - **Two `[include]`d modules declaring the same top-level symbol is a tlang error**
   naming both modules and lines, not a driver redefinition at a generated line number.
   Real GLSL overloads (same name, different parameter types) are fine and don't fire it.

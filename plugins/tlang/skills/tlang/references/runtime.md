@@ -33,6 +33,15 @@ exception is re-raised unchanged; if several did, a `TlangBuildError` names ever
 of them, with `.failures` mapping module -> its errors. `False`: failures are logged
 and collected, and the build continues.
 
+That isolation covers every stage, not only the driver: an attribute error while a module
+is parsed (`TlangAttributeError: ... unknown argument ...`), a missing or circular
+`[include]`, a `{{ CONSTANT }}` with no value, a cross-module interface conflict or
+duplicate declaration all fail **that module only**. A module that `[include]`s a failed
+module fails too, with a `TlangDependencyError` naming the include; under `strict=True`
+such knock-on failures don't count toward "several modules failed", so one broken module
+plus its dependents still re-raises the broken module's own error. (Duplicate
+declarations under `strict=False` stay warnings, as before.)
+
 **`keep_sources`.** `False` (default): once an entry point's kernel has compiled (or its
 program has linked) and its bindings are verified, its generated GLSL text is dropped --
 nothing needs it in memory once the driver has it. A **failed** entry point's source is
@@ -106,9 +115,18 @@ k.set_uniforms(threshold=0.5, count=n)
 k['threshold'] = 0.5                                      # __setitem__ == set_uniform
 k['threshold']                                             # __getitem__ -> raw moderngl.Uniform
 
+k.bind(**resources)                                       # LENIENT superset: buffers, textures,
+                                                          # images, counters, uniforms -- see below
+
 k.bindings          # Mapping[str, int] -- SSBO block name -> binding, for debugging
 k.uniform_blocks    # Mapping[str, int] -- UBO block name -> binding, for debugging
 ```
+
+Every per-kind method (`bind_ssbo(s)`, `bind_texture(s)`, `bind_image(s)`, `bind_counter(s)`,
+`set_uniform(s)`) is **strict**: a name the artifact doesn't use raises `TlangBindingError`,
+because naming a resource explicitly and getting it wrong is a typo. `bind(**resources)` is
+the **lenient** form for a superset you share between artifacts — see
+"One dict for every artifact" below.
 
 `bindings` is SSBO-only on both classes; `uniform_blocks` is the UBO equivalent — the
 two are separate GL pools (see `references/resources.md`). Binding numbers are an
@@ -131,7 +149,7 @@ kernel.bind_atomic_counter(binding, buf, offset=0)        # raw escape hatch -- 
 kernel.bind_atomic_counters((0, buf_a), (1, buf_b, 4))
 
 kernel.atomic_counters     # Mapping[str, tuple[int, int]] -- name -> (binding, offset), for debugging
-kernel.default_barrier_bits   # what a bare dispatch(...) will use -- see "Atomic counters" below
+kernel.default_barrier_bits   # what a bare dispatch(...) will use -- see "Default barrier bits" below
 ```
 
 `dispatch` takes **workgroup counts, not thread counts**. With `[numthreads(256,1,1)]`,
@@ -181,6 +199,34 @@ binding path. `dispatch(groups_x, ...)` remains the explicit, raw-group-count fo
 `Pipeline` has no equivalent — work-group size is a compute-only concept (raster stages
 have no `[numthreads(...)]`, and `VAO.render`'s vertex/instance counts are unrelated).
 
+`local_size` (like every raw PyOpenGL call tlang makes — atomic-counter binds and queries,
+pinned-buffer mapping and fences, limit queries) is immune to a GL error that some
+*earlier, unrelated* call left pending (e.g. `ctx.screen.read(components=3)` setting
+`GL_INVALID_OPERATION`), which PyOpenGL would otherwise report against tlang's call. tlang
+clears such an error, logs it once per error code (a warning naming the code: it is a real
+bug, just not tlang's), and still raises its own calls' errors.
+
+## Default barrier bits
+
+A bare `dispatch()`/`dispatch_for()`/`dispatch_indirect()` ends with
+`ctx.memory_barrier(kernel.default_barrier_bits)`, derived from what the artifact uses:
+
+| artifact uses | bits added |
+|---|---|
+| anything (always) | `SHADER_STORAGE_BARRIER_BIT` |
+| an atomic counter | `ATOMIC_COUNTER_BARRIER_BIT` |
+| an image uniform (`imageStore`/`imageLoad`/image atomics) | `SHADER_IMAGE_ACCESS_BARRIER_BIT \| TEXTURE_FETCH_BARRIER_BIT \| TEXTURE_UPDATE_BARRIER_BIT \| FRAMEBUFFER_BARRIER_BIT` (`tlang.runtime.kernel.IMAGE_WRITE_BARRIER_BITS`) |
+
+The image bits cover every way the written texture is commonly consumed next: `imageLoad`
+in another dispatch, `texture()`/`texelFetch` in a dispatch or draw, `Texture.read()`/
+`write()`, and rendering to or blitting from it as an attachment. Samplers alone add
+nothing (reading a texture leaves nothing for a later command to wait on). "Uses" means
+the linked program kept it — a declared-but-unused image adds nothing.
+
+An explicit `barrier_bits=` always wins, and `barrier=False` skips the barrier entirely
+(for chaining passes that don't depend on each other). An image-writing kernel needs no
+`barrier_bits=0x28` (image access | texture fetch) of its own.
+
 ## Blocks are stripped per artifact, by reachability from `main()`
 
 Each entry point gets its own translation unit, and tlang removes from it, in order:
@@ -208,6 +254,46 @@ kernel.bind(**self._buffers)      # extra names ignored; a REQUIRED name missing
 
 `bind_ssbo`/`bind_ssbos` remain the explicit form and still raise `TlangBindingError`
 for a name the artifact does not declare — that is a typo, and worth catching.
+
+### One dict for every artifact: textures, images and uniforms through `bind()`
+
+`bind()` is not buffers-only. Every name in its kwargs that the artifact uses is routed to
+the strict method for its kind, and every name it doesn't use is ignored:
+
+| name is this artifact's... | routed to | value |
+|---|---|---|
+| SSBO block (`kernel.bindings`) | `bind_ssbo` | `Buffer` or `(buffer, offset, size)` |
+| sampler (`kernel.texture_units`) | `bind_texture` | `Texture` |
+| image (`kernel.image_units`) | `bind_image` | `Texture` or `(texture, read, write, level, format)` |
+| atomic counter (`kernel.atomic_counters`) | `bind_counter` | `Buffer` or `(buffer, offset)` |
+| plain uniform the linked program still has | `set_uniform` | the value |
+| anything else (another kernel's resource, a uniform the compiler optimized out, a typo) | ignored | |
+
+So one dict serves several kernels that share some names but not others, with no
+per-kernel name lists to keep in sync with the GLSL:
+
+```python
+frame = dict(Particles=buf, _mergeTex=merge_tex, _mainTex=main_img,
+             time=t, resolution=(w, h), cascadeIndex=i)
+for kernel in (build, extend, merge, resolve):
+    kernel.bind(**frame)        # each takes exactly what its artifact uses
+    kernel.dispatch_for(w, h)
+```
+
+What stays strict:
+
+* A **required SSBO block** that neither the kwargs nor `buffer_source` can supply raises
+  at `bind()`, as before.
+* A **required texture or image** left out raises at `dispatch()` (`render()` for a
+  `Pipeline`) — "dispatched with required texture(s) never bound". `bind()` itself doesn't
+  insist, so textures can still be bound separately with `bind_texture`.
+* Textures, images, counters and uniforms come from the **kwargs only**, never from
+  `buffer_source` (that stays a source of buffers).
+* `Pipeline.bind(**resources)` behaves identically; like its other binds, it binds
+  immediately and `render()` re-asserts.
+
+A name is routed by what the artifact declares, not by the value's type, so don't reuse
+one name for, say, a buffer in one kernel and a uniform in another.
 
 Inspect what an artifact actually got:
 
@@ -315,7 +401,8 @@ assigned a binding to.
 
 **The default `barrier_bits` includes `ATOMIC_COUNTER_BARRIER_BIT` automatically** when the
 kernel's artifact declares a genuinely-used counter (`SHADER_STORAGE_BARRIER_BIT` is always
-included regardless, unchanged from before this feature). Consumers used to hand-write that OR
+included regardless, unchanged from before this feature; image bits are added the same way —
+see "Default barrier bits" above). Consumers used to hand-write that OR
 themselves with a comment explaining why -- `kernel.default_barrier_bits` shows what a bare
 `dispatch()` will use, and an explicitly passed `barrier_bits` still wins exactly as before:
 

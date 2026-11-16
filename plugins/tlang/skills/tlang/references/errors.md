@@ -340,16 +340,24 @@ cs_conflict: Artifact 'cs_conflict': atomic counters 'a' and 'b' are both explic
 ```
 
 **An explicit `binding=` pin past the driver's binding-index ceiling** (`GL_MAX_ATOMIC_COUNTER_
-BUFFER_BINDINGS` is not reported at all on this GPU/driver, so this is the fallback of 8):
+BUFFER_BINDINGS` is 8 on this GPU/driver; moderngl's `ctx.info` doesn't carry it, so tlang
+asks GL directly):
 ```
-cs_ceil: Artifact 'cs_ceil': binding 10 on atomic counter 'a' exceeds the driver's binding-index ceiling (8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS (not reported, using fallback))
+cs_ceil: Artifact 'cs_ceil': binding 10 on atomic counter 'a' exceeds the driver's binding-index ceiling (8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)
 ```
 
 **The binding pool is exhausted** while packing an unpinned counter (every binding up to the
 ceiling is already claimed, by a pin or by an earlier unpinned counter's own packed binding):
 ```
-cs_exhaust: Artifact 'cs_exhaust': out of atomic counter bindings while assigning 'overflow' (binding-index ceiling 8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS (not reported, using fallback))
+cs_exhaust: Artifact 'cs_exhaust': out of atomic counter bindings while assigning 'overflow' (binding-index ceiling 8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)
 ```
+
+A limit the context genuinely doesn't report falls back to 8 and says so — once per
+context and limit, as a warning (`GL_MAX_IMAGE_UNITS not reported by this driver/context --
+falling back to 8.`), and as `(not reported, using fallback)` in any error that uses it.
+Limits missing only from moderngl's `ctx.info` table (`GL_MAX_IMAGE_UNITS`,
+`GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS`, several per-stage counts) are read from GL itself
+and never warn.
 
 **`bind_counter`/`bind_counters` on a name that was never declared, or was pruned as
 declared-but-genuinely-unused** (see `kernel.atomic_counters` -- pruning is scoped to the raw
@@ -422,6 +430,13 @@ Across modules, `[link]` cannot help — only `[export()]` can:
 demo:4: 'cs_go' calls 'scale', a module-scope function defined in included module 'lib' but never exported, so it was never emitted into this translation unit. [link(...)] can't reach across modules -- fix: add [export()] to 'scale' in 'lib'.
 ```
 
+**`[link]` is not transitive.** It emits exactly the helpers it names (callees first,
+whatever order they are listed in), not the helpers *they* call — the artifact gets only
+what you asked for. A linked helper calling an unlinked one names the helper making the call:
+```
+demo:1: 'extendRay' (linked into 'cs_go') calls 'getVolume', a module-scope function defined in 'demo' but never emitted into this translation unit. [link(...)] emits only the helpers it names, not the helpers they call. Fix: add [link('getVolume')] on 'cs_go', or [export()] to 'getVolume'.
+```
+
 **`[link]` decorates the caller and names the helper.** Attached the other way round it
 is silently inert — the helper has no stage, so nothing ever visits its link. tlang
 detects that shape and says so:
@@ -468,6 +483,19 @@ a: Circular dependency detected at 'a'
 ```
 a: Missing dependency: 'nope'
 ```
+
+**An `[include]`d module failed to build** — the including module can't build either, and
+says which include is to blame (fix that module; this error goes away with it). Under
+`strict=True` it doesn't count as a separate failure: if `lib` is the only real failure,
+`lib`'s own error is what's raised.
+```
+demo: [include(lib)] failed to build, so 'demo' cannot either (see 'lib' for the cause)
+```
+
+Every error in this section, and every attribute error raised while a module is parsed,
+fails only its own module (and the modules that include it): `strict=False` logs it and
+collects it in `sm.failures` while the rest of the tree builds; `strict=True` builds the
+rest and raises once at the end.
 
 **Duplicate module name** (two files map to the same dotted name):
 ```
@@ -526,6 +554,20 @@ error: Type mismatch between variables of same name "vcolor"
 Under `strict=False`, every one of the above becomes a logged warning instead of a
 raised exception, and the build continues with that kernel/program simply absent —
 which then surfaces later as a `KeyError` on `get_kernel`/`get_program`/`get_pipeline`.
+
+## A GL error left pending by code outside tlang
+
+PyOpenGL raises on whatever `glGetError()` holds after each call, so an error left behind by
+an earlier moderngl call (e.g. `ctx.screen.read(components=3)` setting
+`GL_INVALID_OPERATION`) would otherwise surface from tlang's next raw call, as
+`OpenGL.error.GLError(err=1282, ... baseOperation=glGetProgramiv)` out of
+`kernel.dispatch_for(...)`. tlang clears it and logs a warning (once per error code;
+repeats go to DEBUG), and its own call proceeds:
+```
+WARNING tlang.runtime.gl_raw: Cleared GL error(s) GL_INVALID_OPERATION left pending by an earlier GL call outside tlang, so they are not blamed on tlang's glGetIntegerv. They are not tlang's: check the GL calls made before this one (e.g. with ctx.error after each).
+```
+The warning points at a real bug in the calling code — check `ctx.error` after the GL calls
+made before tlang's to find it.
 
 ## BufferPool errors
 

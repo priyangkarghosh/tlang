@@ -417,6 +417,23 @@ syntax the struct parser doesn't accept.
 void fs_main() { fragColor = vec4(1.0); }
 ```
 
+The text is never parsed as attribute arguments, so GLSL that looks like `name=value`
+or contains commas is fine — including explicit bindings:
+
+```glsl
+[shader('compute'), numthreads(16, 16, 1)]
+[glsl(
+    layout(rgba16f, binding=0) uniform writeonly image2D _mainTex;   // pinned to image unit 0
+    layout(rgba16f) uniform writeonly image2D _accum;                 // tlang picks a free unit
+    uniform sampler2D _mergeTex;
+)]
+void build_cascade() { ... }
+```
+
+A `binding = N` written here is honoured like any other pin: tlang's texture/image-unit
+allocation keeps `N` for that name and assigns every unpinned sampler/image around it
+(two names pinned to the same unit is a build error).
+
 Its `layout(...) in;`/`out;` lines conflict-check against the stage's generated
 layout, so you can't silently emit two contradictory qualifiers. Prefer the struct
 form for new code; do not "fix" existing `[glsl(...)]` usage unasked.
