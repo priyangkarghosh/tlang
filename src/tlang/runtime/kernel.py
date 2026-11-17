@@ -28,6 +28,7 @@ from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.resource_kinds import BUFFER, Declaration, declarations, fits, mismatch_error, route
+from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 
 logger = logging.getLogger(__name__)
 
@@ -545,6 +546,8 @@ class Kernel:
             origin = ''
             if buffer_name in explicit:
                 value = explicit[buffer_name]
+            elif buffer_name == PRINTF_BUFFER_HANDLE:
+                continue  # debug builds attach the printf log themselves
             elif self._buffer_source is not None:
                 if buffer_name not in self._buffer_source:
                     raise TlangBindingError(

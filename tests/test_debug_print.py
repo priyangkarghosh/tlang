@@ -402,6 +402,30 @@ def test_printf_single_uint_arg_multiple_invocations(gl_ctx, debug_shader):
 
 
 @pytest.mark.gl
+def test_bind_kwargs_do_not_need_the_printf_log(gl_ctx, debug_shader):
+    """The log block is attached by tlang itself, so bind(**buffers) must not demand it."""
+    sm, shader = debug_shader
+    kernel = shader.get_kernel('cs_printf_single')
+    assert BUFFER_HANDLE in kernel.bindings
+    out_b = gl_ctx.buffer(reserve=4)
+    kernel.bind(OutB=out_b)
+    kernel.dispatch(1, 1, 1)
+    gl_ctx.finish()
+    assert sm.stdout.drain() == [f'dbg:{_SINGLE_LINE}  gid 0']
+
+
+@pytest.mark.gl
+def test_bind_from_buffer_source_does_not_need_the_printf_log(gl_ctx, debug_shader):
+    sm, shader = debug_shader
+    kernel = shader.get_kernel('cs_printf_single')
+    kernel.buffer_source = {'OutB': gl_ctx.buffer(reserve=4)}
+    kernel.bind()
+    kernel.dispatch(1, 1, 1)
+    gl_ctx.finish()
+    assert sm.stdout.drain() == [f'dbg:{_SINGLE_LINE}  gid 0']
+
+
+@pytest.mark.gl
 def test_kernel_with_no_printf_call_gets_no_log_buffer_even_in_debug_mode(gl_ctx, debug_shader):
     _sm, shader = debug_shader
     kernel = shader.get_kernel('cs_no_printf')
