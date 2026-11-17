@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `Kernel.bind(**resources)` / `Pipeline.bind(**resources)` take textures, images, atomic
+  counters and uniform values as well as buffers. Each name the artifact uses is routed to
+  `bind_texture`/`bind_image`/`bind_counter`/`set_uniform`; names it doesn't use (a sibling
+  kernel's texture, a uniform the compiler optimized out) are ignored, so one dict serves
+  every kernel. The per-kind methods stay strict, a required SSBO missing still raises at
+  `bind()`, and a required texture/image never bound still raises at dispatch/render.
+- `tlang.runtime.kernel.IMAGE_WRITE_BARRIER_BITS` and `tlang.compiler.binding_registry.context_limit`.
 - `tlang.invalidate_bindings(ctx=None)`: tell tlang that code outside it wrote GL's SSBO
   binding table or resized a bound buffer, so every kernel rewrites its bindings.
 - `BufferPool.persistent_names()` returns the persistent buffers' names in registration
@@ -55,6 +62,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Shader.ok`/`.failures`, `ShaderManager.failures`, and `__version__`/`build_info()`.
 
 ### Changed
+- `Kernel.default_barrier_bits` adds `SHADER_IMAGE_ACCESS | TEXTURE_FETCH | TEXTURE_UPDATE |
+  FRAMEBUFFER` barrier bits when the artifact uses an image uniform, the way a used atomic
+  counter adds `ATOMIC_COUNTER_BARRIER_BIT`. Image-writing dispatches no longer need an
+  explicit `barrier_bits=0x28`; an explicit value still wins.
+- `[link(...)]` helpers are emitted in dependency order (callees first, source order breaking
+  ties) instead of the order the attributes were written in. `[link]` stays non-transitive: a
+  linked helper calling an unlinked one is the "never emitted" diagnostic, which now names the
+  linked helper making the call.
+- `ShaderManager` isolates every build stage per module, not only compile/link: an error while
+  a module is parsed, a missing/circular include, a missing `{{ CONSTANT }}`, and (under
+  `strict=True`) a cross-module interface conflict or duplicate declaration fail only that
+  module and the modules that `[include]` it, which fail with a `TlangDependencyError` naming
+  the include. `strict=False` logs and collects them in `failures` and builds the rest;
+  `strict=True` builds the rest and raises once, re-raising the sole cause unchanged when the
+  other failures are only its dependents.
+- GL limits missing from moderngl's `ctx.info` (`GL_MAX_IMAGE_UNITS`,
+  `GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS`, some per-stage counts) are queried from GL directly;
+  a limit the context genuinely lacks warns once per context instead of once per artifact. The
+  build-cache key includes the resolved values, so existing cache entries are rebuilt once.
 - SSBO binding indices are derived from a block name's usage rank, so one name sits on one
   index in every artifact (an explicit `binding = N` is still honoured). Dispatch writes only
   the indices GL does not already hold, and a buffer released through tlang invalidates the
@@ -76,6 +102,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   64-bit atomics on NVIDIA.
 
 ### Fixed
+- `[glsl(...)]`/`[resourceblock(...)]` text was split into attribute arguments, so legal GLSL
+  such as `layout(rgba16f, binding=0) uniform writeonly image2D t;` failed with
+  `unknown argument 'binding'`. The text is now raw; an explicit image/sampler `binding = N`
+  in it is honoured and tlang allocates the other units around it.
+- `ShaderManager(strict=False)` raised on a module whose attribute processing failed instead of
+  collecting it in `failures` and building the rest.
+- `[link('caller'), link('callee')]` emitted `caller` first, so the driver failed with
+  "undefined variable" for `callee`.
+- A GL error left pending by an earlier, unrelated call (e.g. `ctx.screen.read(components=3)`)
+  made tlang's next raw PyOpenGL call raise it -- `Kernel.local_size`/`dispatch_for`,
+  atomic-counter binds, pinned-buffer mapping/fences, program-interface queries. tlang now
+  clears such errors (logging a warning once per error code) and raises only its own.
+- `GL_MAX_IMAGE_UNITS not reported ... falling back to 8` and the same for
+  `GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS` were logged once per module on contexts that do
+  report both: the values were read only from moderngl's `ctx.info`, which lacks them.
 - An error raised while parsing a `[varyings]`/`[uniforms]`/`[buffer]` struct or the
   `[buffer]` single-declarator shorthand, when the attribute and its declaration sit on
   separate physical lines, pointed at the wrong line — off by the declaration's offset

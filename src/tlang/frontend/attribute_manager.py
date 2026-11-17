@@ -106,8 +106,15 @@ class AttributeManager:
         if m:
             # a bare attribute (no parens at all) has raw_args='', args=[], kwargs={}
             raw_args = m.group('args') or ''
-            return Attribute(m.group('name'), raw_args, *cls.parse_args(raw_args))
+            return Attribute(m.group('name'), raw_args, *cls.split_args(m.group('name'), raw_args))
         return None
+
+    @classmethod
+    def split_args(cls, name: str, raw_args: str) -> tuple[list[str], dict[str, str]]:
+        """`parse_args`, except a raw attribute ([glsl]/[resourceblock]) yields no args/kwargs:
+        its text is GLSL, read by the handler from `raw_args`."""
+        if REGISTRY.is_raw(name): return [], {}
+        return cls.parse_args(raw_args)
 
     @staticmethod
     def parse_args(arg_str: str) -> tuple[list[str], dict[str, str]]:
@@ -354,7 +361,7 @@ class AttributeManager:
             return index, line
 
         raw_args = match.group('args') or ''
-        attr = Attribute(match.group('name'), raw_args, *cls.parse_args(raw_args), location=map[index].location(index))
+        attr = Attribute(match.group('name'), raw_args, *cls.split_args(match.group('name'), raw_args), location=map[index].location(index))
         if scope is Scope.GLOBAL:
             # The '#name<args>' form has no same-line-shorthand use case, so its trailing text
             # is always appended verbatim regardless of `tail_consumed`.

@@ -110,8 +110,7 @@ def test_counter_binding_pool_exhaustion_raises():
 
 
 def test_counter_buffer_ceiling_falls_back_when_driver_omits_it(caplog):
-    """GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS is not reported at all on the reference machine this
-    feature was measured against -- `_max_pool`'s existing fallback path must cover it, loudly."""
+    """A context reporting no GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS at all takes `_max_pool`'s fallback path, loudly."""
     ctx = _ctx()  # no GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS key
     stage_sources = _comp_src("uniform atomic_uint a;")
     with caplog.at_level(logging.WARNING):

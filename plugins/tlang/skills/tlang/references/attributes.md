@@ -27,13 +27,13 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 | `fractional_odd_spacing` | global | tese | — | odd, frac_odd | Tess-eval spacing: fractional_odd_spacing. | `[fractional_odd_spacing]` |
 | `frag` | global | frag | early_tests: bool = False | — | Fragment-stage settings. | `[frag(early_tests=true)]` |
 | `geom` | global | geom | in: str ∈ {points,lines,triangles,lines_adjacency,triangles_adjacency} = 'triangles'; out: str ∈ {points,line_strip,triangle_strip} = 'triangle_strip'; max_verts: int = 3; stream: int = None | — | Geometry-stage settings. | `[geom(in='points', out='triangle_strip', max_verts=6)]` |
-| `glsl` | global | any | — | resourceblock | Escapes into raw GLSL: injects the text verbatim immediately before this function's body. | `[glsl(out vec4 fragColor;)]` |
+| `glsl` | global | any | raw GLSL (verbatim, not parsed as arguments) | resourceblock | Escapes into raw GLSL: injects the text verbatim immediately before this function's body. The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine. | `[glsl(out vec4 fragColor;)]` |
 | `include` | global | any | — | — | Pulls another module's exported declarations into this one. | `[include(math)]` |
 | `isolines` | global | tese | — | — | Tess-eval input primitive: isolines. | `[isolines]` |
 | `line_strip` | global | geom | — | — | Geometry output primitive: line_strip. | `[line_strip]` |
 | `lines` | global | geom | — | — | Geometry input primitive: lines. | `[lines]` |
 | `lines_adjacency` | global | geom | — | lines_adj | Geometry input primitive: lines_adjacency. | `[lines_adjacency]` |
-| `link` | global | any | name: str | — | Inlines another function's body immediately before this one's, in its stage source. | `[link('helper')]` |
+| `link` | global | any | name: str | — | Inlines another function's body immediately before this one's, in its stage source. Several [link]s are emitted callees-first, whatever order they are written in; not transitive (a linked helper's own callees need linking too). | `[link('helper')]` |
 | `loop` | function-body | any | — | — | Requests an explicit loop. | `[loop]` |
 | `max_verts` | global | geom | value: int | — | Geometry max output vertices. | `[max_verts(6)]` |
 | `noopt` | function-body | any | — | — | Disables compiler optimization. | `[noopt]` |
@@ -68,6 +68,12 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 - Bare marker attributes like `[triangles]` are shorthand for the equivalent
   stage-settings form (`[geom(in='triangles')]`). Both write the same slot, so
   the last one wins rather than conflicting.
-- `[resourceblock(...)]` takes raw GLSL. Its `layout(...) in;`/`out;` lines
+- `[glsl(...)]` (alias `[resourceblock(...)]`) takes raw GLSL. Its text is never
+  split into attribute arguments, so `layout(rgba16f, binding=0) uniform image2D x;`
+  and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
   conflict-check against the stage's generated layout, so you cannot silently
   emit two contradictory qualifiers.
+- `[link('a'), link('b')]` order does not matter: linked helpers are emitted
+  callees-first (source order breaks ties). `[link]` is not transitive -- a linked
+  helper that calls another module-scope helper needs that one linked (or
+  `[export]`ed) too, and the build error says which.

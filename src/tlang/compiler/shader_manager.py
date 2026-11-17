@@ -20,7 +20,10 @@ from typing import Any, Mapping
 
 from moderngl import Buffer, Context
 from tlang.compiler.dependency_manager import DependencyManager
-from tlang.errors import SourceLocation, TlangAttributeError, TlangBuildError, TlangDependencyError
+from tlang.errors import (
+    SourceLocation, TlangAttributeError, TlangBindingError, TlangBuildError, TlangCompileError,
+    TlangDependencyError, TlangLinkError,
+)
 from tlang.frontend.function_manager import param_type_signature
 from tlang.frontend.interface_registry import InterfaceDecl, InterfaceTable, extern_literal
 from tlang.compiler.build_cache import BuildCache, LogCapture, LogLine, TreeRecord, cache_enabled, tree_key
@@ -36,8 +39,8 @@ def _lookup(table: InterfaceTable, name: str) -> InterfaceDecl | None:
 
 
 def _check_duplicate_declarations(
-    processors: dict[str, ShaderProcessor], dm: DependencyManager, strict: bool,
-) -> None:
+    processors: dict[str, ShaderProcessor], dm: DependencyManager,
+) -> dict[str, list[str]]:
     """Same-named top-level declarations -- plain exported functions, `const`s, raw
     `buffer`/`uniform` blocks -- collide the instant two included modules' text lands in
     the same translation unit; the driver reports that as a redefinition at a
@@ -57,20 +60,24 @@ def _check_duplicate_declarations(
     visited set, so a diamond include graph lists each shared dependency once; nothing
     here needs to guard against comparing a module's declarations against themselves.
 
-    Collects every duplicate across the whole tree before raising/logging once, so one
-    collision never hides the rest -- consistent with `ShaderProcessor._process_global_attrs`.
+    Collects every duplicate across the whole tree and returns them per module -- module name
+    -> the collisions in ITS include closure (modules with none are absent) -- so the caller can
+    fail exactly the modules that cannot build and keep building the rest. One collision never
+    hides another, consistent with `ShaderProcessor._process_global_attrs`.
     """
-    problems: list[str] = []
-    reported: set[tuple] = set()
-
-    def _report(kind: str, ident: str, loc_a: SourceLocation, loc_b: SourceLocation) -> None:
-        a, b = sorted((loc_a, loc_b), key=lambda l: (l.module or '', l.line or 0))
-        key = (kind, ident, a.module, a.line, b.module, b.line)
-        if key in reported: return
-        reported.add(key)
-        problems.append(f"{kind} '{ident}' is declared twice across the include closure (first at {a}, again at {b})")
+    by_module: dict[str, list[str]] = {}
 
     for name in processors:
+        problems: list[str] = []
+        reported: set[tuple] = set()
+
+        def _report(kind: str, ident: str, loc_a: SourceLocation, loc_b: SourceLocation) -> None:
+            a, b = sorted((loc_a, loc_b), key=lambda l: (l.module or '', l.line or 0))
+            key = (kind, ident, a.module, a.line, b.module, b.line)
+            if key in reported: return
+            reported.add(key)
+            problems.append(f"{kind} '{ident}' is declared twice across the include closure (first at {a}, again at {b})")
+
         funcs_seen: dict[tuple[str, tuple[str, ...]], SourceLocation] = {}
         consts_seen: dict[str, SourceLocation] = {}
         blocks_seen: dict[str, SourceLocation] = {}
@@ -97,10 +104,9 @@ def _check_duplicate_declarations(
                 else:
                     seen[decl.name] = loc
 
-    if problems:
-        message = '\n'.join(problems)
-        if strict: raise TlangAttributeError(message)
-        for line in problems: logger.warning("%s (continuing: strict=False)", line)
+        if problems: by_module[name] = problems
+
+    return by_module
 
 
 FILE_EXT = '.tlang'
@@ -168,6 +174,8 @@ class ShaderManager:
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}
+        # Modules that failed only because an [include] of theirs failed (see the strict raise).
+        self._blocked: set[str] = set()
 
         # cache: None defers to the TLANG_CACHE environment variable (on unless '0'/'false'/
         # 'off'/'no'); cache_dir: None defers to TLANG_CACHE_DIR, then the per-user default
@@ -204,8 +212,10 @@ class ShaderManager:
 
         if self._strict and self._failures:
             named = [(name, err) for name, errs in self._failures.items() for err in errs]
-            if len(named) == 1:
-                raise named[0][1]  # sole failure: preserve its exact type/attributes
+            # Dependents of a failed module add no information: one real cause is re-raised as is.
+            causes = [(name, err) for name, err in named if name not in self._blocked]
+            if len(causes) == 1:
+                raise causes[0][1]  # sole failure: preserve its exact type/attributes
 
             lines = '\n'.join(f'{name}: {err}' for name, err in named)
             raise TlangBuildError(
@@ -223,26 +233,68 @@ class ShaderManager:
         # tree -- see the `source` property.
         self._buffer_source: Mapping[str, Buffer] | None = None
 
+    def _fail_module(self, name: str, err: Exception, stage: str) -> None:
+        """Record that module `name` cannot build. Logged here; raised (once, for the whole
+        tree) by the constructor under strict=True, kept in `failures` under strict=False."""
+        logger.error("Shader module '%s' failed while %s: %s", name, stage, err)
+        self._failures.setdefault(name, []).append(err)
+
+    @staticmethod
+    def _failed_include(dm: DependencyManager, name: str, failed: set[str]) -> str | None:
+        """The first module in `name`'s [include] closure (breadth-first, sorted for
+        determinism) that is in `failed`, or `None`."""
+        seen, queue = {name}, [name]
+        while queue:
+            node = queue.pop(0)
+            for dep in sorted(dm.dps_graph.get(node, ())):
+                if dep in failed: return dep
+                if dep in seen: continue
+                seen.add(dep)
+                queue.append(dep)
+        return None
+
     def _build_tree(
         self, ctx: Context, version: str, sources: list[tuple[str, Path, str]], constants: dict,
         keep_sources: bool, debug: bool,
     ) -> None:
+        # Every stage below is per module: a failing module is recorded in `self._failures` and
+        # dropped from `processors`; the rest carry on. The constructor raises (strict=True).
         dm = DependencyManager(constants)
         processors: dict[str, ShaderProcessor] = {}
         for name, fp, text in sources:
-            process = ShaderProcessor(name, text, strict=self._strict)
-            # Must run before `dm.register` below: that call snapshots this module's text for
-            # the {{ CONSTANT }}/[include] pass, so an [extern] constant has to already be
-            # resolved to its final `const ...;` line by then, or the snapshot never sees it.
-            process.resolve_externs(constants)
+            try:
+                process = ShaderProcessor(name, text, strict=self._strict)
+                # Must run before `dm.register` below: that call snapshots this module's text
+                # for the {{ CONSTANT }}/[include] pass, so an [extern] constant has to already
+                # be resolved to its final `const ...;` line by then, or the snapshot never sees it.
+                process.resolve_externs(constants)
+            except Exception as e:
+                self._fail_module(name, e, 'processing its source')
+                continue
             processors[name] = process
             dm.register(process)
+
+        # Drop modules whose [include] closure has a failed, missing or circular module before
+        # anything below walks the dependency graph.
+        processing_failed = set(self._failures)
+        for name in list(processors):
+            try:
+                if (bad := self._failed_include(dm, name, processing_failed)) is not None:
+                    self._blocked.add(name)
+                    raise TlangDependencyError(
+                        f"[include({bad})] failed to build, so '{name}' cannot either (see '{bad}' for the cause)",
+                        SourceLocation(module=name),
+                    )
+                dm.resolve_dependencies(name)
+            except TlangDependencyError as e:
+                self._fail_module(name, e, 'resolving its includes')
+                del processors[name]
 
         # Resolve [uses(...)] before the {{ CONSTANT }} pass so emitted array suffixes are
         # substituted too. A same-name/different-signature conflict is caught here, while both
         # declarations are still visible.
-        iface_problems: list[str] = []
-        for name, process in processors.items():
+        for name, process in list(processors.items()):
+            iface_problems: list[str] = []
             merged = InterfaceTable()
             for dep in dm.resolve_dependencies(name):
                 for decl in processors[dep].interfaces:
@@ -254,32 +306,54 @@ class ShaderManager:
                         f"{existing.location} has '{a_txt}' but {decl.location} has '{b_txt}'"
                     )
                 merged = processors[dep].interfaces.merged_with(merged)
-            process.resolve_interfaces(merged)
-
-        if iface_problems:
-            message = '\n'.join(iface_problems)
-            if self._strict: raise TlangAttributeError(message)
-            for line in iface_problems: logger.warning("%s (continuing: strict=False)", line)
+            try:
+                if iface_problems:
+                    if self._strict: raise TlangAttributeError('\n'.join(iface_problems))
+                    for line in iface_problems: logger.warning("%s (continuing: strict=False)", line)
+                process.resolve_interfaces(merged)
+            except Exception as e:
+                self._fail_module(name, e, 'resolving its interfaces')
+                del processors[name]
 
         # Same-named top-level functions/consts/raw buffer-uniform blocks across a module's
         # merged include closure -- a plain GLSL redefinition, not an interface conflict --
-        # also has to be caught before this text is rendered or handed to a driver.
-        _check_duplicate_declarations(processors, dm, self._strict)
+        # also has to be caught before this text is rendered or handed to a driver. Under
+        # strict=False they are warned about (once each) and left for the driver.
+        warned: set[str] = set()
+        for name, problems in _check_duplicate_declarations(processors, dm).items():
+            if self._strict:
+                self._fail_module(name, TlangAttributeError('\n'.join(problems)), 'checking its include closure')
+                del processors[name]
+                continue
+            for line in problems:
+                if line in warned: continue
+                warned.add(line)
+                logger.warning("%s (continuing: strict=False)", line)
 
-        # `dm.build_all()` only renders module-scope text; function bodies were already popped
+        # `dm.build()` only renders module-scope text; function bodies were already popped
         # out into `FunctionDef.line_body`/`.config` and never see that substitution, so patch
         # them here directly before any `Shader` is built.
-        for process in processors.values():
-            for func in process.funcs.items:
-                for index, line in func.line_body.items():
-                    line.data = dm.render(line.data, process.name, line=index)
-                func.config = [dm.render(cfg, process.name, line=func.line_start) for cfg in func.config]
+        for name, process in list(processors.items()):
+            try:
+                for func in process.funcs.items:
+                    for index, line in func.line_body.items():
+                        line.data = dm.render(line.data, process.name, line=index)
+                    func.config = [dm.render(cfg, process.name, line=func.line_start) for cfg in func.config]
+            except Exception as e:
+                self._fail_module(name, e, 'substituting constants')
+                del processors[name]
 
         # `commons` is rendered GLSL text; each `Shader` runs its own DCE-then-allocate binding
         # pass per artifact. `usage`/`pref_rank` stay global: a project-wide popularity ranking
         # of block names, used by every Shader as a tie-break so a shared block (e.g. `Globals`)
         # gets the same binding across every kernel/program that uses it.
-        commons = dm.build_all()
+        commons: dict[str, str] = {}
+        for name in list(processors):
+            try:
+                commons[name] = dm.build(name)
+            except Exception as e:
+                self._fail_module(name, e, 'substituting constants')
+                del processors[name]
         usage = BindingRegistry.compute_usage(commons)
         pref_rank = BindingRegistry.preference_rank(usage)
 
@@ -314,8 +388,11 @@ class ShaderManager:
                     debug=debug, printf_table=self._printf_table, printf_log=self._printf_log,
                     variants=variant_shaders,
                 )
+            except (TlangCompileError, TlangLinkError, TlangBindingError) as e:
+                self._failures[name] = [e]  # `Shader` logged it where it happened
+                continue
             except Exception as e:
-                self._failures[name] = [e]
+                self._fail_module(name, e, 'building')
                 continue
 
             self._shaders[name] = shader

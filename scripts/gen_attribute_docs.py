@@ -70,9 +70,15 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 - Bare marker attributes like `[triangles]` are shorthand for the equivalent
   stage-settings form (`[geom(in='triangles')]`). Both write the same slot, so
   the last one wins rather than conflicting.
-- `[resourceblock(...)]` takes raw GLSL. Its `layout(...) in;`/`out;` lines
+- `[glsl(...)]` (alias `[resourceblock(...)]`) takes raw GLSL. Its text is never
+  split into attribute arguments, so `layout(rgba16f, binding=0) uniform image2D x;`
+  and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
   conflict-check against the stage's generated layout, so you cannot silently
   emit two contradictory qualifiers.
+- `[link('a'), link('b')]` order does not matter: linked helpers are emitted
+  callees-first (source order breaks ties). `[link]` is not transitive -- a linked
+  helper that calls another module-scope helper needs that one linked (or
+  `[export]`ed) too, and the build error says which.
 """,
 }
 

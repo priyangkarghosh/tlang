@@ -34,6 +34,11 @@ class DependencyManager:
             for sp in self.modules.keys()
         }
 
+    def build(self, name: str) -> str:
+        """One module's rendered text: its [include] closure, then its own module text.
+        `build_all` for a single module, so a caller can isolate one module's failure."""
+        return self._build(name)
+
     def resolve_dependencies(self, name: str) -> list[str]:
         """Return `name`'s full transitive dependency list (name included) in topological order.
 

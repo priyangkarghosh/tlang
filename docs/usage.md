@@ -124,6 +124,10 @@ names it — useful for a helper you want in one entry point without exporting i
 module-wide. A function may be both `[export]`ed and `[link]`ed; it is still emitted
 exactly once.
 
+Several `[link]`s may be listed in any order: linked helpers are emitted callees-first
+(source order breaks ties). `[link]` is not transitive -- a linked helper that calls another
+module-scope helper needs that one linked too (or `[export]`ed), and the build error names it.
+
 ## Programs and kernels
 
 Two different things come out of a build:
@@ -403,7 +407,14 @@ elapsed_ms = kernel.dispatch_timed(n)           # blocks on finish(); profiling 
 
 kernel['threshold'] = 0.5
 kernel.set_uniforms(threshold=0.5, count=n)
+
+kernel.bind(**resources)   # buffers, textures, images, counters, uniforms by name;
+                           # names this kernel doesn't use are ignored
 ```
+
+A bare `dispatch` issues `kernel.default_barrier_bits`: shader-storage always, plus the
+atomic-counter bit when the kernel uses a counter and the image-access/texture-fetch/
+texture-update/framebuffer bits when it uses an image.
 
 `dispatch` takes **workgroup counts, not thread counts**. With `[numthreads(256,1,1)]`,
 covering `n` elements is:

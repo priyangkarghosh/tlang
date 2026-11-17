@@ -19,6 +19,7 @@ from OpenGL.GL import (
 )
 
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.kernel import (
@@ -42,6 +43,7 @@ class Pipeline:
         '_texture_bindings', '_bound_texture_generation',
         '_image_bindings', '_bound_image_generation',
         '_counter_bindings', '_bound_counter_generation',
+        '_resource_names',
     )
 
     def __init__(
@@ -88,6 +90,9 @@ class Pipeline:
         self._bound_image_generation: int = -1
         self._counter_bindings: dict[str, tuple[Buffer, int]] = {}
         self._bound_counter_generation: int = -1
+
+        # Names `bind()` routes beyond SSBO blocks -- see `Kernel._resource_names`.
+        self._resource_names: frozenset[str] | None = None
 
     @property
     def ctx(self): return self._ctx
@@ -226,11 +231,16 @@ class Pipeline:
         shadow.gen = generation = bump_ssbo_table_generation()
         self._bound_generation = generation if was_current else -1
 
-    def bind(self, **explicit: Buffer | tuple[Buffer, int, int]) -> None:
+    def bind(self, **explicit: Any) -> None:
         """Bind exactly this program's REQUIRED set (`self.bindings`) by name, drawn from
         `explicit` first and then from `self.buffer_source` -- mirrors `Kernel.bind`, going
         through `bind_ssbo` (see its docstring) for each name, so every bind is both immediate
-        and recorded for `render()` to re-assert."""
+        and recorded for `render()` to re-assert.
+
+        Like `Kernel.bind`, any other name in `explicit` that this program uses is routed to
+        `bind_texture`/`bind_image`/`bind_counter`/`set_uniform`, and every name it does not use
+        is ignored -- one dict can serve every pipeline and kernel. A required texture/image
+        never bound still raises at `render()`."""
         for buffer_name in self._bindings:
             if buffer_name in explicit:
                 value = explicit[buffer_name]
@@ -250,6 +260,26 @@ class Pipeline:
                 )
             if isinstance(value, tuple): self.bind_ssbo(buffer_name, *value)
             else: self.bind_ssbo(buffer_name, value)
+
+        if (names := self._resource_names) is None: names = self._resource_names = self._collect_resource_names()
+        if names and (hits := names.intersection(explicit)):
+            for name in hits: self._bind_resource(name, explicit[name])
+
+    def _collect_resource_names(self) -> frozenset[str]:
+        """See `Kernel._collect_resource_names`, which this mirrors."""
+        uniforms = {n for n in self._mglo if isinstance(self._mglo[n], Uniform)}
+        names = uniforms | self._texture_units.keys() | self._image_units.keys() | self._atomic_counters.keys()
+        return frozenset(names - self._bindings.keys())
+
+    def _bind_resource(self, name: str, value: Any) -> None:
+        if name in self._texture_units: self.bind_texture(name, value)
+        elif name in self._image_units:
+            if isinstance(value, tuple): self.bind_image(name, *value)
+            else: self.bind_image(name, value)
+        elif name in self._atomic_counters:
+            if isinstance(value, tuple): self.bind_counter(name, *value)
+            else: self.bind_counter(name, value)
+        else: self.set_uniform(name, value)
 
     def _suggest_from_source(self, name: str) -> str:
         if self._buffer_source is None: return ''
@@ -337,7 +367,7 @@ class Pipeline:
             raise TlangBindingError(f"'{name}' is not a declared atomic counter uniform", SourceLocation(module=self._name))
         binding, _counter_offset = pos
         size = max(o + 4 for b, o in self._atomic_counters.values() if b == binding)
-        glBindBufferRange(GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
+        gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
         self._counter_bindings[name] = (buffer, offset)
         was_current = self._bound_counter_generation == counter_table_generation()
         generation = bump_counter_table_generation()
@@ -503,7 +533,7 @@ class Pipeline:
             slot = (ctypes.c_int * 1)()
             for name in sorted(unbound):
                 binding, _off = self._atomic_counters[name]
-                glGetIntegeri_v(GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, slot)
+                gl_raw.call(glGetIntegeri_v, GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, slot)
                 if slot[0]: continue
                 raise TlangBindingError(
                     f"Pipeline '{self._name}' rendered with atomic counter '{name}' unbound: "
@@ -532,7 +562,7 @@ class Pipeline:
 
         for binding, (buffer, offset) in by_binding.items():
             size = max(o + 4 for b, o in self._atomic_counters.values() if b == binding)
-            glBindBufferRange(GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
+            gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset, size)
 
         self._bound_counter_generation = (
             bump_counter_table_generation() if self._counter_bindings else counter_table_generation()
