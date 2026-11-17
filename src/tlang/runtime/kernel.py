@@ -27,6 +27,7 @@ from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
+from tlang.runtime.resource_kinds import BUFFER, Declaration, declarations, fits, mismatch_error, route
 
 logger = logging.getLogger(__name__)
 
@@ -156,7 +157,7 @@ class Kernel:
         '_texture_units', '_image_units', '_texture_bindings', '_image_bindings',
         '_bound_texture_generation', '_bound_image_generation',
         '_atomic_counters', '_counter_bindings', '_bound_counter_generation',
-        '_local_size', '_resource_names',
+        '_local_size', '_declarations', '_routed',
     )
 
     def __init__(
@@ -236,9 +237,9 @@ class Kernel:
         # change. See `local_size`.
         self._local_size: tuple[int, int, int] | None = None
 
-        # Names `bind()` routes beyond SSBO blocks (samplers, images, counters, plain uniforms);
-        # computed on first use, since the canons above are final once the kernel exists.
-        self._resource_names: frozenset[str] | None = None
+        # `resource_declarations` and its non-SSBO names, computed on first use.
+        self._declarations: dict[str, Declaration] | None = None
+        self._routed: frozenset[str] = frozenset()
 
     @property
     def ctx(self): return self._ctx # mgl context
@@ -532,8 +533,16 @@ class Kernel:
         These come from `explicit` only, never from `buffer_source`, and are not checked for
         completeness here: a required texture/image never bound raises at dispatch.
         `bind_texture`/`bind_image`/`set_uniform` stay strict (an unknown name raises).
+
+        **Type-checked.** Every value for a name this artifact uses (buffer source included) must
+        fit what the artifact declares it as (see `resource_declarations`): a buffer for a block
+        or counter, a texture for a sampler or image, a non-GL value for a plain uniform. A
+        mismatch raises `TlangBindingError` before anything is bound.
         """
+        decls = self.resource_declarations
+        buffers: list[tuple[str, Any]] = []
         for buffer_name in self._bindings:
+            origin = ''
             if buffer_name in explicit:
                 value = explicit[buffer_name]
             elif self._buffer_source is not None:
@@ -544,37 +553,39 @@ class Kernel:
                         SourceLocation(module=self._name),
                     )
                 value = self._buffer_source[buffer_name]
+                origin = ' from the bound buffer source'
             else:
                 raise TlangBindingError(
                     f"Kernel '{self._name}' requires buffer '{buffer_name}' but it was not in the "
                     f"provided buffers",
                     SourceLocation(module=self._name),
                 )
-            if isinstance(value, tuple): self.bind_ssbo(buffer_name, *value)
-            else: self.bind_ssbo(buffer_name, value)
+            if not fits(BUFFER, value):
+                raise mismatch_error('Kernel', self._name, buffer_name, decls[buffer_name], value, origin)
+            buffers.append((buffer_name, value))
 
         # One set intersection: names this artifact doesn't use cost nothing per call.
-        if (names := self._resource_names) is None: names = self._resource_names = self._collect_resource_names()
-        if names and (hits := names.intersection(explicit)):
-            for name in hits: self._bind_resource(name, explicit[name])
+        hits = self._routed.intersection(explicit) if self._routed else ()
+        for name in hits:
+            if not fits(decls[name][0], explicit[name]):
+                raise mismatch_error('Kernel', self._name, name, decls[name], explicit[name])
 
-    def _collect_resource_names(self) -> frozenset[str]:
-        """Every non-SSBO name `bind()` routes: the artifact's used samplers, images and atomic
-        counters, plus every plain uniform the linked program still reflects (an optimized-out
-        uniform is not reflected, so `bind()` skips it)."""
-        uniforms = {n for n in self._mglo if isinstance(self._mglo[n], Uniform)}
-        names = uniforms | self._texture_units.keys() | self._image_units.keys() | self._atomic_counters.keys()
-        return frozenset(names - self._bindings.keys())
+        for buffer_name, value in buffers:
+            if isinstance(value, tuple): self.bind_ssbo(buffer_name, *value)
+            else: self.bind_ssbo(buffer_name, value)
+        for name in hits: route(self, name, decls[name][0], explicit[name])
 
-    def _bind_resource(self, name: str, value: Any) -> None:
-        if name in self._texture_units: self.bind_texture(name, value)
-        elif name in self._image_units:
-            if isinstance(value, tuple): self.bind_image(name, *value)
-            else: self.bind_image(name, value)
-        elif name in self._atomic_counters:
-            if isinstance(value, tuple): self.bind_counter(name, *value)
-            else: self.bind_counter(name, value)
-        else: self.set_uniform(name, value)
+    @property
+    def resource_declarations(self) -> Mapping[str, Declaration]:
+        """Every name `bind()` routes -> (kind, GLSL type), e.g. `{'Particles': ('buffer block',
+        'buffer'), 'time': ('uniform', 'float')}`. Only what the linked artifact keeps: an
+        optimized-out uniform or unused sampler is absent."""
+        if self._declarations is None:
+            self._declarations = declarations(
+                self._mglo, self._bindings, self._texture_units, self._image_units, self._atomic_counters,
+            )
+            self._routed = frozenset(self._declarations.keys() - self._bindings.keys())
+        return self._declarations
 
     def _suggest_from_source(self, name: str) -> str:
         if self._buffer_source is None: return ''

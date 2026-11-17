@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kernel's texture, a uniform the compiler optimized out) are ignored, so one dict serves
   every kernel. The per-kind methods stay strict, a required SSBO missing still raises at
   `bind()`, and a required texture/image never bound still raises at dispatch/render.
+  Every routed value (and every `buffer_source` value for a buffer block) is checked against
+  the declared kind; a mismatch raises `TlangBindingError` naming the artifact, the name, its
+  kind and GLSL type, and the value's type, before anything is bound.
+- `Kernel.resource_declarations` / `Pipeline.resource_declarations`: name -> (kind, GLSL type)
+  for everything `bind()` routes, limited to what the linked artifact keeps.
+- `ShaderManager.name_conflicts`, plus one warning per name at build time: resource names that
+  artifacts of one tree use with different kinds (buffer block, sampler, image, atomic counter,
+  uniform) or GLSL types (`float` vs `vec2`, `sampler2D` vs `image2D`). Optimized-out
+  declarations are not counted.
 - `tlang.runtime.kernel.IMAGE_WRITE_BARRIER_BITS` and `tlang.compiler.binding_registry.context_limit`.
 - `tlang.invalidate_bindings(ctx=None)`: tell tlang that code outside it wrote GL's SSBO
   binding table or resized a bound buffer, so every kernel rewrites its bindings.

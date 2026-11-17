@@ -29,6 +29,7 @@ from tlang.frontend.interface_registry import InterfaceDecl, InterfaceTable, ext
 from tlang.compiler.build_cache import BuildCache, LogCapture, LogLine, TreeRecord, cache_enabled, tree_key
 from tlang.compiler.shader import Shader, ShaderRecord
 from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.runtime.resource_kinds import Declaration, describe
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
 
 
@@ -209,6 +210,8 @@ class ShaderManager:
                 with capture.capture():
                     self._build_tree(ctx, version, sources, constants, keep_sources, debug)
                 if not self._failures: self._store_tree(store, key, capture.lines)
+
+        self._name_conflicts = self._find_name_conflicts()
 
         if self._strict and self._failures:
             named = [(name, err) for name, errs in self._failures.items() for err in errs]
@@ -505,6 +508,39 @@ class ShaderManager:
     def failures(self) -> dict[str, list[Exception]]:
         """Module name -> the errors it hit while building (only failed modules are keys)."""
         return self._failures
+
+    @property
+    def name_conflicts(self) -> dict[str, dict[str, str]]:
+        """Resource names that artifacts of this tree use with different meanings: name ->
+        {'module:entry': 'uniform (vec2)', ...}. One `bind(**resources)` dict cannot serve
+        artifacts that disagree on a name. Empty when every shared name means the same thing."""
+        return self._name_conflicts
+
+    def _find_name_conflicts(self) -> dict[str, dict[str, str]]:
+        """Collect, and warn once per name about, every resource name whose kind or GLSL type
+        differs between built artifacts (`resource_declarations`, so only what each linked
+        artifact keeps)."""
+        uses: dict[str, dict[str, Declaration]] = {}
+        for module, shader in sorted(self._shaders.items()):
+            variants = sorted(shader._variants.items(), key=lambda kv: repr(kv[0])) or [((), shader)]
+            for key, built in variants:
+                suffix = f"[{', '.join(f'{k}={v!r}' for k, v in key)}]" if key else ''
+                for name, artifact in (*built.kernels.items(), *built.pipelines.items()):
+                    label = f'{module}:{name}{suffix}'
+                    for res, decl in artifact.resource_declarations.items():
+                        uses.setdefault(res, {})[label] = decl
+
+        conflicts: dict[str, dict[str, str]] = {}
+        for res, by_artifact in sorted(uses.items()):
+            if len(set(by_artifact.values())) < 2: continue
+            conflicts[res] = {label: describe(decl) for label, decl in by_artifact.items()}
+            listing = '; '.join(f'{label} as {text}' for label, text in conflicts[res].items())
+            logger.warning(
+                "Resource name '%s' means different things across artifacts: %s. One "
+                "bind(**resources) dict cannot serve these artifacts together -- rename one if they share one.",
+                res, listing,
+            )
+        return conflicts
 
     @property
     def declared_blocks(self) -> frozenset[str]:
