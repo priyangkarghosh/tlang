@@ -66,6 +66,7 @@ sm['name']                   # same as get_shader(name)
 sm.get_shader('demo')        # -> Shader | None (None if absent OR not fully compiled)
 sm.get_shader('demo', allow_failed=True)   # -> the Shader anyway, to inspect .failures
 sm.failures                  # {module: [errors]} for every module that failed
+sm.name_conflicts            # {name: {'module:entry': 'uniform (vec2)', ...}} -- one name, different meanings
 shader.ok                    # did every declared entry point of this module build
 shader.failures              # this module's errors (empty when ok)
 ```
@@ -120,6 +121,7 @@ k.bind(**resources)                                       # LENIENT superset: bu
 
 k.bindings          # Mapping[str, int] -- SSBO block name -> binding, for debugging
 k.uniform_blocks    # Mapping[str, int] -- UBO block name -> binding, for debugging
+k.resource_declarations   # Mapping[str, (kind, GLSL type)] -- everything bind() routes
 ```
 
 Every per-kind method (`bind_ssbo(s)`, `bind_texture(s)`, `bind_image(s)`, `bind_counter(s)`,
@@ -292,8 +294,21 @@ What stays strict:
 * `Pipeline.bind(**resources)` behaves identically; like its other binds, it binds
   immediately and `render()` re-asserts.
 
-A name is routed by what the artifact declares, not by the value's type, so don't reuse
-one name for, say, a buffer in one kernel and a uniform in another.
+**Values are type-checked.** For every name the artifact uses, the value must fit what
+the artifact declares it as — the "value" column above (a buffer is a `moderngl.Buffer`,
+`TempHandle` or pinned buffer; a texture is `Texture`/`Texture3D`/`TextureArray`/
+`TextureCube`; a plain uniform takes anything that isn't a GL object). This covers values
+drawn from `buffer_source` too. A mismatch raises `TlangBindingError` naming the artifact,
+the name, its declared kind and GLSL type, and the value's type, before anything is bound —
+nothing is passed to GL and no stale binding is left behind. `kernel.resource_declarations`
+shows the mapping (`{'gain': ('uniform', 'float'), 'src': ('sampler', 'sampler2D'), ...}`).
+
+**Conflicts are reported at build time.** After building, `ShaderManager` compares every
+artifact's `resource_declarations` and logs one warning per name used with a different kind
+or GLSL type in different artifacts (`float` vs `vec2`, `sampler2D` vs `image2D`, uniform vs
+buffer block). `sm.name_conflicts` holds the same as `{name: {'module:entry': 'uniform
+(vec2)', ...}}`. It's a warning, not an error — artifacts that never share a bind dict may
+reuse a name freely. Declarations the compiler optimized out don't count.
 
 Inspect what an artifact actually got:
 

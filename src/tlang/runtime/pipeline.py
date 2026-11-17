@@ -22,6 +22,7 @@ from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
+from tlang.runtime.resource_kinds import BUFFER, Declaration, declarations, fits, mismatch_error, route
 from tlang.runtime.kernel import (
     bump_counter_table_generation, bump_image_table_generation, bump_ssbo_table_generation,
     bump_texture_table_generation, counter_table_generation, image_table_generation,
@@ -43,7 +44,7 @@ class Pipeline:
         '_texture_bindings', '_bound_texture_generation',
         '_image_bindings', '_bound_image_generation',
         '_counter_bindings', '_bound_counter_generation',
-        '_resource_names',
+        '_declarations', '_routed',
     )
 
     def __init__(
@@ -91,8 +92,9 @@ class Pipeline:
         self._counter_bindings: dict[str, tuple[Buffer, int]] = {}
         self._bound_counter_generation: int = -1
 
-        # Names `bind()` routes beyond SSBO blocks -- see `Kernel._resource_names`.
-        self._resource_names: frozenset[str] | None = None
+        # `resource_declarations` and its non-SSBO names, computed on first use.
+        self._declarations: dict[str, Declaration] | None = None
+        self._routed: frozenset[str] = frozenset()
 
     @property
     def ctx(self): return self._ctx
@@ -240,8 +242,12 @@ class Pipeline:
         Like `Kernel.bind`, any other name in `explicit` that this program uses is routed to
         `bind_texture`/`bind_image`/`bind_counter`/`set_uniform`, and every name it does not use
         is ignored -- one dict can serve every pipeline and kernel. A required texture/image
-        never bound still raises at `render()`."""
+        never bound still raises at `render()`. Values are type-checked exactly as in
+        `Kernel.bind`: a mismatch raises before anything is bound."""
+        decls = self.resource_declarations
+        buffers: list[tuple[str, Any]] = []
         for buffer_name in self._bindings:
+            origin = ''
             if buffer_name in explicit:
                 value = explicit[buffer_name]
             elif self._buffer_source is not None:
@@ -252,34 +258,36 @@ class Pipeline:
                         SourceLocation(module=self._name),
                     )
                 value = self._buffer_source[buffer_name]
+                origin = ' from the bound buffer source'
             else:
                 raise TlangBindingError(
                     f"Pipeline '{self._name}' requires buffer '{buffer_name}' but it was not in "
                     f"the provided buffers",
                     SourceLocation(module=self._name),
                 )
+            if not fits(BUFFER, value):
+                raise mismatch_error('Pipeline', self._name, buffer_name, decls[buffer_name], value, origin)
+            buffers.append((buffer_name, value))
+
+        hits = self._routed.intersection(explicit) if self._routed else ()
+        for name in hits:
+            if not fits(decls[name][0], explicit[name]):
+                raise mismatch_error('Pipeline', self._name, name, decls[name], explicit[name])
+
+        for buffer_name, value in buffers:
             if isinstance(value, tuple): self.bind_ssbo(buffer_name, *value)
             else: self.bind_ssbo(buffer_name, value)
+        for name in hits: route(self, name, decls[name][0], explicit[name])
 
-        if (names := self._resource_names) is None: names = self._resource_names = self._collect_resource_names()
-        if names and (hits := names.intersection(explicit)):
-            for name in hits: self._bind_resource(name, explicit[name])
-
-    def _collect_resource_names(self) -> frozenset[str]:
-        """See `Kernel._collect_resource_names`, which this mirrors."""
-        uniforms = {n for n in self._mglo if isinstance(self._mglo[n], Uniform)}
-        names = uniforms | self._texture_units.keys() | self._image_units.keys() | self._atomic_counters.keys()
-        return frozenset(names - self._bindings.keys())
-
-    def _bind_resource(self, name: str, value: Any) -> None:
-        if name in self._texture_units: self.bind_texture(name, value)
-        elif name in self._image_units:
-            if isinstance(value, tuple): self.bind_image(name, *value)
-            else: self.bind_image(name, value)
-        elif name in self._atomic_counters:
-            if isinstance(value, tuple): self.bind_counter(name, *value)
-            else: self.bind_counter(name, value)
-        else: self.set_uniform(name, value)
+    @property
+    def resource_declarations(self) -> Mapping[str, Declaration]:
+        """Every name `bind()` routes -> (kind, GLSL type) -- see `Kernel.resource_declarations`."""
+        if self._declarations is None:
+            self._declarations = declarations(
+                self._mglo, self._bindings, self._texture_units, self._image_units, self._atomic_counters,
+            )
+            self._routed = frozenset(self._declarations.keys() - self._bindings.keys())
+        return self._declarations
 
     def _suggest_from_source(self, name: str) -> str:
         if self._buffer_source is None: return ''

@@ -310,6 +310,23 @@ required name is not):
 cs_go: Kernel 'cs_go' requires buffer 'B' but it was not in the provided buffers
 ```
 
+**`bind(...)` given a value that doesn't fit what the artifact declares the name as** —
+raised before anything is bound. Usually one bind dict serving artifacts that use a name
+differently (see the build-time warning below); rename one declaration:
+```
+cs_blur: Kernel 'cs_blur': bind() got moderngl.Buffer for 'gain', which this artifact declares as a uniform (float). A bind dict shared between artifacts needs one meaning per name -- rename one of the declarations.
+```
+The same check covers values drawn from `buffer_source`:
+```
+cs_blur: Kernel 'cs_blur': bind() got moderngl.Texture from the bound buffer source for 'Out', which this artifact declares as a buffer block (buffer). A bind dict shared between artifacts needs one meaning per name -- rename one of the declarations.
+```
+
+**Build-time warning: one name, different meanings across artifacts** (a warning, since
+artifacts that never share a bind dict may reuse a name; also in `sm.name_conflicts`):
+```
+WARNING tlang.compiler.shader_manager: Resource name 'gain' means different things across artifacts: blur:cs_blur as uniform (float); fade:cs_fade as uniform (vec2). One bind(**resources) dict cannot serve these artifacts together -- rename one if they share one.
+```
+
 **`set_uniform` on a name that isn't a uniform** (e.g. it's actually a buffer block
 member, or misspelled):
 ```

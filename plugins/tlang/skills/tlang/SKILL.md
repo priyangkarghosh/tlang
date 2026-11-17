@@ -158,7 +158,10 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   kept in sync with the GLSL. A *required* block missing from what you pass raises at
   `bind()`; a required texture/image never bound raises at dispatch. `bind_ssbo(s)`,
   `bind_texture(s)`, `bind_image(s)`, `set_uniform(s)` stay the explicit form and still
-  raise on a name the artifact doesn't use (that's a typo).
+  raise on a name the artifact doesn't use (that's a typo). `bind()` type-checks every value
+  it routes (a buffer for a block, a texture for a sampler, no GL object for a uniform) and
+  raises on a mismatch; `sm.name_conflicts` (also a build warning) lists names that
+  different artifacts use with different kinds or GLSL types.
 - **Don't pass `barrier_bits` just for images.** A bare `dispatch()` already adds the
   image-access/texture-fetch/texture-update/framebuffer barrier bits when the kernel uses
   an image (and the atomic-counter bit when it uses a counter); see
