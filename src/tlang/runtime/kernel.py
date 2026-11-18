@@ -516,7 +516,9 @@ class Kernel:
             kernel.bind(**self._buffers)
             kernel.dispatch(groups)
 
-        A required name resolved from neither raises `TlangBindingError`. The message names
+        A required name resolved from neither keeps the buffer an earlier bind recorded for it, so
+        a later call can pass only what changed (`kernel.bind(_level=k)`); with nothing recorded it
+        raises `TlangBindingError`. The message names
         whether the miss is "not in the provided buffers" (an incomplete `explicit` and no
         source) or "not found in the bound buffer source" (fell through to `self.buffer_source` and it
         doesn't have it either) -- the two mean different fixes. Accepts the same value shapes as
@@ -548,6 +550,10 @@ class Kernel:
                 value = explicit[buffer_name]
             elif buffer_name == PRINTF_BUFFER_HANDLE:
                 continue  # debug builds attach the printf log themselves
+            elif buffer_name in self._ssbo_bindings and (
+                self._buffer_source is None or buffer_name not in self._buffer_source
+            ):
+                continue  # already recorded by an earlier bind: kept as is
             elif self._buffer_source is not None:
                 if buffer_name not in self._buffer_source:
                     raise TlangBindingError(

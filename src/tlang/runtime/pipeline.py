@@ -253,6 +253,10 @@ class Pipeline:
                 value = explicit[buffer_name]
             elif buffer_name == PRINTF_BUFFER_HANDLE:
                 continue  # debug builds attach the printf log themselves
+            elif buffer_name in self._ssbo_bindings and (
+                self._buffer_source is None or buffer_name not in self._buffer_source
+            ):
+                continue  # already recorded by an earlier bind: kept as is
             elif self._buffer_source is not None:
                 if buffer_name not in self._buffer_source:
                     raise TlangBindingError(

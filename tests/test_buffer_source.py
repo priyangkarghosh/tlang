@@ -174,3 +174,29 @@ def test_declared_blocks_exposes_every_block_name(gl_ctx, make_shader_dir):
     sm, shader = _build(gl_ctx, make_shader_dir, 'src_declared', SRC)
     assert shader.declared_blocks == {'BufOne', 'BufTwo'}
     assert sm.declared_blocks == {'BufOne', 'BufTwo'}
+
+
+def test_later_bind_keeps_recorded_buffers(gl_ctx, make_shader_dir):
+    # a bind passing only some names keeps the buffers an earlier bind recorded for the rest
+    sm, shader = _build(gl_ctx, make_shader_dir, 'src_keep', SRC)
+    kernel = shader.get_kernel('cs_needs_both')
+    one, two = gl_ctx.buffer(reserve=4), gl_ctx.buffer(reserve=4)
+    kernel.bind(BufOne=one, BufTwo=two)
+    other = gl_ctx.buffer(reserve=4)
+    kernel.bind(BufTwo=other)
+    kernel.dispatch(1)
+    gl_ctx.finish()
+    assert _read_u32(one) == 111
+    assert _read_u32(other) == 222
+
+
+def test_later_bind_prefers_source_over_recorded(gl_ctx, make_shader_dir):
+    sm, shader = _build(gl_ctx, make_shader_dir, 'src_keep_source', SRC)
+    kernel = shader.get_kernel('cs_needs_one')
+    old, new = gl_ctx.buffer(reserve=4), gl_ctx.buffer(reserve=4)
+    kernel.bind(BufOne=old)
+    kernel.buffer_source = {'BufOne': new}
+    kernel.bind()
+    kernel.dispatch(1)
+    gl_ctx.finish()
+    assert _read_u32(new) == 111
