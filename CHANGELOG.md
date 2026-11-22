@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
+  setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
+  alongside any other image wrote neither, with no GL error. tlang now sets their units with
+  `glProgramUniform1i`, the call GL specifies for every opaque type.
+
 ### Added
 - `Kernel.bind(**resources)` / `Pipeline.bind(**resources)` take textures, images, atomic
   counters and uniform values as well as buffers. Each name the artifact uses is routed to

@@ -399,3 +399,43 @@ def test_pipeline_bind_texture_routes_correct_texture_via_render(gl_ctx, make_sh
     vao.release()
     tex.release()
     fbo.release()
+
+
+INTEGER_IMAGES_SRC = '''\
+layout(rgba32f) uniform writeonly image2D outF;
+layout(rgba32ui) uniform writeonly uimage2D outU;
+layout(rgba32i) uniform writeonly iimage2D outI;
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_int_images() {
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+    imageStore(outF, c, vec4(1.0, 2.0, 3.0, 4.0));
+    imageStore(outU, c, uvec4(123u, 456u, 789u, 1u));
+    imageStore(outI, c, ivec4(-5, 6, -7, 8));
+}
+'''
+
+
+@pytest.mark.gl
+def test_integer_images_get_their_own_units_and_are_written(gl_ctx, make_shader_dir):
+    """moderngl's Uniform.value doesn't set an integer image's unit (it stays 0), so a float image
+    and two integer images in one kernel would all sit at unit 0 and none would be written. tlang
+    sets the integer ones with glProgramUniform1i: each lands on its own unit with its own data."""
+    shader = _build(gl_ctx, make_shader_dir, 'intimg', INTEGER_IMAGES_SRC)
+    kernel = shader.get_kernel('cs_int_images')
+    assert sorted(kernel.image_units.values()) == [0, 1, 2]
+
+    f = gl_ctx.texture((1, 1), 4, dtype='f4')
+    u = gl_ctx.texture((1, 1), 4, dtype='u4')
+    i = gl_ctx.texture((1, 1), 4, dtype='i4')
+    for t in (f, u, i): t.filter = (moderngl.NEAREST, moderngl.NEAREST)
+    kernel.bind_image('outF', f, read=False, write=True)
+    kernel.bind_image('outU', u, read=False, write=True)
+    kernel.bind_image('outI', i, read=False, write=True)
+    kernel.dispatch(1, 1, 1)
+
+    assert struct.unpack('4f', f.read()) == (1.0, 2.0, 3.0, 4.0)
+    assert struct.unpack('4I', u.read()) == (123, 456, 789, 1)
+    assert struct.unpack('4i', i.read()) == (-5, 6, -7, 8)
+    for t in (f, u, i): t.release()
