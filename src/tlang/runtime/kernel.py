@@ -27,7 +27,9 @@ from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
-from tlang.runtime.resource_kinds import BUFFER, Declaration, declarations, fits, mismatch_error, route
+from tlang.runtime.resource_kinds import (
+    BUFFER, COUNTER, IMAGE, SAMPLER, UNIFORM, Declaration, declarations, fits, mismatch_error, route,
+)
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 
 logger = logging.getLogger(__name__)
@@ -43,6 +45,11 @@ IMAGE_WRITE_BARRIER_BITS = (
 
 # sentinel distinguishing "never cached" from a cached value of `None`
 _NOT_CACHED = object()
+
+# Uniform value types `bind` may skip on `==` alone: immutable, so an equal value is the same value.
+_PLAIN_UNIFORMS = (int, float, bool, tuple)
+# What `bind_image(name, texture)` records for the defaults (read, write, level, format).
+_IMAGE_DEFAULTS = (True, True, 0, 0)
 
 # Process-global generation counter for GL's shader-storage binding table. GL has exactly ONE
 # such table (it's a driver-side array indexed by binding number, not something owned by any one
@@ -158,7 +165,8 @@ class Kernel:
         '_texture_units', '_image_units', '_texture_bindings', '_image_bindings',
         '_bound_texture_generation', '_bound_image_generation',
         '_atomic_counters', '_counter_bindings', '_bound_counter_generation',
-        '_local_size', '_declarations', '_routed',
+        '_local_size', '_declarations', '_routed', '_barrier_bits',
+        '_ssbo_recorded', '_mortal_opaque', '_plan',
     )
 
     def __init__(
@@ -241,6 +249,20 @@ class Kernel:
         # `resource_declarations` and its non-SSBO names, computed on first use.
         self._declarations: dict[str, Declaration] | None = None
         self._routed: frozenset[str] = frozenset()
+        # routed name -> (kind, its `Uniform` when a plain uniform), beside `_routed`.
+        self._plan: dict[str, tuple[str, Any]] = {}
+
+        # How many of `_bindings`' names `_ssbo_bindings` holds: all of them means none is missing.
+        self._ssbo_recorded: int = 0
+        # (table, name) -> resource, for the texture/image/counter records whose resource can
+        # report its own death (an `alive` attribute); the rest cannot die unseen, so no dispatch
+        # looks at them.
+        self._mortal_opaque: dict[tuple[str, str], Any] = {}
+
+        bits = SHADER_STORAGE_BARRIER_BIT
+        if self._atomic_counters: bits |= ATOMIC_COUNTER_BARRIER_BIT
+        if self._image_units: bits |= IMAGE_WRITE_BARRIER_BITS
+        self._barrier_bits: int = bits
 
     @property
     def ctx(self): return self._ctx # mgl context
@@ -309,10 +331,7 @@ class Kernel:
 
         Samplers alone add nothing: a kernel that only reads textures leaves nothing for a later
         command to wait on."""
-        bits = SHADER_STORAGE_BARRIER_BIT
-        if self._atomic_counters: bits |= ATOMIC_COUNTER_BARRIER_BIT
-        if self._image_units: bits |= IMAGE_WRITE_BARRIER_BITS
-        return bits
+        return self._barrier_bits
 
     @property
     def local_size(self) -> tuple[int, int, int]:
@@ -352,7 +371,7 @@ class Kernel:
         if self._image_units: self._assert_image_bindings(allow_unbound)
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
         self._mglo.run(group_x, group_y, group_z)
-        if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self.default_barrier_bits)
+        if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self._barrier_bits)
 
     def dispatch_for(
         self,
@@ -408,7 +427,7 @@ class Kernel:
         # glUseProgram + glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER) + glDispatchComputeIndirect,
         # the same driver work `dispatch`'s `self._mglo.run(...)` does for a direct call.
         self._mglo.run_indirect(buffer, offset)
-        if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self.default_barrier_bits)
+        if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self._barrier_bits)
 
     def dispatch_timed(
         self,
@@ -492,6 +511,7 @@ class Kernel:
         else:
             raw = buffer
             self._mortal.pop(buffer_name, None)
+        if prev is None and buffer_name in self._bindings: self._ssbo_recorded += 1
         self._ssbo_bindings[buffer_name] = (buffer, offset, size, index, raw)
         # Recorded set changed -- force a re-assert on this kernel's next dispatch even if no
         # other kernel/pipeline has touched the global table in the meantime.
@@ -543,6 +563,7 @@ class Kernel:
         mismatch raises `TlangBindingError` before anything is bound.
         """
         decls = self.resource_declarations
+        ssbos = self._ssbo_bindings
         buffers: list[tuple[str, Any]] = []
         for buffer_name in self._bindings:
             origin = ''
@@ -550,7 +571,7 @@ class Kernel:
                 value = explicit[buffer_name]
             elif buffer_name == PRINTF_BUFFER_HANDLE:
                 continue  # debug builds attach the printf log themselves
-            elif buffer_name in self._ssbo_bindings and (
+            elif buffer_name in ssbos and (
                 self._buffer_source is None or buffer_name not in self._buffer_source
             ):
                 continue  # already recorded by an earlier bind: kept as is
@@ -569,20 +590,62 @@ class Kernel:
                     f"provided buffers",
                     SourceLocation(module=self._name),
                 )
+            if (prev := ssbos.get(buffer_name)) is not None and prev[0] is value and prev[1] == 0 and prev[2] == -1:
+                continue  # the record `bind_ssbo(name, value)` would write is already there
             if not fits(BUFFER, value):
                 raise mismatch_error('Kernel', self._name, buffer_name, decls[buffer_name], value, origin)
             buffers.append((buffer_name, value))
 
-        # One set intersection: names this artifact doesn't use cost nothing per call.
-        hits = self._routed.intersection(explicit) if self._routed else ()
-        for name in hits:
-            if not fits(decls[name][0], explicit[name]):
-                raise mismatch_error('Kernel', self._name, name, decls[name], explicit[name])
+        # One set intersection: names this artifact doesn't use cost nothing per call. A name
+        # whose value is already what is recorded is skipped; the rest are applied inline below
+        # (the same records `bind_texture`/`bind_image`/`set_uniform` write) after every value
+        # has been checked.
+        textures, images, uniforms, others = [], [], [], []
+        if self._routed:
+            plan, tex_records, image_records = self._plan, self._texture_bindings, self._image_bindings
+            ucache = self._uniform_cache
+            for name in self._routed.intersection(explicit):
+                value = explicit[name]
+                kind, uniform = plan[name]
+                if kind == SAMPLER:
+                    if tex_records.get(name) is value: continue
+                    group = textures
+                elif kind == IMAGE:
+                    rec = image_records.get(name)
+                    if rec is not None and rec[0] is value and rec[1:] == _IMAGE_DEFAULTS: continue
+                    group = images if type(value) is not tuple else others
+                elif kind == UNIFORM:
+                    if type(value) in _PLAIN_UNIFORMS:
+                        prev = ucache.get(name, _NOT_CACHED)
+                        if prev is value or (prev is not _NOT_CACHED and self._values_equal(prev, value)): continue
+                    group = uniforms
+                else:
+                    rec = self._counter_bindings.get(name)
+                    if rec is not None and rec[0] is value and rec[1] == 0: continue
+                    group = others
+                if not fits(kind, value):
+                    raise mismatch_error('Kernel', self._name, name, decls[name], value)
+                group.append((name, value, uniform) if group is uniforms else (name, value))
 
         for buffer_name, value in buffers:
             if isinstance(value, tuple): self.bind_ssbo(buffer_name, *value)
             else: self.bind_ssbo(buffer_name, value)
-        for name in hits: route(self, name, decls[name][0], explicit[name])
+        if textures:
+            for name, value in textures:
+                self._texture_bindings[name] = value
+                if hasattr(value, 'alive') or self._mortal_opaque: self._note_mortal('texture', name, value)
+            self._bound_texture_generation = -1
+        if images:
+            for name, value in images:
+                self._image_bindings[name] = (value, *_IMAGE_DEFAULTS)
+                if hasattr(value, 'alive') or self._mortal_opaque: self._note_mortal('image', name, value)
+            self._bound_image_generation = -1
+        for name, value, uniform in uniforms:
+            if type(value) in _PLAIN_UNIFORMS:
+                self._uniform_cache[name] = value
+                uniform.value = value
+            else: self.set_uniform(name, value)
+        for name, value in others: route(self, name, self._plan[name][0], value)
 
     @property
     def resource_declarations(self) -> Mapping[str, Declaration]:
@@ -594,6 +657,10 @@ class Kernel:
                 self._mglo, self._bindings, self._texture_units, self._image_units, self._atomic_counters,
             )
             self._routed = frozenset(self._declarations.keys() - self._bindings.keys())
+            self._plan = {
+                name: (self._declarations[name][0], self._mglo[name] if self._declarations[name][0] == UNIFORM else None)
+                for name in self._routed
+            }
         return self._declarations
 
     def _suggest_from_source(self, name: str) -> str:
@@ -636,7 +703,9 @@ class Kernel:
         does not declare at all is a typo, and raises `TlangBindingError` right here.
         """
         self._resolve_texture_unit(name)  # validate now; raises TlangBindingError on typo
+        if self._texture_bindings.get(name) is texture: return  # unchanged: the table generation covers it
         self._texture_bindings[name] = texture
+        self._note_mortal('texture', name, texture)
         self._bound_texture_generation = -1  # force a re-assert on this kernel's next dispatch
 
     def bind_images(self, **images: Texture | tuple[Texture, bool, bool, int, int]) -> None:
@@ -653,8 +722,23 @@ class Kernel:
         `bind_ssbo`'s docstring -- and the same immediate typo check on `name`.
         """
         self._resolve_image_unit(name)  # validate now; raises TlangBindingError on typo
-        self._image_bindings[name] = (image, read, write, level, format)
+        rec = (image, read, write, level, format)
+        if (prev := self._image_bindings.get(name)) is not None and prev[0] is image and prev[1:] == rec[1:]:
+            return  # unchanged: the table generation covers it
+        self._image_bindings[name] = rec
+        self._note_mortal('image', name, image)
         self._bound_image_generation = -1  # force a re-assert on this kernel's next dispatch
+
+    def _note_mortal(self, table: str, name: str, resource: Any) -> None:
+        """Have the dispatch-time liveness check watch `name`'s new record iff `resource` can
+        report its death (`alive`); a record replaced by one that cannot is no longer watched."""
+        if hasattr(resource, 'alive'): self._mortal_opaque[table, name] = resource
+        else: self._mortal_opaque.pop((table, name), None)
+
+    def _assert_alive(self, table: str, message: str) -> None:
+        for (t, name), resource in self._mortal_opaque.items():
+            if t == table and not resource.alive:
+                raise TlangBindingError(message.format(kernel=self._name, name=name), SourceLocation(module=self._name))
 
     def bind_counters(self, **counters: Buffer | tuple[Buffer, int]) -> None:
         loc = self.bind_counter
@@ -685,7 +769,10 @@ class Kernel:
         constructor's docstring) is a typo, and raises `TlangBindingError` right here.
         """
         self._resolve_counter_binding(name)  # validate now; raises TlangBindingError on typo
+        if (prev := self._counter_bindings.get(name)) is not None and prev[0] is buffer and prev[1] == offset:
+            return  # unchanged: the table generation covers it
         self._counter_bindings[name] = (buffer, offset)
+        self._note_mortal('counter', name, buffer)
         self._bound_counter_generation = -1  # force a re-assert on this kernel's next dispatch
 
     def _resolve_counter_binding(self, name: str) -> tuple[int, int]:
@@ -715,13 +802,11 @@ class Kernel:
         matters (nothing bound at that index at all, so the kernel reads no buffer) and drops the
         false positive. `allow_unbound` opts a name out.
         """
-        for name, (buffer, _offset) in self._counter_bindings.items():
-            if not getattr(buffer, 'alive', True):
-                raise TlangBindingError(
-                    f"Kernel '{self._name}': buffer bound to atomic counter '{name}' has been "
-                    f"freed (recycled temp buffer) -- re-bind before dispatching",
-                    SourceLocation(module=self._name),
-                )
+        if self._mortal_opaque:
+            self._assert_alive(
+                'counter', "Kernel '{kernel}': buffer bound to atomic counter '{name}' has been "
+                "freed (recycled temp buffer) -- re-bind before dispatching",
+            )
 
         # A counter this kernel never bound may still be legitimately bound from outside tlang.
         # Ask GL rather than our own records: `GL_ATOMIC_COUNTER_BUFFER_BINDING` reports whatever
@@ -729,7 +814,10 @@ class Kernel:
         # when nothing is. So this fires only on the case that is always a bug -- the kernel will
         # read a counter backed by no buffer at all -- and never on a caller who binds once,
         # globally, outside any Kernel.
-        unbound = {n for n in self._atomic_counters if n not in self._counter_bindings and n not in allow_unbound}
+        unbound = (
+            {n for n in self._atomic_counters if n not in self._counter_bindings and n not in allow_unbound}
+            if len(self._counter_bindings) < len(self._atomic_counters) else None
+        )
         if unbound:
             slot = (ctypes.c_int * 1)()
             for name in sorted(unbound):
@@ -822,7 +910,7 @@ class Kernel:
         missing = [
             name for name in self._bindings
             if name not in self._ssbo_bindings and name not in allow_unbound
-        ]
+        ] if self._ssbo_recorded < len(self._bindings) else None
         if missing:
             raise TlangBindingError(
                 f"Kernel '{self._name}' dispatched with required buffer(s) never bound: "
@@ -889,7 +977,7 @@ class Kernel:
         missing = [
             name for name in self._texture_units
             if name not in self._texture_bindings and name not in allow_unbound
-        ]
+        ] if len(self._texture_bindings) < len(self._texture_units) else None
         if missing:
             raise TlangBindingError(
                 f"Kernel '{self._name}' dispatched with required texture(s) never bound: "
@@ -897,19 +985,16 @@ class Kernel:
                 SourceLocation(module=self._name),
             )
 
-        for name, texture in self._texture_bindings.items():
-            if not getattr(texture, 'alive', True):
-                raise TlangBindingError(
-                    f"Kernel '{self._name}': texture bound to '{name}' has been freed -- "
-                    f"re-bind before dispatching",
-                    SourceLocation(module=self._name),
-                )
+        if self._mortal_opaque:
+            self._assert_alive(
+                'texture', "Kernel '{kernel}': texture bound to '{name}' has been freed -- re-bind before dispatching",
+            )
 
         if self._bound_texture_generation == _texture_table_generation:
             return  # nothing else has touched the global texture-unit table since our last assert
 
         for name, texture in self._texture_bindings.items():
-            texture.use(self._resolve_texture_unit(name))
+            texture.use(self._texture_units[name])
 
         generation = bump_texture_table_generation() if self._texture_bindings else _texture_table_generation
         self._bound_texture_generation = generation
@@ -920,7 +1005,7 @@ class Kernel:
         missing = [
             name for name in self._image_units
             if name not in self._image_bindings and name not in allow_unbound
-        ]
+        ] if len(self._image_bindings) < len(self._image_units) else None
         if missing:
             raise TlangBindingError(
                 f"Kernel '{self._name}' dispatched with required image(s) never bound: "
@@ -928,19 +1013,16 @@ class Kernel:
                 SourceLocation(module=self._name),
             )
 
-        for name, (image, *_rest) in self._image_bindings.items():
-            if not getattr(image, 'alive', True):
-                raise TlangBindingError(
-                    f"Kernel '{self._name}': image bound to '{name}' has been freed -- "
-                    f"re-bind before dispatching",
-                    SourceLocation(module=self._name),
-                )
+        if self._mortal_opaque:
+            self._assert_alive(
+                'image', "Kernel '{kernel}': image bound to '{name}' has been freed -- re-bind before dispatching",
+            )
 
         if self._bound_image_generation == _image_table_generation:
             return  # nothing else has touched the global image-unit table since our last assert
 
         for name, (image, read, write, level, format) in self._image_bindings.items():
-            image.bind_to_image(self._resolve_image_unit(name), read=read, write=write, level=level, format=format)
+            image.bind_to_image(self._image_units[name], read=read, write=write, level=level, format=format)
 
         generation = bump_image_table_generation() if self._image_bindings else _image_table_generation
         self._bound_image_generation = generation

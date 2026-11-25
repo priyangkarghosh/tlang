@@ -92,8 +92,20 @@ def _is_gl_object(value: Any) -> bool:
     return isinstance(value, _GL_OBJECT_TYPES) or _is_buffer(value)
 
 
+# (kind, type) -> verdict, for values whose fit depends on their type alone (not tuples/lists).
+_fit_by_type: dict[tuple[str, type], bool] = {}
+
+
 def fits(kind: str, value: Any) -> bool:
     """Whether `value` is something `bind()` may pass to the method for `kind`."""
+    verdict = _fit_by_type.get((kind, type(value)))
+    if verdict is not None: return verdict
+    verdict = _fits(kind, value)
+    if not isinstance(value, (tuple, list)): _fit_by_type[kind, type(value)] = verdict
+    return verdict
+
+
+def _fits(kind: str, value: Any) -> bool:
     head = value[0] if isinstance(value, tuple) and value else value
     if kind in (BUFFER, COUNTER): return _is_buffer(head)
     if kind == SAMPLER: return isinstance(value, TEXTURE_TYPES)
