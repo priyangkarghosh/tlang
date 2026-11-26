@@ -9,10 +9,15 @@
 import logging
 logger = logging.getLogger(__name__)
 
-from jinja2 import DictLoader, Environment, StrictUndefined, TemplateSyntaxError, UndefinedError
+import re
+from jinja2 import DictLoader, Environment, StrictUndefined, Template, TemplateSyntaxError, UndefinedError
 from tlang.errors import SourceLocation, TlangDependencyError
 from tlang.compiler.shader import Shader
 from tlang.compiler.shader_processor import ShaderProcessor
+
+# Jinja's own delimiters (block, variable, comment); text without any of them renders as itself, newlines normalized
+_DELIMITERS = ('{%', '{{', '{#')
+_NEWLINES = re.compile(r'(\r\n|\r|\n)')   # as jinja2.lexer.newline_re
 
 class DependencyManager:
     def __init__(self, constants) -> None:
@@ -21,6 +26,7 @@ class DependencyManager:
         self.constants = constants
         self._env: Environment | None = None
         self._resolved: dict[str, list[str]] = {}  # memoized resolve_dependencies() results, keyed by module name
+        self._templates: dict[str, Template] = {}  # compiled render() snippets, keyed by their text
 
     def register(self, sp: ShaderProcessor) -> None:
         if sp.name in self.modules:
@@ -90,8 +96,13 @@ class DependencyManager:
         if self._env is None: self._create_environment()
         assert self._env is not None
 
+        # plain text (most source lines) renders as itself; Jinja would only normalize its newlines
+        if not any(d in text for d in _DELIMITERS):
+            return _NEWLINES.sub(self._env.newline_sequence, text)
         try:
-            tmpl = self._env.from_string(text)
+            tmpl = self._templates.get(text)
+            if tmpl is None:
+                tmpl = self._templates[text] = self._env.from_string(text)
             return tmpl.render(**self.constants)
         except TemplateSyntaxError as e:
             raise TlangDependencyError(
