@@ -44,6 +44,7 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 | `quads` | global | tese | — | — | Tess-eval input primitive: quads. | `[quads]` |
 | `require` | global | any | — | — | Alias family for [extend!(...)] -- ': require' semantics. | `[require(int64)]` |
 | `shader` | global | any | stage: str | — | Assigns the shader stage of the next function. | `[shader('compute')]` |
+| `shared` | global | any | raw GLSL (verbatim, not parsed as arguments) | — | Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits 'shared Type name;' before its body. Type may be a struct (read as name.member). | `[shared(uint groupTotal)]`<br>`[shared(Reduction reduction)]` |
 | `stream` | global | geom | value: int | — | Geometry output transform-feedback stream index. | `[stream(1)]` |
 | `tesc` | global | tesc | vertices: int = 0 | — | Tessellation-control-stage settings. | `[tesc(vertices=3)]` |
 | `tese` | global | tese | in: str ∈ {triangles,quads,isolines} = 'triangles'; spacing: str ∈ {equal_spacing,fractional_even_spacing,fractional_odd_spacing} = 'equal_spacing'; order: str ∈ {cw,ccw} = 'ccw'; point_mode: bool = False | — | Tessellation-evaluation-stage settings. | `[tese(in='quads', spacing='fractional_odd_spacing')]` |
