@@ -154,6 +154,26 @@ class AttributeHandlers:
             ctx.stage_config.set_layout(direction, tokens, origin, exclusive=True, loc=ctx.attr.location)
         ctx.stage_config.add_decl(remainder, origin)
 
+    _SHARED_RE = re.compile(r'^\s*(\w+)\s+(\w+\s*(?:\[[^\]]*\])?(?:\s*,\s*\w+\s*(?:\[[^\]]*\])?)*)\s*;?\s*$')
+
+    @staticmethod
+    def shared(ctx: AttrCtx, args: dict[str, Any]) -> None:
+        """`[shared(Type name)]` on a compute kernel: work-group shared memory that only this kernel
+        (and the helpers it links) sees. Emitted as `shared Type name;` before its body. Type may be a
+        struct, so a kernel's shared state reads as `name.member`. Deferred so the stage is known."""
+        if ctx.stage_config is None:
+            raise TlangAttributeError("[shared]: internal error -- missing stage config", ctx.attr.location)
+        stage = getattr(ctx.func, 'stage', None)
+        if stage is not None and stage is not ShaderStage.COMP:
+            raise TlangAttributeError(f"[shared]: shared memory is only for compute kernels (this one is {stage.value})", ctx.attr.location)
+        text = mask_comments_and_strings(ctx.attr.raw_args)
+        if not (m := AttributeHandlers._SHARED_RE.match(text)):
+            raise TlangAttributeError(
+                f"[shared]: expected 'Type name' (or 'Type a, b[N]'), found '{ctx.attr.raw_args.strip()}'",
+                ctx.attr.location,
+            )
+        ctx.stage_config.add_decl(f'shared {m.group(1)} {m.group(2).strip()};', f"[shared] at {ctx.attr.location}")
+
     # -- declaration attributes: [varyings]/[uniforms]/[buffer] --
 
     @staticmethod
@@ -645,6 +665,14 @@ SPECS: list[AttrSpec] = [
         summary="Escapes into raw GLSL: injects the text verbatim immediately before this function's body. "
                 "The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine.",
         example="[glsl(out vec4 fragColor;)]",
+    ),
+
+    AttrSpec(
+        name='shared', scope=Scope.GLOBAL, deferred=True, raw=True,
+        handler=AttributeHandlers.shared,
+        summary="Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits "
+                "'shared Type name;' before its body. Type may be a struct (read as name.member).",
+        example="[shared(uint groupTotal)]\n[shared(Reduction reduction)]",
     ),
 
     # -- declaration attributes: desugar the following struct to flat GLSL --

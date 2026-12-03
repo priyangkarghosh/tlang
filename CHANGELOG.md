@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A buffer can be declared from a plain struct that ends in a runtime-sized array: write
+- `[uniforms]` struct members may be images with their own `layout(...)` (format, binding) and memory
+  qualifiers (`readonly`, `writeonly`, ...), emitted as loose uniforms; rejected in std140 blocks.
+- `[shared(Type name)]` on a compute kernel declares work-group shared memory for that kernel only
+  (a struct type reads as `name.member`), replacing raw `[glsl(shared ...)]`.
   `struct Segments { uint count; uvec4 items[]; };` with the other structs, then
   `[buffer] Segments segments;`. GLSL allows such an array only in a block, so at link time tlang
   drops the struct and emits `layout(std430) buffer segments__blk { uint count; uvec4 items[]; }

@@ -40,6 +40,8 @@ class InterfaceMember:
     array: str = ''                    # '' | '[]' | '[16]', exactly as written
     qualifiers: tuple[str, ...] = ()
     line: int = 0                      # 1-based source line the declarator sits on
+    layout: str = ''                   # a uniform member's own 'layout(...)' arguments (an image's format,
+                                        # a binding), '' when absent
     default: str = ''                  # raw '= <expr>' text, unparsed -- '' when absent.
                                         # Only ever populated when the caller opted in via
                                         # `allow_default=True` (see parse_declarator_at); every
@@ -84,7 +86,7 @@ class InterfaceDecl:
         """
         parts = []
         for m in self.members:
-            raw = f"{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}"
+            raw = f"{'layout(' + m.layout + ') ' if m.layout else ''}{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}"
             parts.append(re.sub(r'\s+', ' ', raw).strip())
         return '; '.join(parts)
 
@@ -246,6 +248,13 @@ _MEMORY_QUALIFIER_WORDS = frozenset({'readonly', 'writeonly', 'coherent', 'volat
 _INTERPOLATION_QUALIFIER_WORDS = frozenset({'flat', 'noperspective', 'smooth', 'centroid', 'sample', 'patch'})
 
 
+_IMAGE_TYPE_RE = re.compile(r'^[iu]?image(1D|2D|3D|Cube|2DRect|Buffer|1DArray|2DArray|CubeArray|2DMS|2DMSArray)$')
+
+
+def _is_image(type_name: str) -> bool:
+    return bool(_IMAGE_TYPE_RE.match(type_name))
+
+
 def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMember, module: str) -> None:
     """Raise if `word` (already confirmed a recognised qualifier) is meaningless GLSL on
     an interface of this `kind`. `EXTERN` is exempt -- it never becomes a block, so no GLSL
@@ -253,6 +262,8 @@ def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMembe
     if kind is InterfaceKind.EXTERN:
         return
     loc = SourceLocation(module, member.line)
+    if word in _MEMORY_QUALIFIER_WORDS and kind is InterfaceKind.UNIFORMS and _is_image(member.type_name):
+        return   # GLSL takes memory qualifiers on an image uniform (readonly, writeonly, coherent, ...)
     if word in _MEMORY_QUALIFIER_WORDS and kind is not InterfaceKind.BUFFER:
         raise TlangAttributeError(
             f"[{kind.value}] member '{member.name}': memory qualifier '{word}' is only legal "
@@ -312,6 +323,16 @@ def _parse_member_statement(
     `kind` gates which recognised qualifiers are legal here -- see `_check_qualifier_kind`.
     """
     consumed = 0
+    layout = ''
+    if (lm := re.match(r'\s*layout\s*\(([^)]*)\)', masked_stmt)):
+        if kind is not InterfaceKind.UNIFORMS:
+            raise TlangSyntaxError(
+                f"struct '{struct_name}': a member's own 'layout(...)' is only taken on a [uniforms] member "
+                f"(an image's format or a binding)",
+                SourceLocation(module, _line_at(src, stmt_offset)),
+            )
+        layout = ' '.join(src[stmt_offset + lm.start(1):stmt_offset + lm.end(1)].split())
+        consumed = lm.end()
     qualifiers: list[str] = []
     while (qm := re.match(r'\s*(\w+)\s+', masked_stmt[consumed:])):
         word = qm.group(1)
@@ -351,6 +372,7 @@ def _parse_member_statement(
             array=dm.group(2) or '',
             qualifiers=tuple(qualifiers),
             line=_line_at(src, name_offset),
+            layout=layout,
             default=(dm.group(3) or '').strip(),
         )
         for word in member.qualifiers:
@@ -612,12 +634,20 @@ def _emit_varyings(decl: InterfaceDecl, direction: str, base_location: int, arra
 def _emit_loose(decl: InterfaceDecl, keyword: str) -> list[str]:
     lines = []
     for m in decl.members:
+        layout = f'layout({m.layout}) ' if m.layout else ''
         quals = ''.join(f'{q} ' for q in m.qualifiers)
-        lines.append(f'{quals}{keyword} {m.type_name} {m.name}{m.array};')
+        lines.append(f'{layout}{quals}{keyword} {m.type_name} {m.name}{m.array};')
     return lines
 
 
 def _emit_block(decl: InterfaceDecl, keyword: str) -> list[str]:
+    for m in decl.members:
+        if m.layout or _is_image(m.type_name):
+            raise TlangAttributeError(
+                f"interface '{decl.name}' member '{m.name}': an image or a member with its own layout(...) can't "
+                f"sit in a block -- declare it in a loose [uniforms] struct",
+                SourceLocation(decl.module, m.line),
+            )
     header = f'layout({decl.layout}) ' if decl.layout else ''
     lines = [f'{header}{keyword} {decl.emitted_name} {{']
     for m in decl.members:
