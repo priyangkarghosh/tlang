@@ -22,6 +22,7 @@ _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
 _RUNTIME_ARRAY_PATTERN = re.compile(r'\[\s*\]\s*$')
 _SHORTHAND_MEMBER_PATTERN = re.compile(r'^\s*((?:\w+\s+)*?)([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*$')
 _CLOSE_PATTERN = re.compile(r'\s*;')
+_COMMENT_PATTERN = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
 
 
 def _depth_at(masked: str, offset: int) -> int:
@@ -45,7 +46,8 @@ def _runtime_structs(src: str, masked: str) -> tuple[dict[str, list[str]], list[
         for stmt in split_top_level(body):
             offsets.append((cursor, cursor + len(stmt)))
             cursor += len(stmt) + 1
-        statements = [src[open_brace + 1 + a:open_brace + 1 + b].strip() for a, b in offsets]
+        # members as written, without their comments: they are joined onto one line, where a `//` would end it
+        statements = [_COMMENT_PATTERN.sub(' ', src[open_brace + 1 + a:open_brace + 1 + b]).strip() for a, b in offsets]
         statements = [s for s in statements if s]
 
         if not statements or not _RUNTIME_ARRAY_PATTERN.search(mask(statements[-1])): continue

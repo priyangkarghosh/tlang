@@ -110,3 +110,19 @@ def test_gl_struct_buffers_bind_by_instance_and_dispatch(gl_ctx, make_shader_dir
     assert struct.unpack('4I', pairs.read()) == (7, 0, 10, 14)
 
     for b in (counts, pairs, prev): b.release()
+
+
+def test_member_comments_are_dropped_when_members_are_joined():
+    src = '''\
+struct Args {
+    uint a;   // the first (a's comment)
+    /* block */ uint b;
+    uint items[];
+};
+layout(std430) buffer args__blk {
+    Args args;
+};
+'''
+    out = expand_struct_buffers(src)
+    assert 'uint a; uint b; uint items[];\n} args;' in out
+    assert '//' not in out.split('args__blk')[1]
