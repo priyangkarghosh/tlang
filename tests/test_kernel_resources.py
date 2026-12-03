@@ -87,3 +87,41 @@ def test_image_rejected_in_a_std140_block():
 
     with pytest.raises(TlangError):
         ShaderProcessor('d', '[uniforms(std140)]\nstruct U { layout(r32f) image2D img; };\n')
+
+
+MANY_IMAGES_SRC = '''\
+[uniforms]
+struct Outputs {
+    layout(r32f) writeonly image2D _out0;
+    layout(r32f) writeonly image2D _out1;
+    layout(r32f) writeonly image2D _out2;
+    layout(r32f) writeonly image2D _out3;
+    layout(r32f) writeonly image2D _out4;
+    layout(r32f) writeonly image2D _out5;
+    layout(r32f) writeonly image2D _out6;
+    layout(r32f) writeonly image2D _out7;
+    layout(r32f) writeonly image2D _out8;
+};
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_one() { imageStore(_out8, ivec2(0), vec4(5.0)); }
+'''
+
+
+@pytest.mark.gl
+def test_gl_unused_images_take_no_unit(gl_ctx, make_shader_dir):
+    # more images declared than the 8 units GL guarantees, of which the kernel uses one
+    d = make_shader_dir({'main.tlang': MANY_IMAGES_SRC})
+    from tlang import ShaderManager
+
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+    kernel = sm.get_shader('main').get_kernel('cs_one')
+    assert set(kernel.image_units) == {'_out8'}
+
+    out = gl_ctx.texture((1, 1), 1, dtype='f4')
+    kernel.bind(_out8=out)
+    kernel.dispatch(1, 1, 1)
+    gl_ctx.memory_barrier()
+    assert struct.unpack('f', out.read()) == (5.0,)
+    out.release()

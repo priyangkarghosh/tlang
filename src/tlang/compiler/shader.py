@@ -11,7 +11,7 @@ import logging
 from tlang.compiler.binding_registry import BindingRegistry
 from tlang.compiler.build_cache import link_step
 from tlang.compiler.struct_blocks import expand_struct_buffers
-from tlang.compiler.dead_code import CALL_SITE_PATTERN, find_missing_export_calls, remove_dead_blocks, remove_dead_functions
+from tlang.compiler.dead_code import CALL_SITE_PATTERN, find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque
 from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangAttributeError, TlangBindingError, TlangCompileError, TlangError, TlangLinkError
 logger = logging.getLogger(__name__)
@@ -552,6 +552,7 @@ class Shader:
 
             # strip SSBO blocks this entry point never references
             src = remove_dead_blocks(src)
+            src = remove_dead_opaque(src)
 
             stage_of[func.name] = func.stage
             dced[func.name] = src

@@ -13,7 +13,7 @@ import logging
 from collections import defaultdict
 import regex as re
 
-from tlang.compiler.binding_registry import BLOCK_PATTERN
+from tlang.compiler.binding_registry import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.glsl_scan import mask, match_brace, split_top_level, statement_field_names
 from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
 
@@ -77,6 +77,33 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
 
     # Replace each removed span with blank lines (not a deletion) so #line-based
     # diagnostics further down the module stay line-accurate.
+    out, cursor = [], 0
+    for start, end in removable:
+        out.append(src[cursor:start])
+        out.append('\n' * src.count('\n', start, end))
+        cursor = end
+    out.append(src[cursor:])
+    return ''.join(out)
+
+
+def remove_dead_opaque(src: str) -> str:
+    """Strip sampler and image uniform declarations whose name is never used elsewhere in `src`.
+
+    A module may declare its images (or samplers) together in one [uniforms] struct, more of
+    them than any one kernel uses. Left in, each would take a texture or image unit, and a
+    kernel could run out of units it never needed. Must run before the units are allocated.
+    """
+    masked = mask(src)
+    removable: list[tuple[int, int]] = []
+    for pattern in OPAQUE_PATTERN.values():
+        for m in pattern.finditer(masked):
+            name = m.group(2)
+            if len(re.findall(r'\b' + re.escape(name) + r'\b', masked)) > 1: continue
+            prefix = OPAQUE_PREFIX_PATTERN.search(masked, 0, m.start())
+            removable.append((prefix.start() if prefix else m.start(), m.end()))
+    if not removable: return src
+    removable.sort()
+
     out, cursor = [], 0
     for start, end in removable:
         out.append(src[cursor:start])
