@@ -10,6 +10,7 @@ import logging
 
 from tlang.compiler.binding_registry import BindingRegistry
 from tlang.compiler.build_cache import link_step
+from tlang.compiler.struct_blocks import expand_struct_buffers
 from tlang.compiler.dead_code import CALL_SITE_PATTERN, find_missing_export_calls, remove_dead_blocks, remove_dead_functions
 from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangAttributeError, TlangBindingError, TlangCompileError, TlangError, TlangLinkError
@@ -531,6 +532,10 @@ class Shader:
             if (printf_text := render_printf_module(debug=self._debug, capacity=capacity, used=used)):
                 src += printf_text
             src += body_text
+
+            # buffers declared from a struct ending in a runtime-sized array become that
+            # struct's block (the struct itself isn't GLSL); before anything scans blocks
+            src = expand_struct_buffers(src)
 
             # T15: before DFE removes anything, check whether reachable code calls a name
             # that exists as a module-scope function (this file, or an [include]d one) but

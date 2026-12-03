@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- A buffer can be declared from a plain struct that ends in a runtime-sized array: write
+  `struct Segments { uint count; uvec4 items[]; };` with the other structs, then
+  `[buffer] Segments segments;`. GLSL allows such an array only in a block, so at link time tlang
+  drops the struct and emits `layout(std430) buffer segments__blk { uint count; uvec4 items[]; }
+  segments;`. Code reads `segments.count`, Python binds `segments`, and one struct can back several
+  buffers (`[buffer] Segments kept;`). Line numbers are kept.
+
 ### Fixed
 - Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
   setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
