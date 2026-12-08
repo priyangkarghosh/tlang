@@ -233,6 +233,11 @@ class Shader:
         return self._interfaces
 
     @property
+    def variants(self) -> Mapping[tuple[tuple[str, Any], ...], 'Shader']:
+        """Every precompiled variant, keyed `tuple(sorted({axis: value}.items()))`. Empty without a precompile axis."""
+        return self._variants
+
+    @property
     def externs(self) -> Mapping[str, ExternConst]:
         """Every [extern] constant this module declares -- what it requires from
         `ShaderManager(constants={...})`, and what it actually resolved to."""

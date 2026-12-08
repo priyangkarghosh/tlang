@@ -19,8 +19,9 @@ class ShaderGroup:
 
     Each kernel and pipeline of those modules is an attribute, as is the group one level down:
     `shaders.optics.probe_find`, `shaders.optics.probes`. A name that is both, or an artifact name
-    two modules share, raises on access. Variants still come from `Shader.get_kernel`. The group holds
-    the same Kernel objects as its modules, so setting a group's barrier bits reaches every use.
+    two modules share, raises on access. A module with `[extern(precompile=[...])]` axes is indexed by
+    their values in declaration order: `shaders.cascade.reciprocal[3]` is that variant's group. The group
+    holds the same Kernel objects as its modules, so setting a group's barrier bits reaches every use.
     """
 
     def __init__(self, prefix: str, shaders: Mapping[str, Shader]) -> None:
@@ -31,6 +32,7 @@ class ShaderGroup:
         self._artifacts: dict[str, Kernel | Pipeline] | None = None
         self._shared: dict[str, list[str]] = {}  # artifact names more than one module uses -> those modules
         self._groups: dict[str, ShaderGroup] = {}
+        self._variant_groups: dict[tuple[Any, ...], ShaderGroup] = {}
 
     @property
     def prefix(self) -> str:
@@ -54,14 +56,38 @@ class ShaderGroup:
         for kernel in self._all_kernels():
             kernel.default_barrier_bits = bits
 
+    def _built(self) -> list[Shader]:
+        """Every module's built Shaders: the module itself, or each of its variants."""
+        return [built for shader in self._modules.values() for built in (shader.variants.values() or [shader])]
+
     def _all_kernels(self) -> list[Kernel]:
-        return [kernel for shader in self._modules.values() for kernel in shader.kernels.values()]
+        return [kernel for shader in self._built() for kernel in shader.kernels.values()]
 
     def bind(self, **resources: Any) -> None:
-        """Binds every kernel and pipeline in the group. Each takes only the names it uses."""
-        for shader in self._modules.values():
+        """Binds every kernel and pipeline in the group, variants included. Each takes only the names it uses."""
+        for shader in self._built():
             for artifact in (*shader.kernels.values(), *shader.pipelines.values()):
                 artifact.bind(**resources)
+
+    def __getitem__(self, key: Any) -> ShaderGroup:
+        values = key if isinstance(key, tuple) else (key,)
+        group = self._variant_groups.get(values)
+        if group is not None: return group
+
+        shader = self._modules.get(self._prefix)
+        if shader is None or not shader.variants:
+            raise KeyError(f"'{self._prefix}' is not a module with [extern(precompile=[...])] variants")
+        axes = [e for e in shader.externs.values() if e.precompile]
+        if len(values) != len(axes):
+            raise KeyError(f"'{self._prefix}' takes {len(axes)} variant value(s), for "
+                           f"{', '.join(a.name for a in axes)} in that order")
+        variant = shader.variants.get(tuple(sorted(zip((a.name for a in axes), values))))
+        if variant is None:
+            allowed = '; '.join(f'{a.name} in {list(a.precompile)}' for a in axes)
+            raise KeyError(f"'{self._prefix}[{key!r}]' was not precompiled ({allowed})")
+
+        group = self._variant_groups[values] = ShaderGroup(self._prefix, {self._prefix: variant})
+        return group
 
     def _members(self) -> dict[str, Kernel | Pipeline]:
         if self._artifacts is None:
@@ -91,6 +117,9 @@ class ShaderGroup:
             if group is None:
                 group = self._groups[name] = ShaderGroup(f'{self._prefix}.{name}', self._modules)
             return group
+        if any(shader.variants for shader in self._modules.values()):
+            raise AttributeError(f"no kernel, pipeline or module '{name}' under '{self._prefix}'. "
+                                 f"Kernels of a module with precompiled variants come from indexing it")
         raise AttributeError(f"no kernel, pipeline or module '{name}' under '{self._prefix}'")
 
     def __dir__(self) -> list[str]:

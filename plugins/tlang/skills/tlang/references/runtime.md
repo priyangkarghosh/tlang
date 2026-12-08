@@ -81,11 +81,15 @@ sm.optics.field.optics_seed          # one module is a group too
 probes.bind(**frame)                 # every kernel and pipeline takes the names it uses
 probes.default_barrier_bits = bits   # sets every kernel's (they are the modules' own Kernel objects)
 probes.kernels                       # {name: Kernel}
+sm.cascade.reciprocal[3]             # a module's precompiled variant, as a group of its own
+sm.cascade.reciprocal[3, True]       # several axes: their values in declaration order
 ```
 
 A name two modules of the group share, or that is both an artifact and a subfolder, raises on access.
 Get it from the deeper group instead. The manager's own attributes (`ctx`, `failures`, ...) win over
-module names. Variants still come from `Shader.get_kernel(name, **axes)`.
+module names. A module with `[extern(precompile=[...])]` axes has no kernels of its own, so index it.
+A value that wasn't precompiled raises `KeyError` naming the allowed ones. `bind` and
+`default_barrier_bits` on a group reach its modules' variants too.
 
 ## Shader
 

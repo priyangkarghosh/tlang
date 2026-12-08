@@ -83,3 +83,47 @@ def test_barrier_bits_reach_every_kernel_of_the_group(shaders):
     assert shaders.optics.probe_find.default_barrier_bits == mgl.ALL_BARRIER_BITS
     assert shaders.optics.seed.default_barrier_bits != mgl.ALL_BARRIER_BITS
     assert shaders.optics.default_barrier_bits is None
+
+
+VARIANT_SRC = (
+    '[extern(precompile=[0, 1, 2])] uint FRUSTUM;\n'
+    '[extern(precompile=[false, true])] bool FLIP;\n'
+    'layout(std430) buffer Data { uint data[]; };\n'
+    "[shader('compute')]\n[numthreads(1, 1, 1)]\n"
+    'void recip_pixel() { data[0] = FRUSTUM * 10u + uint(FLIP); }\n'
+)
+
+
+@pytest.fixture
+def variant_shaders(gl_ctx, make_shader_dir):
+    from tlang import ShaderManager
+    d = make_shader_dir({'cascade/reciprocal.tlang': VARIANT_SRC, 'cascade/one.tlang': kernel_src('plain')})
+    return ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+
+
+def test_index_picks_a_variant_in_declaration_order(gl_ctx, variant_shaders):
+    recip = variant_shaders.cascade.reciprocal
+    kernel = recip[2, True].recip_pixel
+    assert kernel is variant_shaders.get_shader('cascade.reciprocal').get_kernel('recip_pixel', FRUSTUM=2, FLIP=True)
+    buf = gl_ctx.buffer(data=bytes(4))
+    kernel.dispatch(Data=buf)
+    assert struct.unpack('I', buf.read(4))[0] == 21
+    assert recip[2, True] is recip[2, True]
+
+
+def test_bad_variant_keys_raise(variant_shaders):
+    recip = variant_shaders.cascade.reciprocal
+    with pytest.raises(KeyError, match='not precompiled'):
+        recip[5, True]
+    with pytest.raises(KeyError, match='FRUSTUM, FLIP'):
+        recip[1]
+    with pytest.raises(KeyError, match='not a module'):
+        variant_shaders.cascade[0]
+    with pytest.raises(AttributeError, match='indexing'):
+        recip.recip_pixel
+
+
+def test_group_bind_and_barrier_reach_variants(variant_shaders):
+    import moderngl as mgl
+    variant_shaders.cascade.default_barrier_bits = mgl.ALL_BARRIER_BITS
+    assert variant_shaders.cascade.reciprocal[0, False].recip_pixel.default_barrier_bits == mgl.ALL_BARRIER_BITS
