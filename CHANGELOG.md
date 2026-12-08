@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `ShaderManager(dir=...)` takes a list of folders as well as one. Module names stay relative to their own
+  folder, includes reach across folders, and a module name found in two folders raises.
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass
   them to `bind()` first, so a pass is one call: `kernel.dispatch_for(w, h, _input=tex)`.
 - `[extern] S name;` for a plain struct `S` declared earlier in the module, filled from a mapping of

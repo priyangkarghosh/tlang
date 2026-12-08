@@ -32,7 +32,7 @@ ctx = mgl.create_context(require=460, standalone=True)   # or your window's cont
 sm = ShaderManager(
     ctx=ctx,                       # the parameter is `ctx`, not `context`
     version='460 core',            # emitted as `#version 460 core`
-    dir='shaders',                 # see path resolution below
+    dir='shaders',                 # one folder or a list of them -- see path resolution below
     constants={'BLOCK_SIZE': 256},
     strict=True,                   # raise on any build failure (default)
 )
@@ -45,7 +45,12 @@ application was launched from. Absolute paths are used as-is. A missing director
 one containing no `.tlang` files, raises `TlangDependencyError` rather than silently
 building nothing.
 
-**Module names** are the file's path relative to `dir`, dotted, without the extension:
+**Several folders.** `dir` may be a list of folders, each resolved as above:
+`dir=[engine_shaders, 'shaders']`. Their modules form one tree, so `[include(...)]` reaches
+across folders. There is no overriding: a module name found in two folders raises
+`TlangDependencyError` naming both files.
+
+**Module names** are the file's path relative to its own folder in `dir`, dotted, without the extension:
 
 | File | Module name |
 |---|---|
@@ -53,7 +58,7 @@ building nothing.
 | `shaders/fx/blur.tlang` | `fx.blur` |
 
 That dotted name is what `[include(...)]` and `get_shader()` take. Two files that map to
-the same module name (`a/b.tlang` and `a.b.tlang`) are rejected.
+the same module name (`a/b.tlang` and `a.b.tlang`, or the same path in two folders) are rejected.
 
 **`strict`.** With `strict=True` (the default) any compile, link, attribute or pipeline
 error raises. `strict=False` downgrades them to log messages and continues with a

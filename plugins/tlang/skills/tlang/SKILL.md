@@ -53,6 +53,8 @@ source can't answer raises, naming it.
 
 Module names are the file's path relative to `dir`, dotted, no extension:
 `shaders/fx/blur.tlang` -> `'fx.blur'`. That's what `[include(...)]` and `get_shader()` take.
+`dir` may also be a list of folders. Names stay relative to each one's own folder, and a
+name found in two folders raises.
 
 ## Complete example (vertex + fragment, structured interfaces)
 

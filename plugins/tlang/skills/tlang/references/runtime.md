@@ -6,7 +6,7 @@
 sm = ShaderManager(
     ctx=ctx,               # moderngl.Context -- must already exist
     version='460 core',    # emitted as `#version 460 core`
-    dir='shaders',         # see path resolution below
+    dir='shaders',         # one folder or a list of them -- see path resolution below
     constants={'BLOCK_SIZE': 256},
     strict=True,           # default: raise on any build failure
     keep_sources=False,    # default: drop a successful entry point's generated GLSL
@@ -22,9 +22,15 @@ against that wrapper's file — pass an absolute `dir` if that's not what you wa
 This lets a library ship shaders next to its own source regardless of where the app
 launched from. Absolute paths are used as-is.
 
-**Module names** are the file's path relative to `dir`, dotted, without the
-extension: `shaders/fx/blur.tlang` -> `'fx.blur'`. Two files mapping to the same
-module name (`a/b.tlang` and `a.b.tlang`) are rejected.
+**Several folders.** `dir` may be a list of folders, e.g. an engine's shaders and a
+game's: `dir=[engine_shaders, 'shaders']`. Each one resolves as above. Their modules form
+one tree, so an `[include(...)]` reaches across folders. There is no overriding: a module
+name found in two folders raises `TlangDependencyError` naming both files.
+
+**Module names** are the file's path relative to its own folder in `dir`, dotted,
+without the extension: `shaders/fx/blur.tlang` -> `'fx.blur'`. Two files mapping to the
+same module name (`a/b.tlang` and `a.b.tlang`, or the same path in two folders) are
+rejected.
 
 **`strict`.** `True` (default): the whole tree is still built — every module is
 attempted, in isolation, so one broken file can never stop another from compiling —

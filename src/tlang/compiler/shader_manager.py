@@ -16,7 +16,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from moderngl import Buffer, Context
 from tlang.compiler.dependency_manager import DependencyManager
@@ -114,7 +114,8 @@ def _check_duplicate_declarations(
 FILE_EXT = '.tlang'
 class ShaderManager:
     def __init__(
-        self, ctx: Context, version: str, dir: str, constants: dict | None = None, strict: bool = True,
+        self, ctx: Context, version: str, dir: str | os.PathLike | Sequence[str | os.PathLike],
+        constants: dict | None = None, strict: bool = True,
         keep_sources: bool = False, debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
         cache: bool | None = None, cache_dir: str | os.PathLike | None = None,
     ) -> None:
@@ -150,29 +151,33 @@ class ShaderManager:
 
         t0 = time.perf_counter()
 
-        # A relative `dir` resolves against the immediate caller's file (sys._getframe(1), cheaper
-        # than inspect.stack()); pass an absolute `dir` if constructing ShaderManager indirectly.
-        path = Path(dir)
-        if not path.is_absolute():
-            path = (Path(sys._getframe(1).f_code.co_filename).resolve().parent / dir).resolve()
-
-        if not path.is_dir():
-            raise TlangDependencyError(f"Shader directory does not exist: '{path}'", SourceLocation(module=dir))
-
-        filepaths = sorted(path.rglob(f'*{FILE_EXT}'))
-        if not filepaths:
-            raise TlangDependencyError(f"No '{FILE_EXT}' files found under '{path}'", SourceLocation(module=dir))
+        # `dir` is one folder or several. A module's name is its path relative to its own folder,
+        # and one name in two folders raises. A relative folder resolves against the immediate
+        # caller's file (sys._getframe(1), cheaper than inspect.stack()). Pass absolute folders
+        # if constructing ShaderManager indirectly.
+        caller = Path(sys._getframe(1).f_code.co_filename).resolve().parent
+        roots = [dir] if isinstance(dir, (str, os.PathLike)) else list(dir)
 
         sources: list[tuple[str, Path, str]] = []
-        seen: set[str] = set()
-        for fp in filepaths:
-            name = '.'.join(fp.relative_to(path).with_suffix('').parts)
-            if name in seen:
-                raise TlangDependencyError(
-                    f"Duplicate module name '{name}' (from '{fp}')", SourceLocation(module=name)
-                )
-            seen.add(name)
-            sources.append((name, fp, fp.read_text(encoding='utf-8')))
+        found: dict[str, Path] = {}
+        for root in roots:
+            path = Path(root)
+            if not path.is_absolute(): path = (caller / path).resolve()
+            if not path.is_dir():
+                raise TlangDependencyError(f"Shader directory does not exist: '{path}'", SourceLocation(module=str(root)))
+
+            filepaths = sorted(path.rglob(f'*{FILE_EXT}'))
+            if not filepaths:
+                raise TlangDependencyError(f"No '{FILE_EXT}' files found under '{path}'", SourceLocation(module=str(root)))
+
+            for fp in filepaths:
+                name = '.'.join(fp.relative_to(path).with_suffix('').parts)
+                if name in found:
+                    raise TlangDependencyError(
+                        f"Duplicate module name '{name}' (from '{found[name]}' and '{fp}')", SourceLocation(module=name)
+                    )
+                found[name] = fp
+                sources.append((name, fp, fp.read_text(encoding='utf-8')))
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}
