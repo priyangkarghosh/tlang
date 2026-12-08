@@ -18,8 +18,9 @@ class ShaderGroup:
     """The modules at and under one dotted prefix of a shader tree.
 
     Each kernel and pipeline of those modules is an attribute, as is the group one level down:
-    `shaders.optics.probe_find`, `shaders.optics.probes`. A name that is both, or an artifact name
-    two modules share, raises on access. A module with `[extern(precompile=[...])]` axes is indexed by
+    `shaders.optics.probe_find`, `shaders.optics.probes`. A name that is both is the group, so
+    `shaders.render.present.present` is the `present` kernel of render/present. An artifact name two
+    modules share raises on access. A module with `[extern(precompile=[...])]` axes is indexed by
     their values in declaration order: `shaders.cascade.reciprocal[3]` is that variant's group. The group
     holds the same Kernel objects as its modules, so setting a group's barrier bits reaches every use.
     """
@@ -106,17 +107,15 @@ class ShaderGroup:
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith('_'): raise AttributeError(name)
-        members = self._members()
-        if name in members:
-            if name in self._children:
-                raise AttributeError(f"'{self._prefix}.{name}' is both a kernel or pipeline and a module group")
-            if name in self._shared: raise AttributeError(self._shared_message(name))
-            return members[name]
         if name in self._children:
             group = self._groups.get(name)
             if group is None:
                 group = self._groups[name] = ShaderGroup(f'{self._prefix}.{name}', self._modules)
             return group
+        members = self._members()
+        if name in members:
+            if name in self._shared: raise AttributeError(self._shared_message(name))
+            return members[name]
         if any(shader.variants for shader in self._modules.values()):
             raise AttributeError(f"no kernel, pipeline or module '{name}' under '{self._prefix}'. "
                                  f"Kernels of a module with precompiled variants come from indexing it")

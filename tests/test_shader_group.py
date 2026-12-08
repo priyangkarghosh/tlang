@@ -127,3 +127,12 @@ def test_group_bind_and_barrier_reach_variants(variant_shaders):
     import moderngl as mgl
     variant_shaders.cascade.default_barrier_bits = mgl.ALL_BARRIER_BITS
     assert variant_shaders.cascade.reciprocal[0, False].recip_pixel.default_barrier_bits == mgl.ALL_BARRIER_BITS
+
+
+def test_a_module_wins_over_a_kernel_of_its_name(gl_ctx, make_shader_dir):
+    from tlang import Kernel, ShaderGroup
+    from tlang import ShaderManager
+    d = make_shader_dir({'render/present.tlang': kernel_src('present')})
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    assert isinstance(sm.render.present, ShaderGroup)
+    assert isinstance(sm.render.present.present, Kernel)
