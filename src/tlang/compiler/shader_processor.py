@@ -13,6 +13,7 @@ import difflib
 from dataclasses import dataclass
 from typing import Any
 
+from tlang.compiler.extern_structs import module_structs, struct_literal
 from tlang.frontend.attribute import Attribute
 from tlang.frontend.attribute_handlers import REGISTRY
 from tlang.frontend.attribute_manager import AttributeManager
@@ -20,6 +21,7 @@ from tlang.frontend.attribute_registry import AttrCtx, AttrSpec, Diagnostics, St
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.frontend.function_manager import FunctionDef, FunctionManager, InterfaceRef
 from tlang.frontend.interface_registry import (
+    EXTERN_TYPES,
     ExternConst,
     InterfaceDecl,
     InterfaceKind,
@@ -117,9 +119,18 @@ class ShaderProcessor:
         taken, a later mutation here would never reach the text that's actually built.
         """
         problems: list[str] = []
+        structs = None
         for decl in self.funcs.externs:
             if decl.precompile:
                 continue  # resolved only per-variant, in ShaderManager._build_precompiled_variants
+
+            if decl.type_name not in EXTERN_TYPES:
+                structs = structs if structs is not None else self._structs_before()
+                literal = self._resolve_struct_extern(decl, constants, structs, problems)
+                if literal is not None:
+                    decl.value, decl.literal, decl.resolved = constants[decl.name], literal, True
+                    self.src_map[decl.line].data = f'const {decl.type_name} {decl.name} = {literal};' + decl.trailing
+                continue
 
             if decl.name in constants:
                 value = constants[decl.name]
@@ -152,6 +163,39 @@ class ShaderProcessor:
             message = '\n'.join(problems)
             if self.strict: raise TlangAttributeError(message)
             for line in problems: logger.warning("%s (continuing: strict=False)", line)
+
+    def _structs_before(self) -> dict[str, tuple[int, Any]]:
+        """The module's plain structs, each with the source line it starts on."""
+        lines = sorted(self.src_map)
+        text = ''.join(self.src_map[i].data for i in lines)
+        starts, offset = [], 0
+        for i in lines:
+            starts.append((offset, i))
+            offset += len(self.src_map[i].data)
+        found = {}
+        for name, struct in module_structs(text).items():
+            line = next(i for start, i in reversed(starts) if start <= struct.offset)
+            found[name] = (line, struct)
+        return found
+
+    def _resolve_struct_extern(self, decl, constants: dict[str, Any], structs: dict[str, tuple[int, Any]],
+                               problems: list[str]) -> str | None:
+        if decl.type_name not in structs or structs[decl.type_name][0] >= decl.line:
+            problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}: '{decl.type_name}' is not a "
+                            f"struct declared earlier in this module (an [extern] takes "
+                            f"{', '.join(sorted(EXTERN_TYPES))} or such a struct)")
+            return None
+        if decl.name not in constants:
+            problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name} is required but '{decl.name}' "
+                            f"was not supplied -- add constants={{'{decl.name}': <an object or mapping with "
+                            f"{decl.type_name}'s members>, ...}} to ShaderManager(...)")
+            return None
+        try:
+            return struct_literal(decl.type_name, constants[decl.name], {n: s for n, (_, s) in structs.items()},
+                                  decl.name)
+        except ValueError as exc:
+            problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}: {exc}")
+            return None
 
     # Builds the module text exported to dependents: common code plus any [export]ed helpers.
     def _create_module(self) -> None:

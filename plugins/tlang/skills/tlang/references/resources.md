@@ -164,8 +164,7 @@ not one build attempt per constant.
 
 Like `[buffer]`'s single-declarator shorthand, both forms work — the declarator on `[extern]`'s
 own line, or on the line right after it — and both reuse the same declarator parser
-(`parse_declarator_at`) rather than a second one. Unlike every other declaration attribute,
-`[extern]` never takes a struct: it declares exactly one constant per attribute. It's module scope
+(`parse_declarator_at`) rather than a second one. It declares exactly one constant per attribute. It's module scope
 only — writing `[extern]` inside a function body is a build error naming the correct scope, an
 array (`[extern] int SIZES[4];`) is rejected (declare one constant per `[extern]`), and a name
 already used by another `[extern]` or a hand-written `const` in the same module is a duplicate-
@@ -194,6 +193,33 @@ core` ("non constant expression in layout value") and accepts the identical text
 `[extern]` constant (`uint scratch[BLOCK_SIZE];`) has no such version floor. Pass
 `ShaderManager(version=...)` >= `'440 core'` if `[numthreads(...)]`/other layout qualifiers need to
 reference an `[extern]` constant.
+
+### A struct of host settings
+
+Any other type is a plain struct declared earlier in the same module. The host passes any object
+with the struct's member names as attributes (a dataclass, a pydantic model, properties included)
+or a mapping of them. Members are read by name, nested structs recursively, and extra attributes are
+ignored. This keeps a host's config group and the shader's struct one-to-one:
+
+```glsl
+struct TraceCfg { int march_steps; float over_relax; };
+struct OpticsCfg { uint probe_dirs; TraceCfg trace; };
+[extern] OpticsCfg optics;
+
+shared vec3 leaving[optics.probe_dirs];   // a member sizes an array like any constant
+... optics.trace.march_steps ...
+```
+
+```python
+ShaderManager(ctx, '430 core', dir, constants={'optics': cfg.optics})
+```
+
+It becomes `const OpticsCfg optics = OpticsCfg(512u, TraceCfg(256, 1.6));`. NVIDIA doesn't take
+a const struct's member as an array size, so at link time every `optics.member` read is replaced
+by the member's literal (in the module and in every module including it). A struct extern takes no
+`= default` and no `precompile=[...]`. Members can be `int`, `uint`, `float`, `bool` or an earlier
+struct, one per name, no arrays. A missing or wrong-typed member is a build error naming its path
+(`'optics.trace.march_steps' is missing`).
 
 ## `[extern(precompile=[...])]` — compiled variants of a host-supplied constant
 

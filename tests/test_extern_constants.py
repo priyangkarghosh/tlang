@@ -241,8 +241,10 @@ def test_extern_name_colliding_with_a_hand_written_const_raises():
 
 
 def test_unsupported_type_rejected():
+    # any other type is read as a struct, so an undeclared one fails when it resolves
+    proc = _processor('demo', "[extern] vec2 X;\n")
     with pytest.raises(TlangAttributeError) as exc_info:
-        _processor('demo', "[extern] vec2 X;\n")
+        proc.resolve_externs({'X': (1.0, 2.0)})
     msg = str(exc_info.value)
     assert 'vec2' in msg
     assert 'int' in msg and 'float' in msg  # names the supported set

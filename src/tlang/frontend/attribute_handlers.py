@@ -449,10 +449,11 @@ class AttributeHandlers:
                 f"[extern]: '{name}' can't be an array -- [extern] declares a single scalar constant",
                 loc,
             )
-        if member.type_name not in EXTERN_TYPES:
+        if member.type_name not in EXTERN_TYPES and (member.default or precompile_raw is not None):
+            # any other type is a struct, filled member by member (see compiler/extern_structs.py)
             raise TlangAttributeError(
-                f"[extern]: '{name}' has type '{member.type_name}', but [extern] only supports "
-                f"{', '.join(sorted(EXTERN_TYPES))}",
+                f"[extern]: '{name}' has struct type '{member.type_name}', which takes no '= default' "
+                f"and no precompile=[...] (only {', '.join(sorted(EXTERN_TYPES))} do)",
                 loc,
             )
 
