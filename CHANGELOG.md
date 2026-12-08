@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass
   them to `bind()` first, so a pass is one call: `kernel.dispatch_for(w, h, _input=tex)`.
-- `[extern] S name;` for a plain struct `S` declared earlier in the module, filled member by member
-  from any object's attributes (dataclass, pydantic model) or a mapping, nested structs included.
+- `[extern] S name;` for a plain struct `S` declared earlier in the module, filled from a mapping of
+  its members (a config's `model_dump()`, a dataclass's `asdict()`), nested structs included.
   Member reads (`name.a.b`) are replaced by their literals at link time, so they size arrays.
 - A `ShaderManager`'s modules are attributes: `shaders.optics` is a `ShaderGroup` of every module at and
   under that dotted prefix, with their kernels and pipelines as attributes (`shaders.optics.probe_find`),

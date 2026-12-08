@@ -1,12 +1,12 @@
 # -------------------------------------------------------------
 # @file          test_extern_structs.py
 # @description   `[extern] S name;` for a plain struct S declared earlier in the module, filled
-#                member by member from an object's attributes or a mapping, nested structs
-#                included, and the errors for what can't be filled.
+#                from a mapping of its members, nested structs included, and the errors for
+#                what can't be filled.
 # -------------------------------------------------------------
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 import pytest
 
@@ -36,44 +36,33 @@ class OpticsCfg:
     trace: TraceCfg = field(default_factory=TraceCfg)
     capacity: int = 99  # not in the struct: ignored
 
-    @property
-    def unused(self) -> int:
-        raise AssertionError('only the struct members are read')
-
 
 def _text(proc: ShaderProcessor) -> str:
     return ''.join(line.data for line in proc.module.values())
 
 
-def test_struct_extern_emits_a_constructor_from_attributes():
+def test_struct_extern_emits_a_constructor_from_a_mapping():
     proc = ShaderProcessor('cfg', CFG_SRC)
-    proc.resolve_externs({'optics': OpticsCfg()})
+    proc.resolve_externs({'optics': asdict(OpticsCfg())})
     assert 'const OpticsCfg optics = OpticsCfg(512u, true, TraceCfg(256, 1.5));' in _text(proc)
 
 
-def test_struct_extern_reads_a_mapping_and_properties():
-    class Props:
-        dirs, flip = 8, False
-
-        @property
-        def trace(self):
-            return {'steps': 3, 'relax': 1}
-
+def test_struct_extern_takes_only_a_mapping():
     proc = ShaderProcessor('cfg', CFG_SRC)
-    proc.resolve_externs({'optics': Props()})
-    assert 'OpticsCfg(8u, false, TraceCfg(3, 1.0))' in _text(proc)
+    with pytest.raises(TlangAttributeError, match="expects a mapping of OpticsCfg's members"):
+        proc.resolve_externs({'optics': OpticsCfg()})
 
 
 def test_missing_member_names_its_path():
     proc = ShaderProcessor('cfg', CFG_SRC)
     with pytest.raises(TlangAttributeError, match=r"'optics\.trace\.relax' is missing"):
-        proc.resolve_externs({'optics': OpticsCfg(trace={'steps': 1})})
+        proc.resolve_externs({'optics': {**asdict(OpticsCfg()), 'trace': {'steps': 1}}})
 
 
 def test_wrong_member_type_names_its_path():
     proc = ShaderProcessor('cfg', CFG_SRC)
     with pytest.raises(TlangAttributeError, match=r"'optics\.dirs' \(uint\)"):
-        proc.resolve_externs({'optics': OpticsCfg(dirs=-1)})
+        proc.resolve_externs({'optics': asdict(OpticsCfg(dirs=-1))})
 
 
 def test_missing_constant_is_reported():
@@ -110,7 +99,7 @@ shared uint scratch[optics.dirs];
 void cs() { scratch[0] = optics.dirs + uint(optics.trace.steps); data[0] = scratch[0] + uint(optics.flip); }
 '''
     d = make_shader_dir({'cfg.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'optics': OpticsCfg()})
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'optics': asdict(OpticsCfg())})
     buf = gl_ctx.buffer(data=bytes(4))
     sm.cfg.cs.dispatch(Data=buf)
     assert struct.unpack('I', buf.read(4))[0] == 512 + 256 + 1

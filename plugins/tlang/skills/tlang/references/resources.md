@@ -196,10 +196,10 @@ reference an `[extern]` constant.
 
 ### A struct of host settings
 
-Any other type is a plain struct declared earlier in the same module. The host passes any object
-with the struct's member names as attributes (a dataclass, a pydantic model, properties included)
-or a mapping of them. Members are read by name, nested structs recursively, and extra attributes are
-ignored. This keeps a host's config group and the shader's struct one-to-one:
+Any other type is a plain struct declared earlier in the same module. The host passes a mapping of
+the struct's members, nested mappings for nested structs: a pydantic config's `model_dump()` (with
+`@computed_field` for derived values) or a dataclass's `asdict()`. Extra keys are ignored. This keeps
+a host's config group and the shader's struct one-to-one:
 
 ```glsl
 struct TraceCfg { int march_steps; float over_relax; };
@@ -211,7 +211,7 @@ shared vec3 leaving[optics.probe_dirs];   // a member sizes an array like any co
 ```
 
 ```python
-ShaderManager(ctx, '430 core', dir, constants={'optics': cfg.optics})
+ShaderManager(ctx, '430 core', dir, constants={'optics': cfg.optics.model_dump()})
 ```
 
 It becomes `const OpticsCfg optics = OpticsCfg(512u, TraceCfg(256, 1.6));`. NVIDIA doesn't take

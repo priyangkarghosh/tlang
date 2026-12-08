@@ -187,7 +187,7 @@ class ShaderProcessor:
             return None
         if decl.name not in constants:
             problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name} is required but '{decl.name}' "
-                            f"was not supplied -- add constants={{'{decl.name}': <an object or mapping with "
+                            f"was not supplied -- add constants={{'{decl.name}': <a mapping of "
                             f"{decl.type_name}'s members>, ...}} to ShaderManager(...)")
             return None
         try:

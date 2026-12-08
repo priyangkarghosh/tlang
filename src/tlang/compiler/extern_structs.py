@@ -1,10 +1,10 @@
 # -------------------------------------------------------------
 # @file          extern_structs.py
 # @description   `[extern] S name;` for a plain struct S declared earlier in the same module.
-#                The host's value is any object with S's member names as attributes (a
-#                dataclass, a pydantic model, ...) or a mapping of them. Each member is read
-#                by name, nested struct members recursively, and the extern becomes
-#                `const S name = S(...);`, a compile-time constant like a scalar extern.
+#                The host's value is a mapping of S's member names (nested mappings for
+#                nested structs), such as a config's model_dump() or a dataclass's asdict().
+#                The extern becomes `const S name = S(...);`, a compile-time constant like a
+#                scalar extern.
 # -------------------------------------------------------------
 
 from collections.abc import Mapping
@@ -54,17 +54,14 @@ def struct_literal(type_name: str, value: Any, structs: Mapping[str, StructDef],
     if struct.unsupported:
         raise ValueError(f"struct {type_name} has members an [extern] can't fill: {'; '.join(struct.unsupported)} "
                          f"(only {', '.join(sorted(EXTERN_TYPES))} and structs, one per name, no arrays)")
+    if not isinstance(value, Mapping):
+        raise ValueError(f"'{path}' expects a mapping of {type_name}'s members (a config's model_dump(), a "
+                         f"dataclass's asdict()), got {type(value).__name__}")
     parts = []
     for member_type, member in struct.members:
         where = f'{path}.{member}'
-        if isinstance(value, Mapping):
-            if member not in value: raise ValueError(f"'{where}' is missing from the mapping given")
-            item = value[member]
-        else:
-            try:
-                item = getattr(value, member)
-            except AttributeError:
-                raise ValueError(f"'{where}' is missing: {type(value).__name__} has no attribute '{member}'") from None
+        if member not in value: raise ValueError(f"'{where}' is missing from the mapping given")
+        item = value[member]
         if member_type in EXTERN_TYPES:
             if (bad := check_extern_value(member_type, item)) is not None:
                 raise ValueError(f"'{where}' ({member_type}) expects {bad}")
