@@ -71,6 +71,22 @@ shader.ok                    # did every declared entry point of this module bui
 shader.failures              # this module's errors (empty when ok)
 ```
 
+Modules are also attributes, by their dotted path. `sm.optics` is a `ShaderGroup` of every module at
+and under `optics`. Its kernels and pipelines are attributes, and so is the next level down:
+
+```python
+probes = sm.optics.probes            # optics/probes/** -- cached, one object per prefix
+probes.probe_find.dispatch_for(w, h, _ioProbeIndex=tex)
+sm.optics.field.optics_seed          # one module is a group too
+probes.bind(**frame)                 # every kernel and pipeline takes the names it uses
+probes.default_barrier_bits = bits   # sets every kernel's (they are the modules' own Kernel objects)
+probes.kernels                       # {name: Kernel}
+```
+
+A name two modules of the group share, or that is both an artifact and a subfolder, raises on access.
+Get it from the deeper group instead. The manager's own attributes (`ctx`, `failures`, ...) win over
+module names. Variants still come from `Shader.get_kernel(name, **axes)`.
+
 ## Shader
 
 One `.tlang` module's build result.

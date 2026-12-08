@@ -47,6 +47,7 @@ def build_info() -> dict:
 
 from .compiler.shader_manager import ShaderManager
 from .compiler.shader import Shader
+from .compiler.shader_group import ShaderGroup
 from .runtime.kernel import Kernel, invalidate_bindings
 from .runtime.pipeline import Pipeline
 from .runtime.buffer_pool import BufferPool, BufferPoolMetrics, TempHandle, clear_buffer
@@ -77,6 +78,7 @@ __all__ = [
     "build_info",
     "ShaderManager",
     "Shader",
+    "ShaderGroup",
     "Kernel",
     "invalidate_bindings",
     "Pipeline",

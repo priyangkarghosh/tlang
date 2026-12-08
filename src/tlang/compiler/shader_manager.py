@@ -28,6 +28,7 @@ from tlang.frontend.function_manager import param_type_signature
 from tlang.frontend.interface_registry import InterfaceDecl, InterfaceTable, extern_literal
 from tlang.compiler.build_cache import BuildCache, LogCapture, LogLine, TreeRecord, cache_enabled, tree_key
 from tlang.compiler.shader import Shader, ShaderRecord
+from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.runtime.resource_kinds import Declaration, describe
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
@@ -503,6 +504,18 @@ class ShaderManager:
 
     def __contains__(self, value: str) -> bool:
         return value in self._shaders
+
+    def __getattr__(self, name: str) -> Any:
+        """The modules under `name` as a `ShaderGroup`: `shaders.optics.probe_find`. The manager's own
+        attributes come first."""
+        if name.startswith('_'): raise AttributeError(name)
+        groups = self.__dict__.setdefault('_groups', {})
+        group = groups.get(name)
+        if group is None:
+            if not any(m == name or m.startswith(name + '.') for m in self._shaders):
+                raise AttributeError(f"'ShaderManager' has no attribute or module '{name}'")
+            group = groups[name] = ShaderGroup(name, self._shaders)
+        return group
 
     @property
     def failures(self) -> dict[str, list[Exception]]:

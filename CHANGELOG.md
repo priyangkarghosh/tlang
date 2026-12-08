@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass
   them to `bind()` first, so a pass is one call: `kernel.dispatch_for(w, h, _input=tex)`.
+- A `ShaderManager`'s modules are attributes: `shaders.optics` is a `ShaderGroup` of every module at and
+  under that dotted prefix, with their kernels and pipelines as attributes (`shaders.optics.probe_find`),
+  the next level as groups (`shaders.optics.probes`), `bind(**resources)` for all of them and a settable
+  `default_barrier_bits` for all their kernels.
 - `Kernel.default_barrier_bits` is settable, for kernels whose later readers need more bits than the
   derived default.
 - A buffer can be declared from a plain struct that ends in a runtime-sized array: write
