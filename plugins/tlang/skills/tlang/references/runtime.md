@@ -188,6 +188,10 @@ kernel.dispatch_for(width, height, depth)            # 3-D
 kernel.dispatch_for(n, elems_per_thread=4)           # scan-style: 4 elements per thread
 ```
 
+Every dispatch method also takes bindings as keyword arguments and passes them to `bind()`
+first, so a pass is one call: `kernel.dispatch_for(width, height, _input=tex, level=k)`.
+`kernel.default_barrier_bits` is settable when later readers need more than the derived bits.
+
 Ceiling division throughout — a kernel is never under-dispatched, even when `x`/`y`/`z`
 isn't an exact multiple of `local_size`. `elems_per_thread` divides `x` before the
 ceiling division (it applies to `x` alone, matching the 1-D idiom it's modeled on — a

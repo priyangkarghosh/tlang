@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass
+  them to `bind()` first, so a pass is one call: `kernel.dispatch_for(w, h, _input=tex)`.
+- `Kernel.default_barrier_bits` is settable, for kernels whose later readers need more bits than the
+  derived default.
 - A buffer can be declared from a plain struct that ends in a runtime-sized array: write
 - `[uniforms]` struct members may be images with their own `layout(...)` (format, binding) and memory
   qualifiers (`readonly`, `writeonly`, ...), emitted as loose uniforms; rejected in std140 blocks.

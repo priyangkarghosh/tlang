@@ -330,8 +330,15 @@ class Kernel:
         without needing to trigger one.
 
         Samplers alone add nothing: a kernel that only reads textures leaves nothing for a later
-        command to wait on."""
+        command to wait on.
+
+        Settable, for a kernel whose later readers need more than what it writes implies (an
+        indirect command buffer, say)."""
         return self._barrier_bits
+
+    @default_barrier_bits.setter
+    def default_barrier_bits(self, bits: int) -> None:
+        self._barrier_bits = bits
 
     @property
     def local_size(self) -> tuple[int, int, int]:
@@ -360,7 +367,11 @@ class Kernel:
         barrier: bool = True,
         barrier_bits: int | None = None,
         allow_unbound: frozenset[str] | set[str] = frozenset(),
+        **bindings: Any,
     ) -> None:
+        """Dispatch `group_x * group_y * group_z` work groups. Any `bindings` go to `bind()` first,
+        so a pass is one call: `kernel.dispatch(4, _input=tex, count=n)`."""
+        if bindings: self.bind(**bindings)
         self._assert_ssbo_bindings(allow_unbound)
         # An artifact that declares none of these has an unconditionally-empty required set AND
         # recorded set (bind_texture/bind_image/bind_counter each validate against the required
@@ -382,6 +393,7 @@ class Kernel:
         barrier: bool = True,
         barrier_bits: int | None = None,
         allow_unbound: frozenset[str] | set[str] = frozenset(),
+        **bindings: Any,
     ) -> None:
         """Dispatch enough work-groups to cover `x` (and, for a 2-D/3-D kernel, `y`/`z`)
         invocations, deriving the group counts from `local_size` -- the linked program's actual
@@ -400,7 +412,7 @@ class Kernel:
         modeled on; a kernel needing per-thread multiplicity on more than one axis should call
         `dispatch` directly with hand-computed group counts.
 
-        Forwards `barrier`/`barrier_bits`/`allow_unbound` to `dispatch` unchanged, so this goes
+        Forwards `barrier`/`barrier_bits`/`allow_unbound` and any `bindings` to `dispatch` unchanged, so this goes
         through the exact same binding re-assert path (`_assert_ssbo_bindings` and its
         texture/image/counter counterparts) -- it is a drop-in replacement for
         `dispatch((n + local_size[0] - 1) // local_size[0])`, not a separate binding path.
@@ -409,7 +421,7 @@ class Kernel:
         gx = -(-x // (lsx * elems_per_thread))
         gy = -(-y // lsy)
         gz = -(-z // lsz)
-        self.dispatch(gx, gy, gz, barrier=barrier, barrier_bits=barrier_bits, allow_unbound=allow_unbound)
+        self.dispatch(gx, gy, gz, barrier=barrier, barrier_bits=barrier_bits, allow_unbound=allow_unbound, **bindings)
 
     def dispatch_indirect(
         self,
@@ -418,7 +430,10 @@ class Kernel:
         barrier: bool = True,
         barrier_bits: int | None = None,
         allow_unbound: frozenset[str] | set[str] = frozenset(),
+        **bindings: Any,
     ) -> None:
+        """Dispatch the work-group counts at `offset` in `buffer`. Any `bindings` go to `bind()` first."""
+        if bindings: self.bind(**bindings)
         self._assert_ssbo_bindings(allow_unbound)
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)

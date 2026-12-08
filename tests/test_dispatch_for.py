@@ -183,3 +183,31 @@ def test_dispatch_for_raises_on_unbound_required_buffer(gl_ctx, make_shader_dir)
 
     with pytest.raises(TlangBindingError, match='Data'):
         kernel.dispatch_for(10)
+
+
+def test_dispatch_for_binds_keyword_bindings(gl_ctx, main_shader):
+    """Bindings passed to dispatch_for reach bind() before the dispatch: the buffer and uniform
+    arrive in the same call."""
+    kernel = main_shader.get_kernel('cs_touch')
+    buf = gl_ctx.buffer(data=bytes(4 * 256))
+    kernel.dispatch_for(100, Data=buf, n=100)
+
+    values = _read_u32s(buf, 256)
+    assert all(v == 1 for v in values[:100])
+    assert all(v == 0 for v in values[100:])
+
+
+def test_dispatch_indirect_binds_keyword_bindings(gl_ctx, main_shader):
+    kernel = main_shader.get_kernel('cs_group_count_1d')
+    buf = gl_ctx.buffer(data=bytes(4 * 3))
+    args = gl_ctx.buffer(data=struct.pack('3I', 5, 1, 1))
+    kernel.dispatch_indirect(args, Data=buf)
+    assert _read_u32s(buf, 1)[0] == 5
+
+
+def test_default_barrier_bits_is_settable(main_shader):
+    kernel = main_shader.get_kernel('cs_local_size_literal')
+    derived = kernel.default_barrier_bits
+    kernel.default_barrier_bits = derived | 0x40  # GL_COMMAND_BARRIER_BIT
+    assert kernel.default_barrier_bits == derived | 0x40
+    kernel.default_barrier_bits = derived
