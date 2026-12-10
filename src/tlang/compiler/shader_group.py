@@ -68,7 +68,7 @@ class ShaderGroup:
         """Binds every kernel and pipeline in the group, variants included. Each takes only the names it uses."""
         for shader in self._built():
             for artifact in (*shader.kernels.values(), *shader.pipelines.values()):
-                artifact.bind(**resources)
+                artifact._bind(resources)
 
     def __getitem__(self, key: Any) -> ShaderGroup:
         values = key if isinstance(key, tuple) else (key,)

@@ -245,6 +245,10 @@ class Pipeline:
         is ignored -- one dict can serve every pipeline and kernel. A required texture/image
         never bound still raises at `render()`. Values are type-checked exactly as in
         `Kernel.bind`: a mismatch raises before anything is bound."""
+        self._bind(explicit)
+
+    def _bind(self, explicit: Mapping[str, Any]) -> None:
+        """`bind()` given the mapping itself, as `Kernel._bind`."""
         decls = self.resource_declarations
         buffers: list[tuple[str, Any]] = []
         for buffer_name in self._bindings:
@@ -276,7 +280,9 @@ class Pipeline:
                 raise mismatch_error('Pipeline', self._name, buffer_name, decls[buffer_name], value, origin)
             buffers.append((buffer_name, value))
 
-        hits = self._routed.intersection(explicit) if self._routed else ()
+        routed = self._routed
+        if len(explicit) <= len(routed): hits = routed.intersection(explicit)
+        else: hits = [name for name in routed if name in explicit]
         for name in hits:
             if not fits(decls[name][0], explicit[name]):
                 raise mismatch_error('Pipeline', self._name, name, decls[name], explicit[name])

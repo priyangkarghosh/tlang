@@ -371,7 +371,7 @@ class Kernel:
     ) -> None:
         """Dispatch `group_x * group_y * group_z` work groups. Any `bindings` go to `bind()` first,
         so a pass is one call: `kernel.dispatch(4, _input=tex, count=n)`."""
-        if bindings: self.bind(**bindings)
+        if bindings: self._bind(bindings)
         self._assert_ssbo_bindings(allow_unbound)
         # An artifact that declares none of these has an unconditionally-empty required set AND
         # recorded set (bind_texture/bind_image/bind_counter each validate against the required
@@ -421,7 +421,8 @@ class Kernel:
         gx = -(-x // (lsx * elems_per_thread))
         gy = -(-y // lsy)
         gz = -(-z // lsz)
-        self.dispatch(gx, gy, gz, barrier=barrier, barrier_bits=barrier_bits, allow_unbound=allow_unbound, **bindings)
+        if bindings: self._bind(bindings)
+        self.dispatch(gx, gy, gz, barrier=barrier, barrier_bits=barrier_bits, allow_unbound=allow_unbound)
 
     def dispatch_indirect(
         self,
@@ -433,7 +434,7 @@ class Kernel:
         **bindings: Any,
     ) -> None:
         """Dispatch the work-group counts at `offset` in `buffer`. Any `bindings` go to `bind()` first."""
-        if bindings: self.bind(**bindings)
+        if bindings: self._bind(bindings)
         self._assert_ssbo_bindings(allow_unbound)
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)
@@ -577,6 +578,11 @@ class Kernel:
         or counter, a texture for a sampler or image, a non-GL value for a plain uniform. A
         mismatch raises `TlangBindingError` before anything is bound.
         """
+        self._bind(explicit)
+
+    def _bind(self, explicit: Mapping[str, Any]) -> None:
+        """`bind()` given the mapping itself. Dispatches and groups call it, so a large dict shared by
+        many kernels is never copied per kernel."""
         decls = self.resource_declarations
         ssbos = self._ssbo_bindings
         buffers: list[tuple[str, Any]] = []
@@ -619,7 +625,11 @@ class Kernel:
         if self._routed:
             plan, tex_records, image_records = self._plan, self._texture_bindings, self._image_bindings
             ucache = self._uniform_cache
-            for name in self._routed.intersection(explicit):
+            # walk whichever is smaller: a kernel's own names, or the caller's dict
+            routed = self._routed
+            if len(explicit) <= len(routed): hits = routed.intersection(explicit)
+            else: hits = [name for name in routed if name in explicit]
+            for name in hits:
                 value = explicit[name]
                 kind, uniform = plan[name]
                 if kind == SAMPLER:
