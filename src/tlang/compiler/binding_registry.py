@@ -13,7 +13,6 @@ import weakref
 from collections import defaultdict
 from typing import Any
 from moderngl import ComputeShader, Context, Program, StorageBlock, Uniform, UniformBlock
-from OpenGL import GL
 from OpenGL.GL import (
     GL_ACTIVE_RESOURCES, GL_ATOMIC_COUNTER_BUFFER, GL_BUFFER_BINDING,
     glGetProgramInterfaceiv, glGetProgramResourceiv, glProgramUniform1i,
@@ -126,13 +125,6 @@ BINDING_PATTERN = re.compile(r"\bbinding\s*=\s*(\d+)\b")
 
 _OPAQUE_DIMS = ('1D', '2D', '3D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DMS', '2DMSArray', 'Buffer', '2DRect')
 
-# GL type enums of the integer image uniforms (`iimage*`, `uimage*`). moderngl's `Uniform.value`
-# setter doesn't know them: writing it leaves the unit at 0, so `assign_opaque_units` sets these
-# with glProgramUniform1i instead (the call GL specifies for every opaque type).
-INTEGER_IMAGE_GL_TYPES = frozenset(
-    int(getattr(GL, name)) for name in dir(GL)
-    if name.startswith(('GL_INT_IMAGE_', 'GL_UNSIGNED_INT_IMAGE_')) and isinstance(getattr(GL, name), int)
-)
 _SHADOW_DIMS = ('1D', '2D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DRect')
 
 
@@ -510,10 +502,10 @@ class BindingRegistry():
         """Push each canon's unit into the linked artifact's reflected uniform, post-link.
 
         Sampler and image uniforms both reflect as a plain `moderngl.Uniform` (not a distinct
-        type the way storage/uniform blocks do) with a writable `.value` that IS the texture/
-        image unit -- verified: three separate sampler/image uniforms with no explicit binding
-        all reported `value = 0`, i.e. silently colliding. Setting `.value` here is what this
-        whole mechanism exists to automate instead.
+        type the way storage/uniform blocks do) whose value IS the texture/image unit -- verified:
+        three separate sampler/image uniforms with no explicit binding all reported `value = 0`,
+        i.e. silently colliding. Setting the unit here is what this whole mechanism exists to
+        automate instead.
 
         GL strips an inactive (declared but never referenced) uniform from reflection entirely.
         Such a name is PRUNED from its canon here, so what survives means "opaque uniforms this
@@ -527,12 +519,9 @@ class BindingRegistry():
             reflected = {n: u for n in list(canon) if isinstance(u := linked.get(n, None), Uniform)}
             for name in [n for n in canon if n not in reflected]: del canon[name]
             for name, unit in canon.items():
-                uniform = reflected[name]
-                # (an integer image's unit can't be written through moderngl: see INTEGER_IMAGE_GL_TYPES)
-                if getattr(uniform, 'gl_type', None) in INTEGER_IMAGE_GL_TYPES:
-                    gl_raw.call(glProgramUniform1i, linked.glo, uniform.location, unit)
-                else:
-                    uniform.value = unit
+                # not through moderngl: its `Uniform.value` ignores the image types it doesn't know
+                # (integer images, image arrays), which then all stay at unit 0
+                gl_raw.call(glProgramUniform1i, linked.glo, reflected[name].location, unit)
 
     @staticmethod
     def _allocate_counter_canon(

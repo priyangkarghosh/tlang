@@ -120,11 +120,12 @@ def test_commented_out_sampler_declaration_is_not_picked_up():
 
 
 class _FakeUniform:
-    def __init__(self):
-        self.value = None
+    location = 5
 
 
 class _FakeLinked:
+    glo = 7
+
     def __init__(self, members):
         self._members = members
 
@@ -132,12 +133,13 @@ class _FakeLinked:
         return self._members.get(name, default)
 
 
-def test_assign_opaque_units_sets_reflected_uniform_value(monkeypatch):
+def test_assign_opaque_units_sets_the_program_uniform(monkeypatch):
+    calls = []
     monkeypatch.setattr(br, 'Uniform', _FakeUniform)
-    tex_uniform = _FakeUniform()
-    linked = _FakeLinked({'tex': tex_uniform})
+    monkeypatch.setattr(br.gl_raw, 'call', lambda fn, *args: calls.append((fn, *args)))
+    linked = _FakeLinked({'tex': _FakeUniform()})
     BindingRegistry.assign_opaque_units(linked, {'tex': 3}, {})
-    assert tex_uniform.value == 3
+    assert calls == [(br.glProgramUniform1i, 7, 5, 3)]
 
 
 def test_assign_opaque_units_skips_a_name_reflection_cannot_find(monkeypatch):
@@ -421,7 +423,7 @@ void cs_int_images() {
 def test_integer_images_get_their_own_units_and_are_written(gl_ctx, make_shader_dir):
     """moderngl's Uniform.value doesn't set an integer image's unit (it stays 0), so a float image
     and two integer images in one kernel would all sit at unit 0 and none would be written. tlang
-    sets the integer ones with glProgramUniform1i: each lands on its own unit with its own data."""
+    sets units with glProgramUniform1i: each lands on its own unit with its own data."""
     shader = _build(gl_ctx, make_shader_dir, 'intimg', INTEGER_IMAGES_SRC)
     kernel = shader.get_kernel('cs_int_images')
     assert sorted(kernel.image_units.values()) == [0, 1, 2]
@@ -439,3 +441,32 @@ def test_integer_images_get_their_own_units_and_are_written(gl_ctx, make_shader_
     assert struct.unpack('4I', u.read()) == (123, 456, 789, 1)
     assert struct.unpack('4i', i.read()) == (-5, 6, -7, 8)
     for t in (f, u, i): t.release()
+
+
+IMAGE_ARRAYS_SRC = '''\
+layout(rgba32f) uniform writeonly image2DArray outA;
+layout(rgba32f) uniform writeonly image2DArray outB;
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs_image_arrays() {
+    ivec3 c = ivec3(gl_GlobalInvocationID);
+    imageStore(outA, c, vec4(1.0));
+    imageStore(outB, c, vec4(2.0));
+}
+'''
+
+
+@pytest.mark.gl
+def test_image_arrays_get_their_own_units(gl_ctx, make_shader_dir):
+    """moderngl's Uniform.value ignores image2DArray as well."""
+    kernel = _build(gl_ctx, make_shader_dir, 'arrimg', IMAGE_ARRAYS_SRC).get_kernel('cs_image_arrays')
+    a, b = (gl_ctx.texture_array((1, 1, 2), 4, dtype='f4') for _ in range(2))
+    kernel.bind_image('outA', a)
+    kernel.bind_image('outB', b)
+    kernel.dispatch(1, 1, 2)
+
+    assert struct.unpack('8f', a.read()) == (1.0,) * 8
+    assert struct.unpack('8f', b.read()) == (2.0,) * 8
+    a.release()
+    b.release()
