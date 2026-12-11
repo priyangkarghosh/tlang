@@ -7,7 +7,7 @@ everything by name.
 ```glsl
 // shaders/post.tlang
 uniform sampler2D _scene;
-layout(rgba16f) uniform writeonly image2D _screen;
+uniform writeonly image2D _screen;
 uniform float exposure;
 
 [compute(8, 8)]

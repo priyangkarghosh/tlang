@@ -12,7 +12,7 @@ from tlang.errors import TlangError
 
 
 IMAGE_SRC = '''\
-layout(r32f) uniform writeonly image2D _outValues;
+uniform writeonly image2D _outValues;
 layout(r32f) uniform readonly image2D _inValues;
 uniform int _scale;
 
