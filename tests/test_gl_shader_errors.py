@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          test_gl_shader_errors.py
 # @description   GL-marked regression tests for the failure paths in
-#                Shader._build / BindingRegistry.allocate_artifact:
+#                Shader._build and in allocating bindings:
 #                exceeding the per-stage SSBO block limit, and a
 #                genuine GLSL compile error under strict=True/False.
 # -------------------------------------------------------------

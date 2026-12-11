@@ -6,7 +6,7 @@
 
 import pytest
 
-from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.binding_registry import allocate
 from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_opaque
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.errors import TlangBindingError
@@ -21,8 +21,8 @@ class Ctx:
 
 def allocated(src: str):
     src = normalize_declarations(resolve_bindings(src, 'm'))
-    patched, buffers, uniforms = BindingRegistry.allocate_artifact(Ctx(), 'k', {ShaderStage.COMP: src}, {})
-    return patched[ShaderStage.COMP], buffers, uniforms
+    patched, bindings = allocate(Ctx(), 'k', {ShaderStage.COMP: src}, {})
+    return patched[ShaderStage.COMP], bindings.buffers, bindings.uniform_blocks
 
 
 @pytest.mark.parametrize('declared, expected', [
@@ -49,7 +49,7 @@ def test_a_block_gets_a_binding(declared, expected):
 ])
 def test_a_sampler_gets_a_unit(declared):
     src = normalize_declarations(declared)
-    assert set(BindingRegistry.allocate_opaque_units(Ctx(), 'k', {ShaderStage.COMP: src})[0]) == {'a', 'b'}
+    assert set(allocate(Ctx(), 'k', {ShaderStage.COMP: src}, {})[1].textures) == {'a', 'b'}
     assert src.count('\n') == declared.count('\n')
 
 

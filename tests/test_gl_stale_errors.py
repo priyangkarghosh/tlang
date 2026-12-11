@@ -69,7 +69,7 @@ def test_fake_context_limits_never_query_gl_and_fall_back_once_per_context(caplo
     src = {br.ShaderStage.COMP: 'layout(rgba8) uniform image2D img;\nvoid main(){}\n'}
     with caplog.at_level(logging.WARNING):
         for i in range(3):
-            br.BindingRegistry.allocate_opaque_units(ctx, f'art{i}', src)
+            br.allocate(ctx, f'art{i}', src, {})
     hits = [r for r in caplog.records if 'GL_MAX_IMAGE_UNITS' in r.getMessage()]
     assert len(hits) == 1
 
@@ -142,7 +142,7 @@ def test_a_genuine_error_still_raises(gl_ctx):
 def test_limits_moderngl_omits_are_read_from_gl(gl_ctx):
     from OpenGL.GL import GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, GL_MAX_IMAGE_UNITS, glGetIntegerv
 
-    br._resolved_limits.pop(gl_ctx, None)  # force a fresh query on the session context
+    br._limits.pop(gl_ctx, None)  # force a fresh query on the session context
     for key, enum in (('GL_MAX_IMAGE_UNITS', GL_MAX_IMAGE_UNITS),
                       ('GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS', GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)):
         assert gl_ctx.info.get(key) is None  # the moderngl gap this exists for
@@ -163,7 +163,7 @@ layout(rgba8) uniform writeonly image2D img;
 void cs_img() { imageStore(img, ivec2(0), vec4(1.0)); }
 """
     d = make_shader_dir({'a.tlang': src, 'b.tlang': src.replace('cs_', 'cs_b_')})
-    br._resolved_limits.pop(gl_ctx, None)
+    br._limits.pop(gl_ctx, None)
     _leave_pending_error(gl_ctx)
     with caplog.at_level(logging.WARNING, logger='tlang'):
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), cache=False)

@@ -7,7 +7,7 @@
 
 from types import SimpleNamespace
 
-from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.binding_registry import allocate
 from tlang.shader_stages import ShaderStage
 
 SRC_AB = 'layout(std430) buffer A { uint a[]; };\nlayout(std430) buffer B { uint b[]; };\n'
@@ -25,8 +25,7 @@ def _ctx(limit):
 
 
 def _canon(ctx, src, rank):
-    _, ssbo, _ = BindingRegistry.allocate_artifact(ctx, 'art', {ShaderStage.COMP: src}, rank)
-    return ssbo
+    return allocate(ctx, 'art', {ShaderStage.COMP: src}, rank)[1].buffers
 
 
 def test_a_name_keeps_its_index_across_artifacts():

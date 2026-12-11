@@ -503,13 +503,13 @@ def test_an_entry_past_the_decompressed_cap_is_a_miss(tmp_path, monkeypatch):
 def test_each_warning_is_logged_exactly_once_on_a_hit(gl_ctx, make_shader_dir, caplog, monkeypatch):
     from tlang.compiler import binding_registry
 
-    real = binding_registry.BindingRegistry.verify_link
+    real = binding_registry._verify
 
-    def noisy(linked, canon, artifact, uniform_canon=None):
+    def noisy(linked, artifact, bindings):
         logging.getLogger('tlang.compiler.binding_registry').warning('LINKWARN %s', artifact)
-        return real(linked, canon, artifact, uniform_canon)
+        return real(linked, artifact, bindings)
 
-    monkeypatch.setattr(binding_registry.BindingRegistry, 'verify_link', staticmethod(noisy))
+    monkeypatch.setattr(binding_registry, '_verify', noisy)
     d = make_shader_dir(FILES)
     for expected in ('miss', 'memo'):
         caplog.clear()
