@@ -47,14 +47,6 @@ def test_extend_expands_int64_group_into_enable_lines():
     assert proc.ext == expected
 
 
-def test_require_expands_int64_group_into_require_lines():
-    """[extend!(int64)] (a.k.a. [require(int64)]) must resolve the same
-    group but tag each member ' : require' instead of ' : enable'."""
-    proc = ShaderProcessor('m', "[extend!(int64)]\n")
-    expected = {ext + ' : require' for ext in EXTENSION_GROUPS['int64']}
-    assert proc.ext == expected
-
-
 def test_unknown_token_passes_through_unmapped():
     """A token that isn't a known group name is treated as a literal
     extension name rather than silently dropped."""

@@ -74,7 +74,7 @@ void vs_m() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     out vec4 fragColor;
 )]
 void fs_m() {
@@ -82,7 +82,7 @@ void fs_m() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     out vec4 fragColor;
 )]
 void fs_orphan() {

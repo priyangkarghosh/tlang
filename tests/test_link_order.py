@@ -25,7 +25,6 @@ void extendRay(inout float acc, float x) {
 }
 
 [shader('compute'), numthreads(1, 1, 1)]
-[link('extendRay'), link('getVolume'), link('mergeRadiance')]
 void hrc_extend() {
     float acc = 1.0;
     extendRay(acc, 3.0);
@@ -50,15 +49,14 @@ def test_callees_come_before_their_caller():
     assert order.index('mergeRadiance') < order.index('extendRay')
 
 
-def test_independent_helpers_keep_source_order_whatever_the_link_order():
+def test_independent_helpers_keep_source_order():
     src = """\
 float a() { return 1.0; }
 float b() { return 2.0; }
 float c() { return 3.0; }
 
 [shader('compute'), numthreads(1, 1, 1)]
-[link('c'), link('a'), link('b')]
-void cs() { float x = a() + b() + c(); }
+void cs() { float x = c() + a() + b(); }
 """
     assert _order(src, 'cs') == ['a', 'b', 'c']
 
@@ -69,7 +67,6 @@ float outer() { return inner() + 1.0; }
 float inner() { return 2.0; }
 
 [shader('compute'), numthreads(1, 1, 1)]
-[link('outer'), link('inner')]
 void cs() { float x = outer(); }
 """
     assert _order(src, 'cs') == ['inner', 'outer']
@@ -81,7 +78,6 @@ float a() { return 1.0; /* b() */ }
 float b() { return 2.0; }
 
 [shader('compute'), numthreads(1, 1, 1)]
-[link('b'), link('a')]
 void cs() { float x = a() + b(); }
 """
     assert _order(src, 'cs') == ['a', 'b']
@@ -90,14 +86,9 @@ void cs() { float x = a() + b(); }
 ENTRY = "[shader('compute'), numthreads(1, 1, 1)]\nvoid cs() "
 
 
-def test_a_helper_and_those_it_calls_need_no_link():
+def test_a_helper_comes_with_those_it_calls():
     src = 'float a() { return 1.0; }\nfloat b() { return a(); }\nfloat c() { return 2.0; }\n'
     assert _order(src + ENTRY + '{ float x = b(); }', 'cs') == ['a', 'b']
-
-
-def test_a_link_to_what_nothing_calls_is_kept():
-    src = "float a() { return 1.0; }\n[link('a')]\n" + ENTRY + '{}'
-    assert _order(src, 'cs') == ['a']
 
 
 def test_every_overload_comes_before_its_caller():
@@ -154,8 +145,7 @@ def test_a_helper_named_like_a_glsl_function_gives_one_warning(caplog):
 @pytest.mark.parametrize('src', [
     'float mix(float x) { return x; }\n' + ENTRY + '{}',
     '[export]\nfloat mix(float x) { return x; }\n' + ENTRY + '{ float x = mix(1.0); }',
-    "float mix(float x) { return x; }\n[link('mix')]\n" + ENTRY + '{ float x = mix(1.0); }',
-], ids=['not called', 'exported', 'linked'])
+], ids=['not called', 'exported'])
 def test_no_warning_about_one_that_is_meant(caplog, src):
     assert _warnings(caplog, src) == []
 
@@ -165,10 +155,8 @@ def test_no_warning_about_one_that_is_meant(caplog, src):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.gl
-@pytest.mark.parametrize('links', ['', "[link('extendRay')]", "[link('mergeRadiance'), link('extendRay'), link('getVolume')]"])
-def test_links_are_optional(gl_ctx, build_manager, make_shader_dir, links):
-    src = DOWNSTREAM_SRC.replace("[link('extendRay'), link('getVolume'), link('mergeRadiance')]", links)
-    kernel = build_manager(make_shader_dir({'hrc.tlang': src})).get_shader('hrc').get_kernel('hrc_extend')
+def test_they_compute(gl_ctx, build_manager, make_shader_dir):
+    kernel = build_manager(make_shader_dir({'hrc.tlang': DOWNSTREAM_SRC})).get_shader('hrc').get_kernel('hrc_extend')
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)

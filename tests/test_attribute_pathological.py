@@ -5,8 +5,7 @@
 #                attribute block whose argument text contained a comment
 #                with a parenthesis could hang the preprocessor at 100% CPU
 #                forever. Covers the linear replacement pattern, comment
-#                masking in split_attr_block / parse_args, and the timeout
-#                backstop -- plus the existing attribute syntaxes, which
+#                masking in split_attr_block / parse_args -- plus the existing attribute syntaxes, which
 #                must keep parsing exactly as before.
 # -------------------------------------------------------------
 
@@ -23,7 +22,7 @@ from tlang.errors import TlangSyntaxError
 # ---------------------------------------------------------------------------
 
 T14_BODY = (
-    "resourceblock(uniform bool stabilizing;\n"
+    "glsl(uniform bool stabilizing;\n"
     "// FU-3: the substep length (Sec4.3 Eq. 10), used for the Eq. 10 clamp\n"
     "uniform float deltaTime;\n"
     ")"
@@ -34,7 +33,7 @@ def test_t14_body_parses_fast_and_keeps_comment_text():
     """The real T14 body used to hang forever (catastrophic backtracking on
     the balanced '(Sec4.3 Eq. 10)' inside the comment). It must now parse
     quickly, and the comment text must survive verbatim in raw_args since
-    resourceblock's handler reads attr.raw_args directly and comments must
+    glsl's handler reads attr.raw_args directly and comments must
     not be stripped from emitted GLSL."""
     t0 = time.perf_counter()
     attrs = AttributeManager.split_attr_block(T14_BODY)
@@ -43,7 +42,7 @@ def test_t14_body_parses_fast_and_keeps_comment_text():
     assert elapsed < 1.0
     assert len(attrs) == 1
     attr = attrs[0]
-    assert attr.name == 'resourceblock'
+    assert attr.name == 'glsl'
     assert 'uniform bool stabilizing;' in attr.raw_args
     assert 'uniform float deltaTime;' in attr.raw_args
     # the comment, parenthesised clause included, must still be there verbatim
@@ -53,7 +52,7 @@ def test_t14_body_parses_fast_and_keeps_comment_text():
 def test_t14_body_survives_through_shader_processor():
     """Full pipeline: the T14 body reaches ShaderProcessor without hanging,
     and its comment text (parenthesised clause included) survives into the
-    emitted resourceblock declaration -- comments must not be stripped from
+    emitted glsl declaration -- comments must not be stripped from
     what gets emitted."""
     from tlang.compiler.shader_processor import ShaderProcessor
 
@@ -93,7 +92,7 @@ def test_unbalanced_paren_after_prose_is_fast_not_exponential():
     regex, which would make this test measure the wrong thing."""
     prose = "the quick brown fox jumps over lazy dg"  # ~40 chars
     assert len(prose) >= 38
-    body = f"resourceblock({prose}("
+    body = f"glsl({prose}("
 
     t0 = time.perf_counter()
     result = AttributeManager.match_attr(body)
@@ -107,7 +106,7 @@ def test_unbalanced_paren_raises_clear_syntax_error_quickly():
     """An unbalanced paren must fail loudly and fast, not hang."""
     t0 = time.perf_counter()
     with pytest.raises(TlangSyntaxError) as exc:
-        AttributeManager.split_attr_block("resourceblock(uniform float x;")
+        AttributeManager.split_attr_block("glsl(uniform float x;")
     elapsed = time.perf_counter() - t0
 
     assert elapsed < 2.0
@@ -129,25 +128,25 @@ def test_comment_with_comma_inside_attribute_args_does_not_mis_split():
 def test_comment_with_comma_between_attributes_does_not_split_block():
     """A comma inside a comment that lives between two top-level attributes
     in the same [...] block must not be mistaken for the attribute
-    separator (it sits inside resourceblock's own parens, so the real
-    top-level split must still land after resourceblock's closing paren)."""
+    separator (it sits inside glsl's own parens, so the real
+    top-level split must still land after glsl's closing paren)."""
     block = (
-        "resourceblock(\n"
+        "glsl(\n"
         "    // note: uses a comma, right here\n"
         "    uniform float x;\n"
         "), export"
     )
     attrs = AttributeManager.split_attr_block(block)
-    assert [a.name for a in attrs] == ['resourceblock', 'export']
+    assert [a.name for a in attrs] == ['glsl', 'export']
     assert 'uses a comma, right here' in attrs[0].raw_args
 
 
-def test_balanced_parens_in_resourceblock_prose_now_match():
-    """Regression: balanced parens in prose inside [resourceblock(...)] used
+def test_balanced_parens_in_glsl_prose_now_match():
+    """Regression: balanced parens in prose inside [glsl(...)] used
     to fail to match at all (on top of hanging) -- (?R) could not close a
     parenthetical that didn't start with an identifier immediately before
     it. A balanced paren in a comment is now legal."""
-    body = "resourceblock(uniform float x; // see (the notes) for details\n)"
+    body = "glsl(uniform float x; // see (the notes) for details\n)"
     attrs = AttributeManager.split_attr_block(body)
     assert len(attrs) == 1
     assert '(the notes)' in attrs[0].raw_args
@@ -177,7 +176,7 @@ def test_numthreads_with_nested_call_still_parses():
 
 def test_multiline_attribute_block_still_parses():
     block = (
-        "resourceblock(\n"
+        "glsl(\n"
         "    out vec4 fragColor;\n"
         "    uniform float time;\n"
         ")"

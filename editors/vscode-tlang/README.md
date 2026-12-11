@@ -1,6 +1,6 @@
 # tlang for VS Code
 
-Syntax highlighting for `.tlang` files -- GLSL plus tlang's three extra syntaxes.
+Syntax highlighting for `.tlang` files -- GLSL plus tlang's two extra syntaxes.
 
 ## What it highlights
 
@@ -13,21 +13,16 @@ Syntax highlighting for `.tlang` files -- GLSL plus tlang's three extra syntaxes
   `gl_GlobalInvocationID`, `gl_TessCoord`, ...), numbers (int/float/hex, with
   `u`/`f` suffixes), strings, and `//` / `/* */` comments.
 - **Attribute blocks** -- `[shader('compute'), numthreads(64, 1, 1)]` at file
-  scope, function-body pragmas like `[unroll]`/`[branch]`, and bare (no-parens)
+  scope, and bare (no-parens)
   forms like `[export]`. The attribute name is highlighted distinctly
   (`entity.other.attribute-name`) from its arguments; string and numeric
   arguments get real string/number scopes; a block may span multiple lines
-  (e.g. `[resourceblock(...)]`) and the raw GLSL inside a `resourceblock`
+  (e.g. `[glsl(...)]`) and the raw GLSL inside a `glsl`
   payload is tokenized with the same GLSL rules as everywhere else. Also
   covers the newer `varyings`, `uniforms`, `buffer`, and `uses` attributes.
   A `[...]` is only ever treated as an attribute block when it is the first
   thing on its line, so an array subscript like `data[gid]` is never mistaken
   for one.
-- **Alternate directive syntax** -- `#name<args>` (e.g. `#shader<'compute'>`),
-  single line only. A real preprocessor line (`#version`, `#define`,
-  `#extension`, `#ifdef`, ...) is never misread as this syntax, because the
-  alt-directive pattern only matches when a `<...>` immediately follows the
-  name; ordinary directives still get standard preprocessor highlighting.
 - **Jinja templating** -- `{{ NAME }}` is highlighted as a template expression
   (`meta.template-expression`, with the name scoped as
   `variable.other.constant`) wherever it appears -- global scope, function
@@ -135,8 +130,7 @@ npx vscode-tmgrammar-test -g syntaxes/tlang.tmLanguage.json "tests/*.test.tlang"
 ```
 
 This asserts, against the real grammar (not by inspection): attribute names
-vs. arguments tokenize separately with string/number scopes; `#shader<...>`
-tokenizes as the alt-directive form while `#version ...` does not; `{{ }}`
-tokenizes as a template expression; and a multi-line `[resourceblock(...)]`
+vs. arguments tokenize separately with string/number scopes; `{{ }}`
+tokenizes as a template expression; and a multi-line `[glsl(...)]`
 closes correctly (the `void` on the line after it is plain GLSL, not still
 inside the attribute).

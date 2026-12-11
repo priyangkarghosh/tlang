@@ -27,8 +27,7 @@ from tlang.shader_stages import ShaderStage
 def test_parameterless_attribute_parses():
     """Regression: the attribute regex used to REQUIRE parentheses, so a
     bare attribute like `export` (no args at all) silently no-oped --
-    split_attr_block('export') returned [] instead of one Attribute. This
-    dropped ~20 real attributes ([export], [unroll], [triangles], ...)."""
+    split_attr_block('export') returned [] instead of one Attribute."""
     attrs = AttributeManager.split_attr_block('export')
     assert len(attrs) == 1
     assert attrs[0].name == 'export'
@@ -103,34 +102,15 @@ def test_tesc_vertices_three_emits_layout():
     assert any('layout(vertices = 3) out;' == c for c in fn.config)
 
 
-def test_triangles_adjacency_on_geometry_emits_triangles_adjacency():
-    """Regression: [triangles_adjacency] must emit the literal token
-    'triangles_adjacency', not be conflated with plain [triangles]."""
-    src = (
-        "[shader('geometry')]\n"
-        "[triangles_adjacency]\n"
-        "void gs_main() {\n"
-        "    int x = 0;\n"
-        "}\n"
-    )
-    proc = ShaderProcessor('t', src)
-    fn = proc.funcs.items[0]
-    joined = '\n'.join(fn.config)
-    assert 'triangles_adjacency' in joined
-    # must not be the plain 'triangles' token on its own
-    assert 'layout(triangles) in;' not in joined
-
-
 # ---------------------------------------------------------------------------
 # Stage validation / unknown-name diagnostics
 # ---------------------------------------------------------------------------
 
 def test_wrong_stage_use_raises_naming_valid_stages():
-    """[quads] is a tess-eval-only marker; using it on a geometry function
-    must raise, and the message must name the valid stage(s)."""
+    """[tese] on a geometry function must raise, and the message must name the valid stage."""
     src = (
         "[shader('geometry')]\n"
-        "[quads]\n"
+        "[tese(in='quads')]\n"
         "void gs_main() {\n"
         "    int x = 0;\n"
         "}\n"
@@ -138,7 +118,6 @@ def test_wrong_stage_use_raises_naming_valid_stages():
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
-    assert 'quads' in msg
     assert 'tese' in msg
     assert 'geom' in msg
 
@@ -178,28 +157,8 @@ def test_duplicate_numthreads_raises_conflict():
     assert 'twice' in msg or 'onflict' in msg
 
 
-def test_quads_then_triangles_last_writer_wins():
-    """[quads][triangles] on the SAME tess-eval function: the same settings
-    slot is overwritten in source order, so the last marker wins."""
-    src = (
-        "[shader('tess_eval')]\n"
-        "[quads]\n"
-        "[triangles]\n"
-        "void te_main() {\n"
-        "    int x = 0;\n"
-        "}\n"
-    )
-    proc = ShaderProcessor('t', src)
-    fn = proc.funcs.items[0]
-    joined = '\n'.join(fn.config)
-    # tess-eval also emits its spacing/order defaults, so assert on the
-    # domain token: `triangles` (written last) must win over `quads`
-    assert 'triangles' in joined and 'quads' not in joined
-    assert 'quads' not in joined
-
-
 # ---------------------------------------------------------------------------
-# Existing syntaxes must keep working
+# Syntax
 # ---------------------------------------------------------------------------
 
 def test_shader_attribute_sets_stage():
@@ -216,10 +175,10 @@ def test_shader_and_numthreads_combo_on_one_line():
     assert any('local_size_x = 256' in c for c in fn.config)
 
 
-def test_multiline_resourceblock():
+def test_multiline_glsl():
     src = (
         "[shader('fragment')]\n"
-        "[resourceblock(\n"
+        "[glsl(\n"
         "    out vec4 fragColor;\n"
         "    uniform float time;\n"
         ")]\n"
@@ -234,38 +193,7 @@ def test_multiline_resourceblock():
     assert 'uniform float time;' in joined
 
 
-def test_alt_attr_syntax_numthreads():
-    """The `#name<args>` alternate syntax must behave identically to the
-    bracket form."""
-    src = "[shader('compute')]\n#numthreads<64, 1, 1>\nvoid cs_main() {\n    int x = 0;\n}\n"
-    proc = ShaderProcessor('t', src)
-    fn = proc.funcs.items[0]
-    assert any('local_size_x = 64' in c for c in fn.config)
-
-
-def test_funcbody_pragma_unroll_emits_pragma():
-    src = (
-        "[shader('compute')]\n[numthreads(1, 1, 1)]\n"
-        "void cs_main() {\n"
-        "    [unroll]\n"
-        "    for (int i = 0; i < 4; i++) {}\n"
-        "}\n"
-    )
-    proc = ShaderProcessor('t', src)
-    fn = proc.funcs.items[0]
-    body_text = ''.join(line.data for _, line in sorted(fn.line_body.items()))
-    assert '#pragma unroll' in body_text
-    assert '[unroll]' not in body_text
-
-
 def test_define_with_brackets_untouched_by_attribute_scanner():
-    """Regression: `#define IDX(i) data[i]` used to be eaten by the
-    bracket-attribute scanner, which treated the `[i]` inside it as an
-    attribute block. Dispatch is now keyed off each line's first
-    non-whitespace character ('[' vs '#'), so a '#'-led preprocessor line
-    never reaches the '['-block scanner at all, and -- since it also
-    doesn't match the single-line `#name<args>` alt-attribute syntax -- is
-    passed through completely unchanged."""
     src = "#define IDX(i) data[i]\nvoid main_fn() {\n    int x = 0;\n}\n"
     proc = ShaderProcessor('t', src)
     out = ''.join(line.data for _, line in sorted(proc.module.items()))
@@ -307,8 +235,7 @@ def test_digit_prefixed_name_parses_then_fails_as_unknown():
     ("shader('compute'), numthreads(64, 1, 1)", 2),
     ("numthreads(BLOCK_SIZE, 1, 1)", 1),
     ("program('d', vert='vs', frag='fs')", 1),
-    ("resourceblock(\n  out vec4 c;\n)", 1),
-    ("extend!(int64)", 1),
+    ("glsl(\n  out vec4 c;\n)", 1),
     ("", 0),
 ])
 def test_valid_attribute_blocks_still_parse(block, count):

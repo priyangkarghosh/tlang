@@ -427,11 +427,9 @@ for an array-of-arrays interface.
 ## `[glsl(...)]` — the escape hatch
 
 Named `[glsl]` because that is what it means: stop preprocessing, the text inside is
-raw GLSL and reaches the driver untouched. `[resourceblock(...)]` is the former name and
-still works as an alias, so existing shaders need no edit.
+raw GLSL and reaches the driver untouched.
 
-Injects verbatim GLSL immediately before a function's body. Still fully supported,
-not deprecated. Use it for anything the struct form can't express: an interface
+Injects verbatim GLSL immediately before a function's body. Use it for anything the struct form can't express: an interface
 block (`out Block { ... } name;`), a resource whose members mix directions, or GLSL
 syntax the struct parser doesn't accept.
 

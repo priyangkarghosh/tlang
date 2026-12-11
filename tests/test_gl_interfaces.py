@@ -31,7 +31,7 @@ void vs_main() {{
 
 [shader('fragment')]
 [uses(VertexOut, dir='in')]
-[resourceblock(out vec4 fragColor;)]
+[glsl(out vec4 fragColor;)]
 void fs_main() {{
     fragColor = vec4(color, 1.0);
 }}
@@ -137,7 +137,7 @@ void vs_main() {{
 
 [shader('fragment')]
 [uses(Batch, dir='in')]
-[resourceblock(out vec4 fragColor;)]
+[glsl(out vec4 fragColor;)]
 void fs_main() {{
     fragColor = items[0];
 }}

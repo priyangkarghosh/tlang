@@ -171,7 +171,7 @@ def test_an_included_call_is_registered_once():
 
 
 def test_callsite_resolution_follows_a_module_change_mid_unit():
-    """A [link(...)]ed helper from a DIFFERENT module is spliced into the same translation
+    """A private helper from a DIFFERENT module is spliced into the same translation
     unit -- the call site must attribute to ITS OWN module, not the caller's."""
     src = (
         '#line 1 "caller"\n'

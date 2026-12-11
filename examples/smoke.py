@@ -57,7 +57,7 @@ check('DCE: tally declares only what it touches',
       set(tally.bindings) == {'counts'}, sorted(tally.bindings))
 check('DCE: summarise keeps only Totals',
       set(summarise.bindings) == {'Totals'}, sorted(summarise.bindings))
-check('[link] pulls a helper in: accumulate reaches Scratch',
+check('a helper comes with what it uses: accumulate reaches Scratch',
       set(accumulate.bindings) == {'counts', 'Scratch'}, sorted(accumulate.bindings))
 
 # --- local_size read off the linked program, not the attribute text --------

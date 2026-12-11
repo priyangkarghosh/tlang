@@ -18,7 +18,7 @@ from tlang.compiler.extern_structs import module_structs, struct_literal
 from tlang.frontend.attribute import Attribute
 from tlang.frontend.attribute_handlers import REGISTRY
 from tlang.frontend.attribute_manager import AttributeManager
-from tlang.frontend.attribute_registry import AttrCtx, AttrSpec, Diagnostics, StageConfig, USE_ARG, bind_params, bind_update
+from tlang.frontend.attribute_registry import Diagnostics, FuncCtx, StageConfig, bind_given, bind_params
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.frontend.function_manager import FunctionDef, FunctionManager, InterfaceRef
 from tlang.frontend.interface_registry import (
@@ -201,19 +201,8 @@ class ShaderProcessor:
                     self.include_lines.update((dep, attr.location.line) for dep in attr.args if attr.location)
 
                 case 'extend':
-                    for token in attr.args:
-                        mapped = EXTENSION_GROUPS.get(token)
-                        if mapped: self.ext.update([ext + ' : enable' for ext in mapped])
-                        else: self.ext.add(token + ' : enable')
-
-                case 'extend!' | 'require':
-                    for token in attr.args:
-                        mapped = EXTENSION_GROUPS.get(token)
-                        if mapped: self.ext.update([ext + ' : require' for ext in mapped])
-                        else: self.ext.add(token + ' : require')
-
-                case _:
-                    continue
+                    for name in attr.args:
+                        self.ext.update(f'{ext} : enable' for ext in EXTENSION_GROUPS.get(name, [name]))
 
         self._warn_orphan_stage_functions(referenced)
 
@@ -310,67 +299,36 @@ class ShaderProcessor:
                 SourceLocation(self.name, func.line_start), func.name, func.stage.value,
             )
 
-    # the attribute of a stage's settings
-    _META_NAMES: dict[ShaderStage, str] = {
-        ShaderStage.FRAG: 'frag', ShaderStage.GEOM: 'geom',
-        ShaderStage.TESC: 'tesc', ShaderStage.TESE: 'tese',
-    }
-
-    def _meta_spec(self, stage: ShaderStage | None) -> AttrSpec | None:
-        if stage is None or (name := self._META_NAMES.get(stage)) is None: return None
-        for spec in REGISTRY.rows(name):
-            if spec.stages and stage in spec.stages: return spec
-        return None
-
     def _process_function_attrs(self) -> None:
         for func in self.funcs.items:
             self._resolve_func(func)
 
     def _resolve_func(self, func: FunctionDef) -> None:
-        stage_config = StageConfig()
-        meta_spec = self._meta_spec(func.stage)
-        settings: dict[str, Any] = {p.name: p.default for p in meta_spec.params} if meta_spec else {}
+        config = StageConfig()
+        # the settings of its stage, as [geom(...)] gives them
+        own = REGISTRY.get(func.stage.value) if func.stage else None
+        params = own.params if own else ()
+        settings = {p.name: p.default for p in params}
 
         for attr in func.attrs:
-            canonical = REGISTRY.canonical(attr.name)
-
-            # what it doesn't give keeps its value
-            if meta_spec and canonical == meta_spec.name:
-                settings.update(bind_update(meta_spec.params, attr, REGISTRY.canonical))
-                continue
-
-            spec = REGISTRY.resolve_stage(canonical, func.stage, attr.location, self.diagnostics)
-            if spec is None: continue  # already in the diagnostics
-
-            if spec.handler is not None:
-                bound = bind_params(spec.params, attr, REGISTRY.canonical, spec.variadic)
-                ctx = AttrCtx(shader_name=self.name, diagnostics=self.diagnostics, attr=attr, func=func, stage_config=stage_config)
-                spec.handler(ctx, bound)
-                continue
-
-            if spec.sets is not None:
-                slot, value = spec.sets
-                if value is USE_ARG:
-                    bound = bind_params(spec.params, attr, REGISTRY.canonical)
-                    value = bound['value']
-                settings[slot] = value
-                continue
-
-            logger.warning("Attribute '%s' resolved but has neither a handler nor `sets` -- ignoring", attr.name)
-
-        # after all of them, so that the last of `[quads][triangles]` wins
-        if meta_spec:
-            by_direction: dict[str, dict[str, str | None]] = {}
-            for p in meta_spec.params:
-                if p.direction is None or p.render is None: continue
-                if (tok := p.render(settings[p.name])) is None: continue
-                by_direction.setdefault(p.direction, {})[tok[0]] = tok[1]
-            for direction, tokens in by_direction.items():
-                stage_config.set_layout(
-                    direction, tokens, origin=f"stage defaults for '{func.stage.value}'" if func.stage else 'stage defaults',
+            spec = REGISTRY.get(attr.name)
+            if spec.stage and spec.stage != func.stage:
+                self.diagnostics.fail(
+                    f"'{attr.name}' is not valid on a {func.stage.value if func.stage else '<unassigned stage>'} "
+                    f"function (valid on: {spec.stage.value})", attr.location,
                 )
+            elif spec is own: settings |= bind_given(params, attr)
+            else: spec.handler(FuncCtx(self.name, attr, func, config), bind_params(spec.params, attr))
 
-        func.config = stage_config.emit(func.name)
+        # after all of them, as another may change a setting
+        by_direction: dict[str, dict[str, str | None]] = {}
+        for p in params:
+            if (tok := p.render(settings[p.name])) is not None:
+                by_direction.setdefault(p.direction, {})[tok[0]] = tok[1]
+        for direction, tokens in by_direction.items():
+            config.set_layout(direction, tokens, origin=f"stage defaults for '{own.name}'")
+
+        func.config = config.emit(func.name)
 
     _PIPELINE_ORDER: tuple[ShaderStage, ...] = (
         ShaderStage.VERT, ShaderStage.TESC, ShaderStage.TESE, ShaderStage.GEOM, ShaderStage.FRAG,
