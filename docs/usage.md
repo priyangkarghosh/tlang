@@ -465,7 +465,7 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 | have two resources take turns, this frame's and last's | `graph.swap(a, b)`, and `graph.current(a)` to read the result |
 | draw, copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
 | bind the pipeline of a draw in `graph.call()` | `pipeline.bind(**graph.bindings)` |
-| let passes that write different parts of one resource overlap | `with graph.disjoint():` |
+| let passes that use different parts of one resource, reads included, overlap | `with graph.disjoint():` |
 | see the order it found | `print(graph)` |
 | time each pass on the GPU | `graph.profile()` |
 

@@ -313,9 +313,9 @@ class Graph:
 
     @contextmanager
     def disjoint(self) -> Iterator[None]:
-        """Lets the passes added inside overlap, though they write the same resources.
+        """Lets the passes added inside overlap, though they use the same resources.
 
-        They must write different parts. tlang can't check that.
+        No pass may read or write a part that another writes. tlang can't check that.
         """
         self._parts += 1
         self._part = self._parts
@@ -619,8 +619,6 @@ class Graph:
 
     def _done(self) -> None:
         kernels.invalidate_bindings(self.ctx)
-        kernels.bump_texture_table_generation()
-        kernels.bump_image_table_generation()
 
     def launch(self, **values: Any) -> None:
         """Runs the passes with these uniforms."""
