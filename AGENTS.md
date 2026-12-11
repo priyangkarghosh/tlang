@@ -71,8 +71,8 @@ change of its own.
 
 ## Performance
 
-- `Kernel.bind`, `dispatch` and `Graph.launch` run a hundred times a frame. They query nothing from GL and do at
-  build or record time what can be done there.
+- `Kernel.bind`, `dispatch` and `Graph.launch` run a hundred times a frame. They query nothing from GL. What
+  can be done once, when a kernel or a graph is built, is done there.
 - Time a change in a real frame, interleaved A B B A. A profiler misleads here: the first GL call that waits for the
   driver's thread is charged for all the work before it.
 

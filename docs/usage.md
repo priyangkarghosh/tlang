@@ -13,6 +13,7 @@ compiler works internally see [architecture.md](architecture.md).
 - [Buffers and bindings](#buffers-and-bindings)
 - [Declaring resources as structs](#declaring-resources-as-structs)
 - [Dispatching compute](#dispatching-compute)
+- [Laying out a frame](#laying-out-a-frame)
 - [Templating with constants](#templating-with-constants)
 - [Transient buffers](#transient-buffers)
 - [Errors and debugging](#errors-and-debugging)
@@ -430,6 +431,49 @@ kernel.dispatch((n + 255) // 256)
 
 Passing `n` directly launches 256× too many threads. Nothing errors — you just get
 wrong results or an out-of-bounds write, so it is worth double-checking.
+
+## Laying out a frame
+
+A `Graph` holds a frame's compute passes. Lay them out once, then launch them every frame:
+
+```python
+from tlang import Graph
+
+graph = Graph(ctx)
+graph.bind(_scene=scene, _blurred=blurred)               # for every pass that declares them
+graph.dispatch_for(k.blur, w, h, _out=blurred)
+graph.dispatch_for(k.tonemap, w, h, _out=screen)
+
+graph.launch(exposure=e)                                  # every frame
+```
+
+A launch does what running the passes one after another would, but:
+
+- **There are no barriers to write.** tlang knows what each kernel reads and writes, so it places
+  them. Passes that touch nothing of each other's overlap on the GPU.
+- **It costs little CPU time.** The GL calls are worked out once and replayed. Only uniforms given to
+  `launch()` are looked at again.
+
+`dispatch`, `dispatch_for` and `dispatch_indirect` are the kernel's own, with the kernel as their
+first argument. A kernel takes each resource from its dispatch, then from `graph.bind()`, then from its
+`buffer_source`. What it was bound to before is no part of the graph.
+
+| To | Use |
+|---|---|
+| set a uniform every frame | `graph.launch(time=t)` |
+| replace a resource, such as after a resize | `graph.bind(_scene=new)`, or `graph.clear()` and lay it out again |
+| have two resources take turns, this frame's and last's | `graph.swap(a, b)`, and `graph.current(a)` to read the result |
+| draw, copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
+| let passes that write different parts of one resource overlap | `with graph.disjoint():` |
+| see the order it found | `print(graph)` |
+| time each pass on the GPU | `graph.profile()` |
+
+The first launch, and the first after a change, finds the order. It takes as long as a few launches,
+so give what changes every frame to `launch()`.
+
+tlang can't see through a `glTextureView`. If passes write a texture and read a view of it, say so
+once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
+blocks can't be in a graph. Dispatch those in `graph.call()`.
 
 ## Templating with constants
 

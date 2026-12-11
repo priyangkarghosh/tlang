@@ -18,7 +18,7 @@ from OpenGL.GL import (
     glGetIntegeri_v, GL_ATOMIC_COUNTER_BUFFER_BINDING,
 )
 
-from tlang.errors import SourceLocation, TlangBindingError, TlangError
+from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
@@ -27,7 +27,7 @@ from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.kernel import (
     bump_counter_table_generation, bump_image_table_generation, bump_ssbo_table_generation,
     bump_texture_table_generation, counter_table_generation, image_table_generation,
-    recorder, ssbo_table_generation, texture_table_generation,
+    ssbo_table_generation, texture_table_generation,
 )
 
 logger = logging.getLogger(__name__)
@@ -428,8 +428,6 @@ class Pipeline:
         """Everything `render`/`render_indirect`/`transform` need before delegating to the real
         `moderngl.VertexArray` call -- the render-time counterpart of the four asserts
         `Kernel.dispatch` runs at the top of every dispatch entry point."""
-        if recorder[0] is not None:
-            raise TlangError(f"Pipeline '{self._name}' drawn while a graph records: put the draw in graph.call()")
         self._assert_ssbo_bindings()
         self._assert_texture_bindings()
         self._assert_image_bindings()

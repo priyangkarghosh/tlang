@@ -1,4 +1,4 @@
-# Runtime: ShaderManager, Shader, Kernel, Pipeline, BufferPool
+# Runtime: ShaderManager, Shader, Kernel, Pipeline, Graph, BufferPool
 
 ## ShaderManager
 
@@ -186,6 +186,37 @@ covering `n` elements is `kernel.dispatch((n + 255) // 256)`. Passing `n` direct
 launches 256x too many threads — nothing errors, you just get wrong results or an
 out-of-bounds write. Prefer `kernel.dispatch_for(n)` below instead of writing that
 ceiling division by hand.
+
+## `Graph` — a frame's passes, laid out once
+
+```python
+graph = Graph(ctx)                                        # from tlang import Graph, alias
+graph.bind(_scene=scene, particles=buf)                   # LENIENT, for every pass
+graph.dispatch_for(k.blur, w, h, _out=blurred)            # nothing runs yet
+graph.dispatch(k.args)                                    # group counts, as Kernel.dispatch
+graph.dispatch_indirect(k.solve, args_buf, 16)
+graph.call(draw, reads=[blurred], writes=[screen])        # a draw, a copy: not a dispatch
+
+graph.launch(time=t)                                      # every frame, uniforms only
+```
+
+Prefer it to hand-placed barriers for a frame of many compute passes. A launch gives what running them
+in turn would: tlang finds the order, overlaps what it can and places every barrier.
+
+* Lay it out **once**. Adding a pass or binding another resource makes the next launch find the order
+  again. Per-frame values go to `launch()`.
+* A kernel takes a resource from its dispatch, then `graph.bind()`, then `buffer_source`, **never from
+  earlier `kernel.bind()` calls**. A missing one raises at the next launch.
+* A uniform that one pass of a kernel gives, every pass of it must give (or `bind()`/`launch()` must).
+* `graph.call(f)` without `reads` is a full barrier on both sides. `f` binds what it uses itself.
+* `graph.swap(a, b)` exchanges two resources every other launch. Outside the graph, read
+  `graph.current(a)`.
+* `alias(texture, view)` is **required** for a `glTextureView` a graph uses. GL can't be asked, and
+  without it a pass may read a view while another writes the texture.
+* Replacing a released resource takes `graph.bind(...)` or `graph.clear()` and laying it out again.
+  Launching with it raises.
+* No atomic counters, uniform blocks or temp buffers.
+* `print(graph)` lists the order, a line per group of passes that overlap. `graph.profile()` times each.
 
 ## `local_size` and `dispatch_for` — covering N invocations without redeclaring the block size
 

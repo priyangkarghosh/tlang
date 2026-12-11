@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          graph.py
-# @description   A frame's passes, recorded once in the order they are written and launched every
-#                frame: tlang orders them, places the barriers and replays the GL calls.
+# @description   A frame's passes, laid out once and launched every frame: tlang orders them, places
+#                the barriers and replays the GL calls.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -16,11 +16,12 @@ from typing import Any
 import moderngl as mgl
 from OpenGL import GL, platform
 
-from tlang.errors import TlangBindingError, TlangError
+from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import kernel as kernels
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel
-from tlang.runtime.resource_kinds import BUFFER, UNIFORM
+from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
+from tlang.runtime.resource_kinds import BUFFER, IMAGE, SAMPLER, UNIFORM, fits, mismatch_error
 
 # what the passes' writes are visible to after a launch, and either side of a call
 END_BARRIER_BITS = (
@@ -28,6 +29,7 @@ END_BARRIER_BITS = (
     | mgl.BUFFER_UPDATE_BARRIER_BIT | IMAGE_WRITE_BARRIER_BITS
 )
 INDIRECT_BYTES = 12  # three uints
+IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
 _IMAGE_ACCESS = {
     (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
 }
@@ -66,6 +68,10 @@ def _resource(value: Any) -> Resource:
     return 'buffer', value.glo
 
 
+def _same(a: Any, b: Any) -> bool:
+    return a is b or (type(a) is type(b) and Kernel._values_equal(a, b))
+
+
 @dataclass(frozen=True)
 class _Access:
     resource: Resource
@@ -99,6 +105,8 @@ class _Dispatch(_Pass):
     kernel: Kernel = None  # type: ignore[assignment]
     groups: tuple[int, int, int] | None = None
     indirect: tuple[Any, int] | None = None
+    bindings: dict[str, Any] = field(default_factory=dict)  # what the dispatch was given
+    # what the kernel takes of those and of the graph's, by kind
     buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
     textures: dict[str, Any] = field(default_factory=dict)
     images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
@@ -165,21 +173,22 @@ def _usage(kernel: Kernel) -> _Usage:
 
 
 class Graph:
-    """A frame's passes, recorded once and launched every frame.
+    """A frame's passes, laid out once and launched every frame.
 
     Example:
-        if not graph.recorded:
-            with graph.record():
-                blur.dispatch_for(w, h, _input=a, _out=b)
-                tonemap.dispatch_for(w, h, _input=b, _out=c)
-        graph.launch(exposure=e)
+        graph = Graph(ctx)
+        graph.bind(_scene=scene, _blurred=blurred)
+        graph.dispatch_for(blur, w, h, _out=blurred)
+        graph.dispatch_for(tonemap, w, h, _out=screen)
 
-    Dispatches run nothing while it records. A launch gives what running them in turn would. Passes
-    that touch nothing of each other's overlap on the GPU, and the barriers between the rest come
-    from what each kernel's GLSL reads and writes.
+        graph.launch(exposure=e)  # every frame
 
-    The recording holds the textures and buffers themselves. Call `clear()` and record again after
-    replacing one.
+    A launch gives what running the passes in turn would. Those that touch nothing of each other's
+    overlap on the GPU, and the barriers between the rest come from what each kernel's GLSL reads
+    and writes.
+
+    The first launch, and the first after a change, finds the order. It takes as long as a few
+    launches, so what changes every frame goes to `launch()` as a uniform.
     """
 
     def __init__(self, ctx: mgl.Context) -> None:
@@ -188,43 +197,65 @@ class Graph:
         self.clear()
 
     def clear(self) -> None:
-        """Forgets what was recorded."""
+        """Forgets the passes and the bindings."""
         self._passes: list[_Pass] = []
+        self._bindings: dict[str, Any] = {}
         self._part = self._parts = 0
         self._swaps: list[tuple[Any, Any]] = []
-        self._plans: list[list[tuple[_Pass, list[Op]]]] = []
-        self._ops: list[list[Op]] = []
-        self._epochs: list[list[_Pass]] = []
-        self._names: frozenset[str] = frozenset()
         # per name a launch gives, the uniforms it sets
         self._uniforms: dict[str, list[tuple[Kernel, Any]]] = {}
         # the uniforms every launch leaves as they were
         self._settled: list[tuple[Kernel, str, Any]] = []
         self._values: dict[str, Any] = {}
+        self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer the dispatches use
+        self._changed()
+
+    def _changed(self) -> None:
+        # the next launch builds it again
+        self._epochs: list[list[_Pass]] = []
+        self._plans: list[list[tuple[_Pass, list[Op]]]] = []
+        self._ops: list[list[Op]] = []
         self._writes = -1
 
-    @property
-    def recorded(self) -> bool:
-        """Whether there is anything to launch."""
-        return bool(self._passes)
+    def bind(self, **values: Any) -> None:
+        """Names resources and uniforms for every dispatch, earlier and later ones alike.
 
-    @contextmanager
-    def record(self) -> Iterator[None]:
-        """Adds the dispatches made inside to the graph, in place of running them.
-
-        Raises `TlangError` for a draw or a kernel with atomic counters or uniform blocks. Those go
-        in `call()`. An error inside clears the graph.
+        Each kernel takes the names it declares. A dispatch's own bindings come first, then these,
+        then the kernel's `buffer_source`.
         """
-        if kernels.recorder[0] is not None: raise TlangError('a graph is already recording')
-        kernels.recorder[0] = self
-        try:
-            yield
-        except BaseException:
-            self.clear()
-            raise
-        finally:
-            kernels.recorder[0] = None
+        held = self._bindings
+        if all(n in held and _same(held[n], v) for n, v in values.items()): return
+        self._bindings |= values
+        self._changed()
+
+    def dispatch(self, kernel: Kernel, x: int = 1, y: int = 1, z: int = 1, /,
+                 **bindings: Any) -> None:
+        """Adds `kernel.dispatch(x, y, z, **bindings)`.
+
+        Raises `TlangError` if the kernel has atomic counters or uniform blocks: use `call()`.
+        """
+        self._add(kernel, bindings, groups=(x, y, z))
+
+    def dispatch_for(self, kernel: Kernel, x: int, y: int = 1, z: int = 1, /,
+                     **bindings: Any) -> None:
+        """Adds `kernel.dispatch_for(x, y, z, **bindings)`, which covers that many invocations."""
+        groups = tuple(-(-n // size) for n, size in zip((x, y, z), kernel.local_size))
+        self._add(kernel, bindings, groups=groups)
+
+    def dispatch_indirect(self, kernel: Kernel, buffer: mgl.Buffer, offset: int = 0, /,
+                          **bindings: Any) -> None:
+        """Adds `kernel.dispatch_indirect(buffer, offset, **bindings)`."""
+        self._add(kernel, bindings, indirect=(buffer, offset))
+
+    def _add(self, kernel: Kernel, bindings: dict[str, Any], **size: Any) -> None:
+        if kernel.atomic_counters or kernel.uniform_blocks:
+            raise TlangError(
+                f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
+                f"don't support: dispatch it in graph.call()")
+        node = _Dispatch(kernel.name, part=self._part, kernel=kernel, bindings=bindings, **size)
+        self._passes.append(node)
+        self._changed()
 
     def swap(self, a: Any, b: Any) -> None:
         """Has `a` and `b` take each other's place every other launch.
@@ -233,7 +264,9 @@ class Graph:
         """
         if isinstance(a, (tuple, list)):
             for x, y in zip(a, b, strict=True): self.swap(x, y)
-        else: self._swaps.append((a, b))
+            return
+        self._swaps.append((a, b))
+        self._changed()
 
     def current(self, resource: Any) -> Any:
         """What took `resource`'s place in the last launch."""
@@ -245,7 +278,7 @@ class Graph:
 
     @contextmanager
     def disjoint(self) -> Iterator[None]:
-        """Lets the passes recorded inside overlap, though they write the same resources.
+        """Lets the passes added inside overlap, though they write the same resources.
 
         They must write different parts of them. tlang can't check that.
         """
@@ -256,7 +289,7 @@ class Graph:
 
     def call(self, run: Callable[[], None], *, reads: Iterable[Any] | None = None,
              writes: Iterable[Any] = ()) -> None:
-        """Records a pass that isn't a dispatch, such as a draw or a copy. Every launch calls `run`.
+        """Adds a pass that isn't a dispatch, such as a draw or a copy. Every launch calls `run`.
 
         `reads` and `writes` are the textures and buffers it uses. Without `reads` it waits for
         every pass before it, and those after wait for it.
@@ -266,27 +299,36 @@ class Graph:
         for held, write in ((reads or (), False), (writes, True)):
             node.accesses += [_Access(_resource(r), 0, inf, write, END_BARRIER_BITS) for r in held]
         self._passes.append(node)
+        self._changed()
 
-    def _add(self, kernel: Kernel, groups: tuple[int, int, int] | None,
-             indirect: tuple[Any, int] | None) -> None:
-        # kernels call this while the graph records
-        if kernel._atomic_counters or kernel.uniform_blocks:
-            raise TlangError(
-                f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
-                f"don't support: dispatch it in graph.call()")
-        if kernel._mortal:
-            raise TlangBindingError(
-                f"kernel '{kernel.name}': a graph can't hold the temp buffer bound to "
-                f"'{next(iter(kernel._mortal))}', which will be another's by the next launch")
+    def _resolve(self, p: _Dispatch) -> None:
+        # finds what the pass's kernel takes, and from where
+        k, source = p.kernel, p.kernel.buffer_source or {}
+        p.buffers, p.textures, p.images, p.uniforms = {}, {}, {}, {}
+        for name, declared in k.resource_declarations.items():
+            kind = declared[0]
+            if name in p.bindings: value = p.bindings[name]
+            elif name in self._bindings: value = self._bindings[name]
+            elif name == PRINTF_BUFFER_HANDLE: value = k._ssbo_bindings[name][0]
+            elif kind == BUFFER and name in source: value = source[name]
+            elif kind == UNIFORM: continue
+            else:
+                raise TlangBindingError(
+                    f"kernel '{k.name}' needs the {kind} '{name}', which neither its dispatch in "
+                    f"the graph nor graph.bind() gives", SourceLocation(module=k.name))
 
-        buffers = {n: (raw, offset, size, index)
-                   for n, (_, offset, size, index, raw) in kernel._ssbo_bindings.items()}
-        self._passes.append(_Dispatch(
-            kernel.name, part=self._part, kernel=kernel, groups=groups, indirect=indirect,
-            buffers=buffers,
-            textures=dict(kernel._texture_bindings), images=dict(kernel._image_bindings),
-            uniforms=dict(kernel._uniform_cache),
-        ))
+            if not fits(kind, value): raise mismatch_error('Kernel', k.name, name, declared, value)
+            first, *rest = value if isinstance(value, tuple) else (value,)
+            if hasattr(first, 'alive'):
+                raise TlangBindingError(
+                    f"kernel '{k.name}': a graph can't hold the temp buffer given as '{name}', "
+                    f"which will be another's by the next launch", SourceLocation(module=k.name))
+            if kind == BUFFER:
+                offset, size = (*rest, *(0, -1)[len(rest):])
+                p.buffers[name] = first, offset, size, k._resolve_ssbo_binding(name)
+            elif kind == SAMPLER: p.textures[name] = first
+            elif kind == IMAGE: p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
+            else: p.uniforms[name] = value
 
     def _find_accesses(self, p: _Dispatch) -> list[_Access]:
         usage, out = _usage(p.kernel), []
@@ -311,7 +353,9 @@ class Graph:
         seen: dict[Resource, list[tuple[_Access, _Pass]]] = {}
         floor, last = 0, -1
         for p in self._passes:
-            if isinstance(p, _Dispatch): p.accesses = self._find_accesses(p)
+            if isinstance(p, _Dispatch):
+                self._resolve(p)
+                p.accesses = self._find_accesses(p)
             p.epoch = floor
             for a in p.accesses:
                 for b, q in seen.get(a.resource, ()):
@@ -332,26 +376,34 @@ class Graph:
         self._names = names
         dispatches = [p for p in self._passes if isinstance(p, _Dispatch)]
         used = {id(p.kernel): p.kernel for p in dispatches}.values()
-        for k in used: k.resource_declarations  # fills _plan
         for name in names:
             kinds = {k._plan[name][0] for k in used if name in k._plan}
             kinds |= {BUFFER for k in used if name in k._bindings}
             if others := kinds - {UNIFORM}:
                 raise TlangBindingError(
-                    f"launch() takes uniforms, and '{name}' is a {others.pop()}: record again to "
-                    f"change it, or swap() it")
+                    f"launch() takes uniforms, and '{name}' is a {others.pop()}: bind() another, "
+                    f"or swap() it")
         self._uniforms = {
             name: [(k, k._plan[name][1]) for k in used if k._plan.get(name, ('',))[0] == UNIFORM]
             for name in names
         }
+
+        # a program's uniforms outlive a dispatch, so one that a pass left out would be another's
+        for k in used:
+            given = [names | p.uniforms.keys() for p in dispatches if p.kernel is k]
+            if partly := set.union(*map(set, given)) - set.intersection(*map(set, given)):
+                raise TlangBindingError(
+                    f"kernel '{k.name}' is in the graph {len(given)} times, and not each gives the "
+                    f"uniform '{min(partly)}'", SourceLocation(module=k.name))
 
         # a uniform keeps its value between launches, so each sets only those that change within it
         order = [p for passes in self._epochs for p in passes if isinstance(p, _Dispatch)]
         last = {(id(p.kernel), name): value for p in order for name, value in p.uniforms.items()}
         changing = {(id(p.kernel), name) for p in order for name, value in p.uniforms.items()
                     if not Kernel._values_equal(value, last[id(p.kernel), name])}
-        self._settled = [(k, name, value) for k in used for name in k._uniform_cache
-                         if name not in names and (value := last.get((id(k), name))) is not None]
+        kernel_of = {id(k): k for k in used}
+        self._settled = [(kernel_of[k], name, value) for (k, name), value in last.items()
+                         if name not in names]
         swaps = ({}, self._swapped()) if self._swaps else ({},)
         self._plans = [self._emit(swapped, changing, last) for swapped in swaps]
         self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
@@ -432,14 +484,14 @@ class Graph:
 
     def _ready(self, values: Mapping[str, Any]) -> int:
         # builds it if it must, sets the launch's uniforms, and returns which plan is due
-        if not self._passes: raise TlangError('the graph has nothing recorded')
+        if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
 
         for held in self._held:
             if is_released(held):
                 raise TlangBindingError(
-                    f'{held!r} was released after the graph recorded it: clear() the graph and '
-                    f'record again')
+                    f'{held!r} is in the graph and was released: clear() the graph and lay it out '
+                    f'again, or bind() another')
 
         # something else has set a kernel's uniforms since the last launch
         if self._writes != kernels.uniform_writes[0]:
@@ -450,7 +502,7 @@ class Graph:
             kernels.uniform_writes[0] += 1
             self._writes = kernels.uniform_writes[0]
         for name, value in values.items():
-            if self._values.get(name) == value: continue
+            if Kernel._values_equal(self._values.get(name), value): continue
             self._values[name] = value
             for k, uniform in self._uniforms[name]:
                 k._uniform_cache[name] = value
@@ -466,9 +518,10 @@ class Graph:
         kernels.bump_image_table_generation()
 
     def launch(self, **values: Any) -> None:
-        """Runs the passes, with these uniforms in place of those recorded.
+        """Runs the passes, with these uniforms in place of any they were given.
 
-        Raises `TlangBindingError` for a texture or a buffer, or if one it recorded was released.
+        Raises `TlangBindingError` if a kernel isn't given what it needs, or if a resource of the
+        graph was released.
         """
         due = self._ready(values)
         for fn, args in self._ops[due]: fn(*args)

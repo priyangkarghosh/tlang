@@ -251,7 +251,7 @@ sm.stdout.dropped                 # records lost to a full ring — always check
 |---|---|
 | Every attribute, its args, valid stages | `references/attributes.md` (generated — do not hand-edit) |
 | Declaring varyings/uniforms/buffers as structs, locations, `[uses]`, `[glsl]`, reflection | `references/resources.md` |
-| `ShaderManager`, `Shader`, `Kernel`, `Pipeline`, `BufferPool`, dispatch, binding by name | `references/runtime.md` |
+| `ShaderManager`, `Shader`, `Kernel`, `Pipeline`, `Graph`, `BufferPool`, dispatch, binding by name | `references/runtime.md` |
 | An exact error message and what to do about it | `references/errors.md` |
 | Full working shaders to copy: compute kernel, vert+frag with structured varyings, cross-module include/export, geometry stage | `references/patterns.md` |
 

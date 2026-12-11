@@ -87,21 +87,19 @@ def epochs(g: Graph) -> list[list[str]]:
     return [[p.name for p in passes] for passes in g._epochs]
 
 
-def test_recording_runs_nothing_and_the_first_launch_runs_it(gl_ctx, k, buf):
+def test_nothing_runs_until_a_launch(gl_ctx, k, buf):
     a, b, g = buf(2), buf(), Graph(gl_ctx)
-    assert not g.recorded
-    with g.record(): k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-    assert g.recorded and held(b) == [0] * N
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    assert held(b) == [0] * N
     g.launch()
     assert held(b) == [7] * N
 
 
-def test_passes_run_in_the_order_recorded(gl_ctx, k, buf):
+def test_passes_run_in_the_order_they_were_added(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)  # 4
-        k.bump.dispatch_for(N, dst=b, amount=2)         # 22
-        k.mix3.dispatch_for(N, src=b, dst=c, amount=3)  # 69
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)  # 4
+    g.dispatch_for(k.bump, N, dst=b, amount=2)         # 22
+    g.dispatch_for(k.mix3, N, src=b, dst=c, amount=3)  # 69
     g.launch()
     assert held(c) == [69] * N
     g.launch()
@@ -110,19 +108,17 @@ def test_passes_run_in_the_order_recorded(gl_ctx, k, buf):
 
 def test_a_kernel_keeps_each_passs_uniforms_every_launch(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=10)
-        k.mix3.dispatch_for(N, src=a, dst=c, amount=20)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=10)
+    g.dispatch_for(k.mix3, N, src=a, dst=c, amount=20)
     for _ in range(3):
         g.launch()
         assert (held(b)[0], held(c)[0]) == (13, 23)
 
 
-def test_launch_values_replace_the_recorded(gl_ctx, k, buf):
+def test_launch_values_replace_the_passes(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        k.bump.dispatch_for(N, dst=c, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.bump, N, dst=c, amount=1)
     for amount in (5, 5, 9):
         c.write(np.zeros(N, np.uint32).tobytes())
         g.launch(amount=amount)
@@ -131,7 +127,7 @@ def test_launch_values_replace_the_recorded(gl_ctx, k, buf):
 
 def test_a_launch_undoes_what_was_set_outside(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
-    with g.record(): k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.launch()
     k.mix3.dispatch_for(N, src=a, dst=c, amount=50)
     g.launch()
@@ -142,7 +138,7 @@ def test_a_dispatch_after_a_launch_binds_its_own(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(9), Graph(gl_ctx)
     k.bump.bind(dst=c, amount=0)
     k.bump.dispatch_for(N)
-    with g.record(): k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.launch()
     k.bump.dispatch_for(N)
     assert (held(b)[0], held(c)[0]) == (4, 225)
@@ -150,8 +146,8 @@ def test_a_dispatch_after_a_launch_binds_its_own(gl_ctx, k, buf):
 
 def test_graphs_that_share_a_kernel(gl_ctx, k, buf):
     a, b, c, g, h = buf(1), buf(), buf(), Graph(gl_ctx), Graph(gl_ctx)
-    with g.record(): k.mix3.dispatch_for(N, src=a, dst=b)
-    with h.record(): k.mix3.dispatch_for(N, src=a, dst=c)
+    g.dispatch_for(k.mix3, N, src=a, dst=b)
+    h.dispatch_for(k.mix3, N, src=a, dst=c)
     for _ in range(2):
         g.launch(amount=1)
         h.launch(amount=2)
@@ -160,27 +156,24 @@ def test_graphs_that_share_a_kernel(gl_ctx, k, buf):
 
 def test_indirect(gl_ctx, k, buf):
     a, b, args, g = buf(1), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.args_b.dispatch(args=args)
-        k.mix3.dispatch_indirect(args, 16, src=a, dst=b, amount=1)
+    g.dispatch(k.args_b, args=args)
+    g.dispatch_indirect(k.mix3, args, 16, src=a, dst=b, amount=1)
     g.launch()
     assert held(b) == [4] * N
 
 
 def test_textures(gl_ctx, k, buf, tex):
     t, b, g = tex(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.store.dispatch_for(8, 8, _out=t, amount=7)
-        k.sampled.dispatch_for(8, 8, _tex=t, dst=b)
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=7)
+    g.dispatch_for(k.sampled, 8, 8, _tex=t, dst=b)
     g.launch()
     assert held(b)[:8] == list(range(7, 15))
 
 
 def test_swap_takes_turns(gl_ctx, k, buf):
     a, b, g = buf(1), buf(0), Graph(gl_ctx)
-    with g.record():
-        g.swap(a, b)
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
+    g.swap(a, b)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     for want in (4, 13, 40, 121):
         g.launch()
         assert held(g.current(b))[0] == want
@@ -190,9 +183,8 @@ def test_clear_keeps_whose_turn_it_is(gl_ctx, k, buf):
     a, b, g = buf(1), buf(0), Graph(gl_ctx)
     for want in (4, 13, 40, 121):
         g.clear()
-        with g.record():
-            g.swap(a, b)
-            k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
+        g.swap(a, b)
+        g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
         g.launch()
         assert held(g.current(b))[0] == want
 
@@ -204,10 +196,9 @@ def test_call_runs_in_its_place_and_may_dispatch(gl_ctx, k, buf):
         seen.append(held(b)[0])
         k.bump.dispatch_for(N, dst=b, amount=1)
 
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        g.call(middle, reads=[b], writes=[b])
-        k.mix3.dispatch_for(N, src=b, dst=c, amount=0)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(middle, reads=[b], writes=[b])
+    g.dispatch_for(k.mix3, N, src=b, dst=c, amount=0)
     g.launch()
     g.launch()
     assert seen == [4, 4] and held(c)[0] == 63
@@ -215,85 +206,120 @@ def test_call_runs_in_its_place_and_may_dispatch(gl_ctx, k, buf):
 
 def test_profile_runs_it_and_names_every_pass(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        k.mix3.dispatch_for(N, src=b, dst=c, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=b, dst=c, amount=1)
     assert [name for name, _ in g.profile()] == ['mix3', 'mix3'] and held(c)[0] == 13
 
 
 def test_launch_refuses_a_resource(gl_ctx, k, buf):
     a, b, g = buf(1), buf(), Graph(gl_ctx)
-    with g.record(): k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     with pytest.raises(TlangBindingError, match="'src'"): g.launch(src=b)
 
 
-def test_launch_with_nothing_recorded(gl_ctx):
+def test_launch_refuses_an_empty_graph(gl_ctx):
     with pytest.raises(TlangError): Graph(gl_ctx).launch()
 
 
-def test_a_failed_recording_leaves_nothing_behind(gl_ctx, k, buf):
+def test_bindings_reach_every_pass_and_a_pass_s_own_come_first(gl_ctx, k, buf):
+    a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, dst=b)
+    g.bind(src=a, dst=c, amount=1, of_no_kernel=3)
+    g.dispatch_for(k.mix3, N, amount=2)
+    g.launch()
+    assert (held(b)[0], held(c)[0]) == (4, 5)
+
+
+def test_binding_another_resource_takes_its_place(gl_ctx, k, buf):
+    a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
+    g.bind(dst=b)
+    g.dispatch_for(k.mix3, N, src=a, amount=1)
+    g.launch()
+    b.release()
+    g.bind(dst=c)
+    g.launch()
+    assert held(c)[0] == 4
+
+
+def test_binding_the_same_again_costs_nothing(gl_ctx, k, buf):
     a, b, g = buf(1), buf(), Graph(gl_ctx)
-    with pytest.raises(ZeroDivisionError):
-        with g.record():
-            k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-            1 / 0
-    assert not g.recorded
-    k.mix3.dispatch_for(N, src=a, dst=b, amount=1)  # runs
+    g.bind(src=a, amount=1)
+    g.dispatch_for(k.mix3, N, dst=b)
+    g.launch()
+    plans = g._plans
+    g.bind(src=a, amount=1)
+    assert g._plans is plans
+
+
+def test_a_pass_may_be_added_after_a_launch(gl_ctx, k, buf):
+    a, b, g = buf(1), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.launch()
+    g.dispatch_for(k.bump, N, dst=b, amount=1)
+    g.launch()
+    assert held(b)[0] == 21
+
+
+def test_a_buffer_source_fills_in(gl_ctx, k, buf):
+    a, b, g = buf(1), buf(), Graph(gl_ctx)
+    k.mix3.buffer_source = {'src': a, 'dst': a}
+    g.dispatch_for(k.mix3, N, dst=b, amount=1)
+    g.launch()
     assert held(b)[0] == 4
+
+
+def test_what_a_kernel_was_bound_to_before_is_no_part_of_it(gl_ctx, k, buf):
+    k.mix3.bind(src=buf(), dst=buf(), amount=1)
+    g = Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=buf())
+    with pytest.raises(TlangBindingError, match="'mix3' needs the buffer block 'dst'"): g.launch()
+
+
+def test_a_graph_refuses_the_wrong_kind(gl_ctx, k, buf, tex):
+    g = Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=buf(), dst=tex(), amount=1)
+    with pytest.raises(TlangBindingError, match="'dst'"): g.launch()
+
+
+def test_a_graph_refuses_a_uniform_only_some_passes_give(gl_ctx, k, buf):
+    a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=c)
+    with pytest.raises(TlangBindingError, match="'amount'"): g.launch()
+    g.launch(amount=2)
+    assert (held(b)[0], held(c)[0]) == (5, 5)
 
 
 @pytest.mark.parametrize('what', ['buffer', 'texture'])
 def test_launch_refuses_what_was_released(gl_ctx, k, buf, tex, what):
     a, t, g = buf(1), tex(), Graph(gl_ctx)
-    with g.record():
-        k.store.dispatch_for(8, 8, _out=t, amount=1)
-        k.mix3.dispatch_for(N, src=a, dst=buf(), amount=1)
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=buf(), amount=1)
     g.launch()
     (a if what == 'buffer' else t).release()
     with pytest.raises(TlangBindingError, match='released'): g.launch()
 
 
-def test_record_refuses_a_temp_buffer(gl_ctx, k, buf):
+def test_a_graph_refuses_a_temp_buffer(gl_ctx, k, buf):
     with BufferPool(gl_ctx).temp(4 * N) as temp:
-        with pytest.raises(TlangBindingError, match="'dst'"):
-            with Graph(gl_ctx).record(): k.mix3.dispatch_for(N, src=buf(), dst=temp, amount=1)
+        g = Graph(gl_ctx)
+        g.dispatch_for(k.mix3, N, src=buf(), dst=temp, amount=1)
+        with pytest.raises(TlangBindingError, match="'dst'"): g.launch()
 
 
-def test_record_refuses_an_atomic_counter(gl_ctx, make_shader_dir, build_manager, buf):
+def test_a_graph_refuses_an_atomic_counter(gl_ctx, make_shader_dir, build_manager, buf):
     sm = build_manager(make_shader_dir({'c.tlang': """
 layout(binding = 0, offset = 0) uniform atomic_uint hits;
 [shader('compute'), numthreads(1, 1, 1)]
 void tally() { atomicCounterIncrement(hits); }
 """}), version='460 core')
-    with pytest.raises(TlangError, match='tally'):
-        with Graph(gl_ctx).record(): sm.c.tally.dispatch(hits=buf())
-
-
-def test_record_refuses_a_draw(gl_ctx, make_shader_dir, build_manager):
-    sm = build_manager(make_shader_dir({'d.tlang': """
-[program('default', vert='vs', frag='fs')]
-[shader('vertex')]
-void vs() { gl_Position = vec4(0.0); }
-[shader('fragment')]
-[glsl(out vec4 c;)]
-void fs() { c = vec4(1.0); }
-"""}), version='460 core')
-    pipe = sm.get_shader('d').get_pipeline('default')
-    with pytest.raises(TlangError, match='graph.call'):
-        with Graph(gl_ctx).record(): pipe.render(gl_ctx.vertex_array(pipe.mglo, []), vertices=3)
-
-
-def test_no_recording_inside_another(gl_ctx):
-    with Graph(gl_ctx).record():
-        with pytest.raises(TlangError):
-            with Graph(gl_ctx).record(): pass
+    with pytest.raises(TlangError, match='tally'): Graph(gl_ctx).dispatch(sm.c.tally, hits=buf())
 
 
 def test_passes_that_share_nothing_overlap(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        k.mix3.dispatch_for(N, src=a, dst=c, amount=1)  # reads what the first reads
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=c, amount=1)  # reads what the first reads
     assert len(epochs(g)) == 1
 
 
@@ -301,26 +327,23 @@ def test_passes_that_share_nothing_overlap(gl_ctx, k, buf):
 def test_passes_that_conflict_do_not(gl_ctx, k, buf, second):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
     src, dst = {'read': (b, c), 'write': (c, b), 'overwrite what it read': (c, a)}[second]
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        k.mix3.dispatch_for(N, src=src, dst=dst, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=src, dst=dst, amount=1)
     assert len(epochs(g)) == 2
 
 
 def test_members_of_a_buffer_are_apart(gl_ctx, k, buf):
     a, b, args, g = buf(), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.args_a.dispatch(args=args)
-        k.args_b.dispatch(args=args)
-        k.mix3.dispatch_indirect(args, 16, src=a, dst=b, amount=1)  # args.b
+    g.dispatch(k.args_a, args=args)
+    g.dispatch(k.args_b, args=args)
+    g.dispatch_indirect(k.mix3, args, 16, src=a, dst=b, amount=1)  # args.b
     assert epochs(g) == [['args_a', 'args_b'], ['mix3']]
 
 
 def test_ranges_of_a_buffer_are_apart(gl_ctx, k, buf):
     a, b, g = buf(), gl_ctx.buffer(reserve=1024), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=(b, 0, 256), amount=1)
-        k.mix3.dispatch_for(N, src=a, dst=(b, 256, 256), amount=2)
+    g.dispatch_for(k.mix3, N, src=a, dst=(b, 0, 256), amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=(b, 256, 256), amount=2)
     assert len(epochs(g)) == 1
 
 
@@ -328,10 +351,9 @@ def test_levels_of_a_texture_are_apart_but_sampling_takes_all(gl_ctx, k, tex):
     t, g = tex(), Graph(gl_ctx)
     t.build_mipmaps(max_level=2)
     out = lambda level: (t, False, True, level, 0)
-    with g.record():
-        k.store.dispatch_for(8, 8, _out=out(0), amount=1)
-        k.store.dispatch_for(4, 4, _out=out(1), amount=1)
-        k.down.dispatch_for(2, 2, _out=out(2), _tex=t, step=2)
+    g.dispatch_for(k.store, 8, 8, _out=out(0), amount=1)
+    g.dispatch_for(k.store, 4, 4, _out=out(1), amount=1)
+    g.dispatch_for(k.down, 2, 2, _out=out(2), _tex=t, step=2)
     assert epochs(g) == [['store', 'store'], ['down']]
 
 
@@ -340,9 +362,8 @@ def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, tex):
 
     def order():
         g.clear()
-        with g.record():
-            k.store.dispatch_for(8, 8, _out=t, amount=1)
-            k.sampled.dispatch_for(8, 8, _tex=view, dst=b)
+        g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
+        g.dispatch_for(k.sampled, 8, 8, _tex=view, dst=b)
         return len(epochs(g))
 
     assert order() == 1
@@ -353,39 +374,34 @@ def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, tex):
 def test_a_block_whose_name_a_local_takes_is_not_used(gl_ctx, k, buf):
     # the text mentions `other` and assigns it, but the kernel never touches the buffer
     a, b, c, d, g = buf(), buf(), buf(), buf(), Graph(gl_ctx)
-    k.shadowed.bind(other=c, dst=d)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=c, amount=1)
-        k.shadowed.dispatch_for(N, other=c, dst=d)
+    g.dispatch_for(k.mix3, N, src=a, dst=c, amount=1)
+    g.dispatch_for(k.shadowed, N, other=c, dst=d)
     assert len(epochs(g)) == 1
 
 
 def test_disjoint_passes_overlap_among_themselves_only(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        with g.disjoint():
-            k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-            k.bump.dispatch_for(N, dst=b, amount=1)
-        with g.disjoint():
-            k.bump.dispatch_for(N, dst=b, amount=1)
-        k.mix3.dispatch_for(N, src=b, dst=c, amount=1)
+    with g.disjoint():
+        g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+        g.dispatch_for(k.bump, N, dst=b, amount=1)
+    with g.disjoint():
+        g.dispatch_for(k.bump, N, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=b, dst=c, amount=1)
     assert [len(e) for e in epochs(g)] == [2, 1, 1]
 
 
 def test_a_call_that_says_nothing_waits_for_all_and_all_wait_for_it(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        g.call(lambda: None)
-        k.mix3.dispatch_for(N, src=a, dst=c, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(lambda: None)
+    g.dispatch_for(k.mix3, N, src=a, dst=c, amount=1)
     assert epochs(g) == [['mix3'], ['<lambda>'], ['mix3']]
 
 
 def test_the_narrow_go_first(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
-    with g.record():
-        k.mix3.dispatch_for(N, src=a, dst=b, amount=1)
-        k.args_a.dispatch(args=c)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch(k.args_a, args=c)
     assert epochs(g) == [['args_a', 'mix3']]
 
 
@@ -396,14 +412,12 @@ def test_random_graphs_do_what_dispatching_in_turn_does(gl_ctx, k, buf, seed):
     turn, graph = [buf(v) for v in starts], [buf(v) for v in starts]
     passes = [(rng.choice(['mix3', 'bump']), *rng.sample(range(5), 2), rng.randrange(100)) for _ in range(25)]
 
-    def run(held):
-        for name, src, dst, amount in passes:
-            getattr(k, name).dispatch_for(N, src=held[src], dst=held[dst], amount=amount)
-
     g = Graph(gl_ctx)
-    with g.record(): run(graph)
+    for name, src, dst, amount in passes:
+        g.dispatch_for(getattr(k, name), N, src=graph[src], dst=graph[dst], amount=amount)
     for _ in range(2):
-        run(turn)
+        for name, src, dst, amount in passes:
+            getattr(k, name).dispatch_for(N, src=turn[src], dst=turn[dst], amount=amount)
         g.launch()
         assert [held(b) for b in graph] == [held(b) for b in turn]
 

@@ -158,8 +158,6 @@ def counter_table_generation() -> int:
     return _counter_table_generation
 
 
-# The Graph that is recording, if any: dispatches go into it instead of running.
-recorder: list[Any] = [None]
 # Bumped whenever a kernel sets a uniform, so a Graph knows that its own may have been replaced.
 uniform_writes = [0]
 
@@ -391,7 +389,6 @@ class Kernel:
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
-        if recorder[0] is not None: return recorder[0]._add(self, (group_x, group_y, group_z), None)
         self._mglo.run(group_x, group_y, group_z)
         if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self._barrier_bits)
 
@@ -450,7 +447,6 @@ class Kernel:
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
-        if recorder[0] is not None: return recorder[0]._add(self, None, (buffer, offset))
         # moderngl's own indirect entry point, not raw PyOpenGL: one C call doing
         # glUseProgram + glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER) + glDispatchComputeIndirect,
         # the same driver work `dispatch`'s `self._mglo.run(...)` does for a direct call.

@@ -13,9 +13,10 @@ src/tlang/
 │     attribute, attribute_registry, attribute_handlers, attribute_manager,
 │     interface_registry, function_manager
 ├── compiler/   IR -> GLSL -> linked GL objects
-│     shader_processor, shader, shader_manager, binding_registry, dependency_manager
+│     shader_processor, shader, shader_manager, binding_registry, dependency_manager,
+│     access_scan
 └── runtime/    GL wrappers used at run time, not build time
-      kernel, pipeline, buffer_pool
+      kernel, pipeline, graph, buffer_pool
 ```
 
 Dependencies run one way: `compiler → frontend → leaves`. `runtime` imports nothing but
