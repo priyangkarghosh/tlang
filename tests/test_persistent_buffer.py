@@ -11,6 +11,7 @@
 #                GL_ARB_buffer_storage-absent fallback.
 # -------------------------------------------------------------
 
+import array
 import struct
 
 import pytest
@@ -96,6 +97,17 @@ def test_mapping_is_zero_copy_in_both_directions(gl_ctx):
         assert buf.read(sync=False)[0:4] == b'ZZZZ'
     finally:
         pool.free_pinned(buf)
+
+
+def test_write_takes_an_array(gl_ctx):
+    _require_real_pinned(gl_ctx)
+    buf = create_pinned_buffer(gl_ctx, 16)
+    try:
+        buf.write(array.array('I', [1, 2, 3, 4]))
+        assert buf.read() == _u32(1) + _u32(2) + _u32(3) + _u32(4)
+        with pytest.raises(TlangError): buf.write(array.array('I', [1, 2]), offset=12)
+    finally:
+        buf.release()
 
 
 def test_construction_never_touches_the_indexed_ssbo_binding_table(gl_ctx):

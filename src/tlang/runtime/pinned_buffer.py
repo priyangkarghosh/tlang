@@ -210,6 +210,7 @@ class PinnedBuffer:
         """
         self._check_alive()
         if not self._write: raise TlangError("Pinned buffer was allocated with write=False")
+        if not isinstance(data, bytes): data = memoryview(data).cast('B')
         n = len(data)
         if offset < 0 or offset + n > self._size:
             raise TlangError(f"write of {n} bytes at offset {offset} overflows buffer of size {self._size}")
