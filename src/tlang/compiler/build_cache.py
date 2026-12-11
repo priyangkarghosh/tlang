@@ -2,8 +2,7 @@
 # @file          build_cache.py
 # @author        Priyangkar Ghosh
 # @created       2026-10-29
-# @description   Caches a ShaderManager tree's front-end output (generated GLSL, binding canons,
-#                reflection metadata) in-process and on disk, keyed by every build input.
+# @description   Caches a tree's front-end output in memory and on disk, keyed by every build input.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -30,7 +29,7 @@ from typing import Any, Iterator, Mapping
 
 logger = logging.getLogger(__name__)
 
-# Bump whenever a record's layout or meaning changes; it is part of every key.
+# bump when a record's layout or meaning changes
 FORMAT = 3
 
 ENV_DISABLE = 'TLANG_CACHE'
@@ -38,12 +37,12 @@ ENV_DIR = 'TLANG_CACHE_DIR'
 ENV_MAX_MB = 'TLANG_CACHE_MAX_MB'
 DEFAULT_MAX_MB = 1024
 MEMO_ENTRIES = 8
-# Bytes a single entry may decompress to; a larger one is treated as corrupt (a miss).
+# an entry that says it is larger is corrupt
 MAX_DECOMPRESSED = 256 * 1024 * 1024
-# Seconds after which a leftover temp file from an interrupted write is deleted by a prune.
+# a temporary file this old is from a write that never ended
 STALE_TEMP_SECONDS = 3600
 TEMP_PREFIX = '.tmp-'
-# Third-party packages whose behaviour feeds the generated text or its reflection.
+# packages that shape the GLSL or its reflection
 DEPENDENCIES = ('jinja2', 'regex', 'moderngl')
 
 
@@ -56,26 +55,19 @@ class LogLine:
 
 @dataclass
 class TreeRecord:
-    """Everything a successful `ShaderManager` build produced, minus GL objects: per module a
-    `ShaderRecord` (see `tlang.compiler.shader`), the printf table's contents, and every
-    WARNING-or-worse line the front end logged, replayed in order on a hit."""
+    """What a build made, but for its GL objects. A hit logs `log` again."""
     shaders: dict[str, 'ShaderRecord']
     printf_formats: list[str]
     printf_callsites: list['PrintfCallSite']
     log: list[LogLine] = field(default_factory=list)
 
 
-# ---------------------------------------------------------------------------
-# Disk encoding: JSON only, never pickle, so reading an entry can never run code. Every value
-# is plain JSON or one of these tagged shapes, and only the whitelisted dataclasses and enums
-# below are ever reconstructed, each field checked against its annotation; anything else fails
-# the decode, which is a miss.
+# JSON, as reading a pickle runs code. A value JSON lacks is one of:
 #   {"t": [...]}                tuple
 #   {"fs": [...]}               frozenset
-#   {"m": [[key, value], ...]}  dict (keys need not be strings)
+#   {"m": [[key, value], ...]}  dict
 #   {"e": "Enum", "v": value}   enum member
-#   {"d": "Class", "f": {...}}  dataclass, by field name
-# ---------------------------------------------------------------------------
+#   {"d": "Class", "f": {...}}  dataclass
 
 _class_table: dict[str, type] | None = None
 _hint_table: dict[type, dict[str, Any]] = {}
@@ -200,8 +192,7 @@ _dependency_versions: tuple[tuple[str, str], ...] | None = None
 
 
 def tlang_fingerprint() -> str:
-    """Hash of tlang's own version and every `.py` file in the package, so an edit to an
-    editable install invalidates every record without a version bump."""
+    """A hash of tlang's version and source, so that editing it is a miss."""
     global _fingerprint
     if _fingerprint is None:
         import tlang
@@ -227,8 +218,7 @@ def dependency_versions() -> tuple[tuple[str, str], ...]:
 
 
 def _canonical(value: Any) -> str:
-    """Type-qualified text for a key. Sets and dicts are canonicalised by sorting, so the text
-    does not depend on the hash seed. Raises for a value it can't tell from another."""
+    """A value as text. Raises if it can't be told from another value."""
     kind = f'{type(value).__module__}.{type(value).__qualname__}'
     if isinstance(value, (set, frozenset)):
         return f'{kind}:{{{",".join(sorted(_canonical(v) for v in value))}}}'
@@ -246,10 +236,7 @@ def tree_key(
     texts: Mapping[str, str], constants: Mapping[str, Any], version: str,
     flags: Mapping[str, Any], gl_info: Mapping[str, Any],
 ) -> str:
-    """Key over every input a tree build reads: each module's name and text, the constants
-    (see `_canonical`), the GLSL version, the build flags, `gl_info`
-    (`binding_registry.context_limits`: vendor, renderer, version and every limit the allocators
-    read), tlang's own source, the versions in `DEPENDENCIES`, Python's and the record format."""
+    """The key of a tree: a hash of all that its build reads."""
     h = hashlib.sha256()
 
     def put(*parts: str) -> None:
@@ -279,8 +266,7 @@ def _size_limit() -> float:
 
 
 def prune_directory(directory: Path, pattern: str) -> None:
-    """Delete the least recently used `pattern` entries until the directory is under 80 % of
-    TLANG_CACHE_MAX_MB, once it is over it, and any temp file older than STALE_TEMP_SECONDS."""
+    """Deletes the entries unused longest, once they are over TLANG_CACHE_MAX_MB."""
     limit = _size_limit()
     now = time.time()
     entries = []
@@ -305,8 +291,7 @@ def prune_directory(directory: Path, pattern: str) -> None:
 
 
 class BuildCache:
-    """Process-wide memo in front of an on-disk store. Records are treated as immutable by
-    every consumer; a disk read that fails for any reason is a miss."""
+    """The builds of this process and, on disk, of earlier ones. A bad entry is a miss."""
 
     _memo: 'OrderedDict[str, TreeRecord]' = OrderedDict()
 
@@ -368,8 +353,7 @@ class BuildCache:
         BuildCache._memo.clear()
 
 
-# True while a Shader links GL objects; LogCapture skips those records, since a hit re-runs the
-# link step and logs them live.
+# set while linking, whose warnings a hit repeats by itself
 _linking: contextvars.ContextVar[bool] = contextvars.ContextVar('tlang_linking', default=False)
 
 
@@ -381,9 +365,7 @@ def link_step() -> Iterator[None]:
 
 
 class LogCapture(logging.Handler):
-    """Collects WARNING-or-worse records logged under `tlang` by the front end while a tree
-    builds. `capture()` lowers the `tlang` logger to WARNING for the build when its effective
-    level is higher, and forwards only what the caller's own level would have let through."""
+    """Keeps the warnings of a build, for a hit to log again."""
 
     def __init__(self) -> None:
         super().__init__(logging.WARNING)
@@ -410,7 +392,7 @@ class LogCapture(logging.Handler):
         effective = target.getEffectiveLevel()
         self._unhandled = not target.hasHandlers()
         if effective > logging.WARNING:
-            # Lowered for the build only; the caller's handlers still see just what `effective` allowed.
+            # lowered to catch them; the caller's handlers still see only what they would have
             self._forward_from, self._others = effective, handlers
             self._parent = target.parent if propagate else None
             for handler in handlers: target.removeHandler(handler)
