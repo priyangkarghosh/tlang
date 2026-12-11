@@ -227,6 +227,8 @@ def rewrite_printf_calls(src: str, module: str, table: PrintfTable) -> tuple[str
     if 'printf' not in src: return src, False
     masked = mask_comments_and_strings(src, mask_strings=False)
     line_index = _LineIndex(src, module)
+    # a module's text comes once for each that includes it
+    known = {(c.module, c.line, c.format): i for i, c in enumerate(map(table.callsite, range(len(table))))}
     out: list[str] = []
     cursor = 0
     used = False
@@ -265,7 +267,8 @@ def rewrite_printf_calls(src: str, module: str, table: PrintfTable) -> tuple[str
                 loc,
             )
 
-        callsite_id = table.register_callsite(call_module, call_line, fmt, specifiers)
+        if (callsite_id := known.get((call_module, call_line, fmt))) is None:
+            callsite_id = table.register_callsite(call_module, call_line, fmt, specifiers)
         cast_args = [_cast_expr(spec, arg) for spec, arg in zip(specifiers, args)]
         new_call = f'printf({callsite_id}u' + (', ' + ', '.join(cast_args) if cast_args else '') + ')'
         new_call += '\n' * src.count('\n', call_start, call_end)  # keeps the lines of errors right

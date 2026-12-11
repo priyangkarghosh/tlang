@@ -161,6 +161,14 @@ def test_callsite_resolves_module_and_line_from_line_directives():
     assert cs.line == 7  # directive says line 5 is `void cs_step() {`; the printf is 2 lines later
 
 
+def test_an_included_call_is_registered_once():
+    src = '#line 5 "lib"\nvoid f() { printf("x %u\\n", 1u); }\n'
+    t = PrintfTable()
+    first, _ = rewrite_printf_calls(src, 'a', t)
+    second, _ = rewrite_printf_calls(src, 'b', t)
+    assert first == second and len(t) == 1
+
+
 def test_callsite_resolution_follows_a_module_change_mid_unit():
     """A [link(...)]ed helper from a DIFFERENT module is spliced into the same translation
     unit -- the call site must attribute to ITS OWN module, not the caller's."""
