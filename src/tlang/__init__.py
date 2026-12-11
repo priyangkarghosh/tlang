@@ -21,20 +21,9 @@ except _metadata.PackageNotFoundError:
 
 
 def build_info() -> dict:
-    """Answer "what am I actually running?" -- the question that isn't
-    answerable from `__version__` alone. A stale, non-editable copy of this
-    package (e.g. left behind in a venv's site-packages after the source
-    moved on) can report a version number and still resolve imports, so the
-    version alone can't tell you whether an install is current.
+    """The version, the folder tlang was imported from, and whether that is its source.
 
-    Returns a dict with:
-      - "version": same string as `tlang.__version__`.
-      - "package_dir": the directory this package was actually imported
-        from (``Path(tlang.__file__).parent``) -- the load-bearing fact,
-        since two installs can share a version but live in different places.
-      - "editable": best-effort guess at whether this is an editable/source
-        checkout (True) vs. a copied site-packages install (False), based on
-        whether `package_dir` sits under a `site-packages` directory.
+    An old copy may have the same version, so the folder tells which one is running.
     """
     package_dir = _Path(__file__).parent.resolve()
     editable = 'site-packages' not in package_dir.parts
