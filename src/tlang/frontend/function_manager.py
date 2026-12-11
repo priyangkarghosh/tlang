@@ -38,13 +38,15 @@ class TopLevelDecl:
 
 
 # a function up to its brace
-FUNC_PATTERN = re.compile(r'''
-    ^[ \t]*  # not \s*, which would take in a comment above
+_HEADER = r'''
+    [ \t]*  # not \s*, which would take in a comment above
     (?P<ret_type>\w[\w\s\*]*(?:\[[^\]{};]*\])*)\s+
     (?P<name>\w+)\s*
     \((?P<params>[^\)]*)\)\s*
     \{
-''', re.MULTILINE | re.VERBOSE)
+'''
+FUNC_PATTERN = re.compile(f'^{_HEADER}', re.MULTILINE | re.VERBOSE)
+_NEXT_FUNC = re.compile(rf'(?<=\}}){_HEADER}', re.VERBOSE)
 
 # the attributes a line starts with, however many lines they take
 _ATTRIBUTES = re.compile(r'^[ \t]*(?:(?P<block>\[(?:[^\[\]]++|(?&block))*+\])[ \t]*)+', re.MULTILINE)
@@ -80,6 +82,12 @@ def _split_top_level(s: str, sep: str) -> list[str]:
 def _depth(mask: str, pos: int) -> int:
     """How many braces and parentheses are open at `pos`."""
     return sum(mask.count(c, 0, pos) for c in '({') - sum(mask.count(c, 0, pos) for c in ')}')
+
+
+def _split(line: ShaderSourceLine, count: int) -> tuple[str, str]:
+    """A line in two, the second its last `count` characters."""
+    at = len(line.data.rstrip('\n')) - count
+    return line.data[:at], line.data[at:]
 
 
 def _is_conditional(code: str, pos: int) -> bool:
@@ -188,7 +196,7 @@ class FunctionManager:
         mask = _ATTRIBUTES.sub(lambda m: _NOT_NEWLINE.sub(' ', m.group()), mask)
 
         search_pos: int = 0
-        while match := FUNC_PATTERN.search(mask, search_pos):
+        while match := _NEXT_FUNC.match(mask, search_pos) or FUNC_PATTERN.search(mask, search_pos):
             func_start, header_end = match.start('ret_type'), match.end()
 
             name = match.group("name")
@@ -216,10 +224,24 @@ class FunctionManager:
                 index: src_map.pop(index)
                 for index in range(line_start, line_end + 1) if index in src_map
             }
-            before = src[src.rfind('\n', 0, func_start) + 1:func_start]
-            if before.strip():  # its attributes, left for AttributeManager
-                src_map[line_start] = ShaderSourceLine(shader_name, before + '\n')
-                line_body[line_start].data = line_body[line_start].data[len(before):]
+
+            # its attributes come before it, and are left for AttributeManager
+            first, last = line_body[line_start], line_body[line_end]
+            before, first.data = _split(first, len(src[func_start:].partition('\n')[0]))
+            if before.strip(): src_map[line_start] = ShaderSourceLine(shader_name, before + '\n')
+
+            # what comes after it is the module's, or another function
+            rest = len(src[func_end:].partition('\n')[0])
+            if after := mask[func_end:func_end + rest].strip():
+                if after.startswith('['):
+                    raise TlangSyntaxError(
+                        "an attribute can't be on the line that a function ends on",
+                        SourceLocation(shader_name, line_end),
+                    )
+                last.data, tail = _split(last, rest)
+                last.data += '\n'
+                if line_end in src_map: tail = src_map[line_end].data.rstrip('\n') + tail
+                src_map[line_end] = ShaderSourceLine(shader_name, tail)
 
             logger.info("Found function '%s' in %s", name, shader_name)
 

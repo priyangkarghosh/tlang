@@ -34,7 +34,7 @@ from tlang.frontend.interface_registry import (
 )
 from tlang.shader_source_line import ShaderSourceLine
 from tlang.shader_stages import ShaderStage, _SHADER_STAGE_ALIASES
-from tlang.shader_utils import EXTENSION_GROUPS
+from tlang.shader_utils import EXTENSION_GROUPS, mask_comments_and_strings
 
 
 @dataclass(slots=True, frozen=True)
@@ -177,7 +177,13 @@ class ShaderProcessor:
         self.module = self.src_map.copy()
         for func in self.funcs.items:
             if not func.stage and func.exported:
-                self.module.update(func.line_body)
+                for index, line in func.line_body.items():
+                    here = self.module.get(index)
+                    if here and mask_comments_and_strings(here.data).strip():
+                        # another function's, or what comes after this one
+                        parts = [line.data, here.data] if here is self.src_map.get(index) else [here.data, line.data]
+                        line = ShaderSourceLine(line.vctx, ''.join(parts))
+                    self.module[index] = line
 
     def _process_global_attrs(self) -> None:
         # all are checked before any raises

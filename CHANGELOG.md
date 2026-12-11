@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- Two functions may share a line, and so may a function and the declaration after it, which was dropped with
+  the function.
 - A block that a macro declares is an error, where its kernel ran with nothing bound to it. The error for an
   array of blocks says what to do.
 - A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source. It

@@ -4,6 +4,11 @@
 #                comment-blindness, control-flow rejection, GLSL overloads.
 # -------------------------------------------------------------
 
+import pytest
+
+from tlang.compiler.shader import Shader
+from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.errors import TlangSyntaxError
 from tlang.frontend.function_manager import FunctionManager
 from tlang.shader_source_line import ShaderSourceLine
 
@@ -96,3 +101,32 @@ def test_glsl_overloads_both_survive():
     assert len(funcs.items) == 2
     assert len(funcs.keyed_items['add']) == 2
     assert {f.return_type for f in funcs.keyed_items['add']} == {'uint', 'float'}
+
+
+@pytest.mark.parametrize('src, first, second', [
+    ('float a() { return 1.; } float b() { return 2.; }\n',
+     'float a() { return 1.; }', 'float b() { return 2.; }'),
+    ('float a() {\n return 1.; } float b() {\n return 2.; }\n',
+     'float a() { return 1.; }', 'float b() { return 2.; }'),
+])
+def test_two_functions_may_share_a_line(src, first, second):
+    def text(func):
+        return ' '.join(''.join(line.data for line in func.line_body.values()).split())
+
+    assert [text(f) for f in ShaderProcessor('t', src).funcs.items] == [first, second]
+
+    module = ShaderProcessor('t', f'[export]\n{src}').module
+    assert ' '.join(''.join(module[i].data for i in sorted(module)).split()).endswith(first)
+
+
+def test_what_follows_a_function_on_its_line_is_the_modules():
+    module = ShaderProcessor('t', 'float a() { return 1.; } uniform float x;\n').module
+    assert 'uniform float x;' in Shader.build_map(module) and 'float a' not in Shader.build_map(module)
+
+    exported = Shader.build_map(ShaderProcessor('t', '[export] float a() { return 1.; } uniform float x;\n').module)
+    assert exported.index('float a') < exported.index('uniform float x;')
+
+
+def test_an_attribute_on_the_line_a_function_ends_on_is_an_error():
+    with pytest.raises(TlangSyntaxError, match='t:2: an attribute'):
+        ShaderProcessor('t', 'float a() {\n return 1.; } [export] float b() { return 2.; }\n')
