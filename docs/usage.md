@@ -472,6 +472,9 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 The first launch, and the first after a change, finds the order. It takes some milliseconds, so
 give what changes every frame to `launch()`.
 
+`reads` and `writes` are the textures, buffers and framebuffers that the function uses. Without `reads`,
+nothing overlaps it.
+
 tlang can't see through a `glTextureView`. If passes write a texture and read a view of it, say so
 once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
 blocks can't be in a graph. Dispatch those in `graph.call()`.
