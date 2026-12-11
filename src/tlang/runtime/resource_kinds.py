@@ -11,7 +11,7 @@ from typing import Any
 
 from moderngl import (
     Buffer, ComputeShader, Framebuffer, Program, Query, Renderbuffer, Sampler, Scope, Texture,
-    Texture3D, TextureArray, TextureCube, Uniform, VertexArray,
+    Texture3D, TextureArray, TextureCube, Uniform, UniformBlock, VertexArray,
 )
 from OpenGL import GL
 
@@ -22,6 +22,7 @@ BUFFER = 'buffer block'
 SAMPLER = 'sampler'
 IMAGE = 'image'
 COUNTER = 'atomic counter'
+UNIFORM_BLOCK = 'uniform block'
 UNIFORM = 'uniform'
 
 # (kind, GLSL type), e.g. ('uniform', 'vec2'), ('sampler', 'sampler2DArray').
@@ -78,7 +79,10 @@ def declarations(
     out: dict[str, Declaration] = {name: (BUFFER, 'buffer') for name in bindings}
     for name in counters: out.setdefault(name, (COUNTER, 'atomic_uint'))
     for name in mglo:
-        if name in out or not isinstance(member := mglo[name], Uniform): continue
+        if name in out: continue
+        member = mglo[name]
+        if isinstance(member, UniformBlock): out[name] = UNIFORM_BLOCK, 'uniform'
+        if not isinstance(member, Uniform): continue
         kind = SAMPLER if name in texture_units else IMAGE if name in image_units else UNIFORM
         out[name] = (kind, glsl_type(member))
     return out
@@ -124,7 +128,7 @@ def use_texture(value: Any, units: int | tuple[int, ...]) -> None:
 
 def _fits(kind: str, value: Any) -> bool:
     head = value[0] if isinstance(value, tuple) and value else value
-    if kind in (BUFFER, COUNTER): return _is_buffer(head)
+    if kind in (BUFFER, COUNTER, UNIFORM_BLOCK): return _is_buffer(head)
     if kind == SAMPLER: return isinstance(value, TEXTURE_TYPES)
     if kind == IMAGE: return isinstance(head, TEXTURE_TYPES)
     if isinstance(value, (tuple, list)): return not any(_is_gl_object(v) for v in value)
@@ -165,10 +169,13 @@ def route(target: Any, name: str, kind: str, value: Any) -> None:
     elif kind == COUNTER:
         if isinstance(value, tuple): target.bind_counter(name, *value)
         else: target.bind_counter(name, value)
+    elif kind == UNIFORM_BLOCK:
+        if isinstance(value, tuple): target.bind_ubo(name, *value)
+        else: target.bind_ubo(name, value)
     else: target.set_uniform(name, value)
 
 
 __all__ = [
-    'BUFFER', 'SAMPLER', 'IMAGE', 'COUNTER', 'UNIFORM', 'Declaration', 'TEXTURE_TYPES',
+    'BUFFER', 'SAMPLER', 'IMAGE', 'COUNTER', 'UNIFORM', 'UNIFORM_BLOCK', 'Declaration', 'TEXTURE_TYPES',
     'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type', 'mismatch_error', 'route', 'use_texture',
 ]

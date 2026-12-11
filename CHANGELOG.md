@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.
   `alias()` tells it that one texture is a `glTextureView` of another.
+- `kernel.bound` and `pipeline.bound` give what is bound to them: buffers, textures, images, counters,
+  uniform blocks and uniforms, by name.
+- `bind()` and the dispatches take uniform blocks. A kernel or pipeline keeps the ones it was given when
+  another binds to the same index.
+- `dispatch_timed()` takes bindings, and waits for earlier work first, so it times only its own.
 - Sampler arrays (`uniform sampler2D maps[4];`) get a texture unit per element, and take a tuple or list of
   that many textures in `bind()` and `bind_texture()`.
 - `ShaderManager(dir=...)` takes a list of folders as well as one. Module names stay relative to their own
@@ -27,11 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in declaration order: `shaders.cascade.reciprocal[3]` is that variant's group. `Shader.variants` is public.
 - `Kernel.default_barrier_bits` is settable, for kernels whose later readers need more bits than the
   derived default.
-- A buffer can be declared from a plain struct that ends in a runtime-sized array: write
 - `[uniforms]` struct members may be images with their own `layout(...)` (format, binding) and memory
   qualifiers (`readonly`, `writeonly`, ...), emitted as loose uniforms; rejected in std140 blocks.
 - `[shared(Type name)]` on a compute kernel declares work-group shared memory for that kernel only
   (a struct type reads as `name.member`), replacing raw `[glsl(shared ...)]`.
+- A buffer can be declared from a plain struct that ends in a runtime-sized array: write
   `struct Segments { uint count; uvec4 items[]; };` with the other structs, then
   `[buffer] Segments segments;`. GLSL allows such an array only in a block, so at link time tlang
   drops the struct and emits `layout(std430) buffer segments__blk { uint count; uvec4 items[]; }
@@ -39,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- `invalidate_bindings()` covers textures, images, counters and uniform blocks as well as buffers.
+- A uniform given as a list, vector or array that was changed in place is sent again, and so is a sampler
+  array's list of textures.
+- A uniform value that doesn't fit raises every time, not only the first.
+- A dispatch raises again if its buffer failed to bind last time. It used to run without the buffer.
+- `dispatch_indirect()` takes a pinned buffer.
 - Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
   setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
   alongside any other image wrote neither, with no GL error. tlang now sets their units with
