@@ -18,17 +18,13 @@ from OpenGL import GL, platform
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import kernel as kernels
 from tlang.runtime.binding_shadow import is_released
-from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel
+from tlang.runtime.kernel import Kernel
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
     BUFFER, IMAGE, SAMPLER, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
 )
 
-# after a launch, and around a call
-END_BARRIER_BITS = (
-    mgl.SHADER_STORAGE_BARRIER_BIT | mgl.COMMAND_BARRIER_BIT | mgl.ATOMIC_COUNTER_BARRIER_BIT
-    | mgl.BUFFER_UPDATE_BARRIER_BIT | IMAGE_WRITE_BARRIER_BITS
-)
+END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # after a launch, and around a call
 # what a kernel's dispatch takes by name and a graph's doesn't
 KERNEL_OPTIONS = {
     'barrier', 'barrier_bits', 'allow_unbound', 'elems_per_thread', 'group_x', 'group_y', 'group_z',

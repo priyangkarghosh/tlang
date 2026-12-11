@@ -12,6 +12,7 @@ from OpenGL import GL
 
 from tlang import BufferPool, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
+from tlang.runtime.graph import _gl
 
 pytestmark = pytest.mark.gl
 
@@ -643,6 +644,16 @@ def test_a_call_refuses_what_is_no_resource(gl_ctx, k, buf):
     for given in (gl_ctx.query(), [buf()], 3):
         with pytest.raises(TlangError, match=r'graph.call\(\)'):
             Graph(gl_ctx).call(lambda: None, reads=[given])
+
+
+def test_a_draw_sees_the_vertices_and_uniforms_a_pass_wrote(gl_ctx, k, buf):
+    a, b, g = buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(lambda: None, reads=[b])
+    g.launch()
+    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glMemoryBarrier')]
+    reads = GL.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL.GL_ELEMENT_ARRAY_BARRIER_BIT | GL.GL_UNIFORM_BARRIER_BIT
+    assert len(bits) == 2 and all(b & reads == reads for b in bits)
 
 
 def test_the_narrow_go_first(gl_ctx, k, buf):
