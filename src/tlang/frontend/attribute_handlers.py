@@ -2,10 +2,7 @@
 # @file          attribute_handlers.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-17
-# @description   The declarative attribute table (REGISTRY) plus the
-#                bodies of the handful of attributes that are genuinely
-#                imperative. Every bare stage marker is pure data: an
-#                AttrSpec row with no code at all.
+# @description   The attributes: a row of REGISTRY each, and a handler for those that need one.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -42,9 +39,7 @@ from tlang.shader_utils import mask_comments_and_strings
 
 
 class AttributeHandlers:
-    """Bodies for attributes whose effect can't be expressed as a fixed
-    literal or a settings-slot assignment -- they mutate `FunctionList`,
-    `glob_attachments`, or a function's `StageConfig` directly."""
+    """What the attributes do that a row of REGISTRY can't say."""
 
     @staticmethod
     def shader(ctx: AttrCtx, args: dict[str, Any]) -> None:
@@ -77,14 +72,7 @@ class AttributeHandlers:
 
     @staticmethod
     def link(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        """[link(name)] means "this function links against/needs `name`".
-
-        The DECORATED function (`fn`, the one immediately following this
-        attribute) gains `name`'s FunctionDef in `fn.links` -- NOT the other
-        way around -- so that `Shader._build` (which emits `func.links`
-        bodies immediately before `func`'s own body) inlines `name` into
-        `fn`'s stage source ahead of `fn`'s entry point.
-        """
+        """The function below `[link(name)]` is given `name`, not the other way round."""
         if not isinstance(funcs := ctx.funcs, FunctionList) or ctx.index is None:
             raise TlangAttributeError("[link]: internal error -- missing function context", ctx.attr.location)
         if not (fn := funcs.find_next(ctx.index)):
@@ -104,9 +92,7 @@ class AttributeHandlers:
         if link_fn is fn:
             raise TlangAttributeError(f"Function '{fn.name}' cannot [link] to itself", ctx.attr.location)
 
-        # cycle guard: reject the new edge fn -> link_fn if link_fn can
-        # already (transitively) reach fn, which would make the link graph
-        # circular
+        # a cycle has no order to emit it in
         def reaches(start: FunctionDef, target: FunctionDef, seen: set[FunctionDef]) -> bool:
             if start in seen: return False
             seen.add(start)
@@ -116,8 +102,7 @@ class AttributeHandlers:
                 f"[link('{target_name}')] would create a circular link involving '{fn.name}'", ctx.attr.location,
             )
 
-        # link the two functions -- dedupe so a function is never emitted
-        # twice into the same stage (a GLSL redefinition error)
+        # twice would define it twice
         if not any(l is link_fn for l in fn.links): fn.links.append(link_fn)
 
     @staticmethod
@@ -129,15 +114,7 @@ class AttributeHandlers:
 
     @staticmethod
     def numthreads(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        """Deferred (resolved in ShaderProcessor, once this function's
-        StageConfig exists) so that a second [numthreads(...)] on the same
-        function is a detected conflict instead of a silently-overwritten
-        `func.config` entry.
-
-        NOTE: x/y/z are deliberately NOT coerced to int -- `numthreads(BLOCK_SIZE, 1, 1)`
-        is a legitimate GLSL preprocessor macro name, resolved later by the
-        driver, not a Python integer.
-        """
+        """The sizes stay text, as one may be a macro's name."""
         if ctx.stage_config is None:
             raise TlangAttributeError("[numthreads]: internal error -- missing stage config", ctx.attr.location)
         tokens = {'local_size_x': args['x'], 'local_size_y': args['y'], 'local_size_z': args['z']}
@@ -146,10 +123,6 @@ class AttributeHandlers:
 
     @staticmethod
     def glsl(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        """Deferred for the same reason as numthreads: a verbatim
-        `layout(...) in|out;` line inside the block must be checked against
-        whatever the target stage would otherwise auto-generate for that
-        direction, which isn't known until the function's stage is."""
         if ctx.stage_config is None:
             raise TlangAttributeError("[glsl]: internal error -- missing stage config", ctx.attr.location)
         claims, remainder = parse_glsl_block(ctx.attr.raw_args)
@@ -162,9 +135,6 @@ class AttributeHandlers:
 
     @staticmethod
     def shared(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        """`[shared(Type name)]` on a compute kernel: work-group shared memory that only this kernel
-        (and the helpers it links) sees. Emitted as `shared Type name;` before its body. Type may be a
-        struct, so a kernel's shared state reads as `name.member`. Deferred so the stage is known."""
         if ctx.stage_config is None:
             raise TlangAttributeError("[shared]: internal error -- missing stage config", ctx.attr.location)
         stage = getattr(ctx.func, 'stage', None)
@@ -178,13 +148,8 @@ class AttributeHandlers:
             )
         ctx.stage_config.add_decl(f'shared {m.group(1)} {m.group(2).strip()};', f"[shared] at {ctx.attr.location}")
 
-    # -- declaration attributes: [varyings]/[uniforms]/[buffer] --
-
     @staticmethod
     def _expected_after_desc(ctx: AttrCtx) -> str:
-        """[buffer] also accepts the single-declarator shorthand; [extern] only ever takes a
-        single declarator (never a struct); the other two declaration attributes only ever
-        take the struct form."""
         if ctx.attr.name == 'buffer':
             return "a 'struct Name { ... };' declaration or a single 'Type name[...];' declarator"
         if ctx.attr.name == 'extern':
@@ -193,9 +158,7 @@ class AttributeHandlers:
 
     @staticmethod
     def _find_struct_start(ctx: AttrCtx) -> int:
-        """First real-content line after this attribute: a still-present
-        `ctx.src_map` line, or a function header (even though its body was
-        already popped out of `ctx.src_map`)."""
+        """The first line after this attribute that says something."""
         funcs, src_map = ctx.funcs, ctx.src_map
         assert src_map is not None and ctx.end_index is not None
         expected = AttributeHandlers._expected_after_desc(ctx)
@@ -223,9 +186,7 @@ class AttributeHandlers:
 
     @staticmethod
     def _reject_unnamed_block(ctx: AttrCtx, text: str, loc: SourceLocation) -> None:
-        """`[buffer] { vec2 a[]; vec2 b[]; }` -- a block body with no name in front of it.
-        GLSL requires the block to be named, and with several members there is no single
-        member name to stand in for it, so the name has to be written."""
+        """Raises on `[buffer] { ... }`, whose block has no name."""
         if not text.lstrip().startswith('{'): return
         raise TlangAttributeError(
             f"[{ctx.attr.name}]: this block has no name. Write "
@@ -236,11 +197,7 @@ class AttributeHandlers:
 
     @staticmethod
     def _declare_struct_same_line(ctx: AttrCtx, kind: InterfaceKind, opts: dict[str, Any]) -> None:
-        """`[varyings] struct VertexOut { ... };` -- the struct opens in the tail of the
-        attribute's own line. Its body may run on past that line, so the tail is joined with
-        the lines after it before parsing, and every location is rebased onto `ctx.end_index`,
-        the physical line the struct opens on.
-        """
+        """`[varyings] struct Name {`, whose lines may run on past the attribute's."""
         assert isinstance(ctx.funcs, FunctionList) and ctx.src_map is not None and ctx.end_index is not None
         start = ctx.end_index
         loc = SourceLocation(ctx.shader_name, start)
@@ -275,12 +232,7 @@ class AttributeHandlers:
 
     @staticmethod
     def _declare_buffer_same_line(ctx: AttrCtx, opts: dict[str, Any]) -> None:
-        """`[buffer] vec2 name[];` -- the declarator sits in the tail of the
-        attribute's own line, not on the line after it. `ctx.line_tail` is
-        confined to that one physical line, so every location computed
-        against it is remapped onto `ctx.end_index` (the real file line)
-        before it can reach an author -- on both the success and error paths.
-        """
+        """`[buffer] vec2 name[];`."""
         assert isinstance(ctx.funcs, FunctionList) and ctx.end_index is not None
         block_name = opts.pop('name', None)
         loc = SourceLocation(ctx.shader_name, ctx.end_index)
@@ -335,11 +287,7 @@ class AttributeHandlers:
         rebase = start - 1
 
         if not is_struct and kind is InterfaceKind.BUFFER:
-            # the single-declarator shorthand: `[buffer] vec2 name[];` in place of the
-            # struct form -- reuses the same member parser, so emission/the interface
-            # table/cross-module comparison need no further change. This location is
-            # already absolute, unlike `joined`'s below, so it's raised outside the
-            # rebasing `try` -- rebasing it again would overshoot the real line.
+            # not in the try below, as its location is already the file's
             AttributeHandlers._reject_unnamed_block(
                 ctx, ctx.src_map[start].data, SourceLocation(ctx.shader_name, start))
 
@@ -352,10 +300,7 @@ class AttributeHandlers:
             else:
                 result = None
         except TlangError as exc:
-            # `joined` line 1 == real source line `start` -- a location raised from inside
-            # the parser is relative to `joined`, so it must be rebased the same way the
-            # success path below rebases `decl`/its members, or it points at the wrong
-            # physical line for any struct/declarator that isn't a single line long.
+            # a location in `joined` counts from the line it starts at
             loc = exc.location
             if loc is not None and loc.line is not None:
                 loc = SourceLocation(loc.module, loc.line + rebase)
@@ -369,8 +314,6 @@ class AttributeHandlers:
             )
         decl, end_offset = result
 
-        # rebase both decl and member line numbers back onto the real file (see the
-        # matching rebase on the error path above)
         decl = replace(decl, line=decl.line + rebase, members=tuple(
             replace(m, line=m.line + rebase) for m in decl.members
         ))
@@ -407,21 +350,15 @@ class AttributeHandlers:
 
     @staticmethod
     def uses(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        """Records the reference; ShaderProcessor.resolve_interfaces emits it."""
         if ctx.func is None:
             raise TlangAttributeError("[uses]: internal error -- missing function context", ctx.attr.location)
         if ctx.attr.location is None:
             raise TlangAttributeError("[uses]: internal error -- missing source location", None)
         ctx.func.iface_refs.append(InterfaceRef(args['name'], args['dir'], ctx.attr.location))
 
-    # -- [extern]: a host-supplied constant, declared instead of {{ CONSTANT }}-substituted --
-
     @staticmethod
     def _parse_extern_flags(ctx: AttrCtx) -> str | None:
-        """[extern(precompile=[...])]'s own arguments -- a bracketed list -- have no
-        equivalent among `Param`'s declared types (no list type), so they're read directly
-        off `ctx.attr`, the same way [glsl] reads `raw_args` itself rather than going through
-        `bind_params`."""
+        """The flags of `[extern(...)]`, whose list no `Param` type can hold."""
         if ctx.attr.args:
             raise TlangAttributeError(
                 f"[extern]: unknown argument '{ctx.attr.args[0]}' (expected: precompile)", ctx.attr.location,
@@ -439,12 +376,7 @@ class AttributeHandlers:
     def _finish_extern_member(
         ctx: AttrCtx, member, loc: SourceLocation, trailing: str, precompile_raw: str | None,
     ) -> ExternConst:
-        """Shared tail of every [extern] form, once a single declarator has been parsed:
-        type/array checks, the default (if any), the duplicate-name check against every
-        `const`/`buffer`/`uniform` block this module already declares (raw or [extern] --
-        `TopLevelDecl` covers both, so a name collision with a hand-written `const` is caught
-        exactly like one against another [extern]), and -- for `[extern(precompile=[...])]`
-        -- the precompiled-value list that makes this constant a variant axis."""
+        """Checks an `[extern]`'s member and records it."""
         assert isinstance(ctx.funcs, FunctionList)
         name = member.name
 
@@ -454,7 +386,6 @@ class AttributeHandlers:
                 loc,
             )
         if member.type_name not in EXTERN_TYPES and (member.default or precompile_raw is not None):
-            # any other type is a struct, filled member by member (see compiler/extern_structs.py)
             raise TlangAttributeError(
                 f"[extern]: '{name}' has struct type '{member.type_name}', which takes no '= default' "
                 f"and no precompile=[...] (only {', '.join(sorted(EXTERN_TYPES))} do)",
@@ -502,11 +433,7 @@ class AttributeHandlers:
 
     @staticmethod
     def _declare_extern_same_line(ctx: AttrCtx, precompile_raw: str | None) -> None:
-        """`[extern] int BLOCK_SIZE;` -- the declarator sits in the tail of the attribute's
-        own line, mirroring `_declare_buffer_same_line`. The final declaration text isn't known
-        yet (it depends on `constants={...}` for a plain one; a precompiled one is never
-        resolved here at all -- see `ShaderProcessor.resolve_externs` and
-        `ShaderManager._build_precompiled_variants`), so this leaves a blank placeholder."""
+        """`[extern] int NAME;`, which `resolve_externs` fills in."""
         assert isinstance(ctx.funcs, FunctionList) and ctx.end_index is not None
         loc = SourceLocation(ctx.shader_name, ctx.end_index)
 
@@ -534,25 +461,7 @@ class AttributeHandlers:
 
     @staticmethod
     def extern(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        """[extern] TYPE NAME;` or `[extern] TYPE NAME = default;` -- a module-scope constant
-        supplied by the host (`ShaderManager(constants={...})`), emitted as a GLSL `const`
-        once `ShaderProcessor.resolve_externs` knows what `constants` actually holds.
-
-        `[extern(precompile=[v1, v2, ...])] TYPE NAME;` makes `NAME` a variant axis instead: it
-        never touches `constants={...}` and has no plain/default artifact at all -- `NAME`
-        compiles to `const NAME = v;` in exactly `len(precompile)` fully independent `Shader`
-        variants, one per listed value, all at ordinary `ShaderManager` build time (see
-        `resolve_externs`/`ShaderManager._build_precompiled_variants`).
-        `Shader.get_kernel(name, NAME=value)` returns one of those precompiled variants;
-        `get_kernel(name)` with no value, or a `value` outside the list, is a build-time-shaped
-        error naming the constant and its permitted values -- selecting one is mandatory for
-        every kernel in a module that declares a precompile axis.
-
-        Module scope only: `Scope.GLOBAL` alone (no `Scope.FUNCBODY`) means an `[extern]`
-        written inside a function body is dispatched through `AttrRegistry.resolve_scope`
-        instead, which already rejects it -- "'extern' is a global/file-level attribute; it
-        cannot be used here" -- with no special-casing needed here.
-        """
+        """A constant the host gives. With `precompile`, each of its values has a variant."""
         if ctx.src_map is None or ctx.end_index is None or not isinstance(ctx.funcs, FunctionList):
             raise TlangAttributeError("[extern]: internal error -- missing source map", ctx.attr.location)
 
@@ -581,8 +490,7 @@ class AttributeHandlers:
             )
         decl, end_offset = result
         member = decl.members[0]
-        # '\n' terminates the line resolve_externs will later write here -- there is no
-        # same-line trailing text to preserve in this (next-line) form, only the line break.
+        # the line resolve_externs writes ends there
         AttributeHandlers._finish_extern_member(ctx, member, loc, '\n', precompile_raw)
 
         end_line = start + joined.count('\n', 0, end_offset)
@@ -591,12 +499,6 @@ class AttributeHandlers:
             if i in ctx.src_map: ctx.src_map[i].data = '\n'
 
 
-# ---------------------------------------------------------------------------
-# the registry -- one row per (name, stage). Bare markers and stage-settings
-# meta-attributes carry no handler at all: `sets`/`params` fully describe
-# their effect, and ShaderProcessor applies them generically.
-# ---------------------------------------------------------------------------
-
 _GEOM_IN_PRIMS = ('points', 'lines', 'triangles', 'lines_adjacency', 'triangles_adjacency')
 _GEOM_OUT_PRIMS = ('points', 'line_strip', 'triangle_strip')
 _TESE_IN_PRIMS = ('triangles', 'quads', 'isolines')
@@ -604,7 +506,6 @@ _TESE_SPACING = ('equal_spacing', 'fractional_even_spacing', 'fractional_odd_spa
 _TESE_WINDING = ('cw', 'ccw')
 
 SPECS: list[AttrSpec] = [
-    # -- imperative, stage-independent, dispatched immediately at attach time --
     AttrSpec(
         name='shader', scope=Scope.GLOBAL, params=(Param('stage', str, positional=0),),
         handler=AttributeHandlers.shader,
@@ -651,8 +552,6 @@ SPECS: list[AttrSpec] = [
         example="[export]",
     ),
 
-    # -- imperative, stage-independent, but deferred until this function's
-    #    StageConfig exists (so duplicates/conflicts are detected) --
     AttrSpec(
         name='numthreads', scope=Scope.GLOBAL, deferred=True,
         params=(
@@ -680,7 +579,6 @@ SPECS: list[AttrSpec] = [
         example="[shared(uint groupTotal)]\n[shared(Reduction reduction)]",
     ),
 
-    # -- declaration attributes: desugar the following struct to flat GLSL --
     AttrSpec(
         name='varyings', scope=Scope.GLOBAL,
         params=(Param('locations', bool, default=True),),
@@ -722,7 +620,6 @@ SPECS: list[AttrSpec] = [
                 "[extern(precompile=[1, 2, 4])] int mode;\n[extern(precompile=[false, true])] bool stabilizing;",
     ),
 
-    # -- reference attribute: ties a stage function to a declared interface --
     AttrSpec(
         name='uses', scope=Scope.GLOBAL, deferred=True,
         params=(
@@ -734,7 +631,6 @@ SPECS: list[AttrSpec] = [
         example="[uses(VertexOut, dir='out')]",
     ),
 
-    # -- stage-settings meta attributes: `[frag(...)]`/`[geom(...)]`/... --
     AttrSpec(
         name='frag', scope=Scope.GLOBAL, stages=frozenset({ShaderStage.FRAG}), deferred=True,
         params=(
@@ -771,9 +667,6 @@ SPECS: list[AttrSpec] = [
         summary="Tessellation-evaluation-stage settings.", example="[tese(in='quads', spacing='fractional_odd_spacing')]",
     ),
 
-    # -- bare/value markers: pure data, no handler. Each just assigns one
-    #    settings-slot on its stage's settings dict; ShaderProcessor renders
-    #    the final settings dict into layout qualifiers once per function. --
     AttrSpec(name='early_fragment_tests', scope=Scope.GLOBAL, stages=frozenset({ShaderStage.FRAG}), deferred=True,
               sets=('early_tests', True), summary="Shorthand for [frag(early_tests=true)].", example="[early_fragment_tests]"),
 
@@ -828,7 +721,6 @@ SPECS: list[AttrSpec] = [
     AttrSpec(name='point_mode', scope=Scope.GLOBAL, stages=frozenset({ShaderStage.TESE}), deferred=True,
               sets=('point_mode', True), summary="Tess-eval point-mode output.", example="[point_mode]"),
 
-    # -- function-body pragmas: fixed literal text, no handler, no target function --
     AttrSpec(name='unroll', scope=Scope.FUNCBODY, literal='#pragma unroll', summary="Requests loop unrolling.", example="[unroll]"),
     AttrSpec(name='flatten', scope=Scope.FUNCBODY, literal='#pragma flatten', summary="Requests branch flattening.", example="[flatten]"),
     AttrSpec(name='branch', scope=Scope.FUNCBODY, literal='#pragma branch', summary="Requests explicit branching.", example="[branch]"),
