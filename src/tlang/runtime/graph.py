@@ -159,7 +159,8 @@ class _Usage:
             if (handle := handles.get(binding)) is None: continue
             starts = sorted(lo for lo, _ in held.values())
             self.blocks[handle] = [
-                (lo, next((s for s in starts if s > lo), inf), member in writes.get(block, held))
+                # a member the scan didn't find counts as written
+                (lo, next((s for s in starts if s > lo), inf), writes.get(block, {}).get(member, True))
                 for member, (lo, used) in held.items() if used
             ]
 

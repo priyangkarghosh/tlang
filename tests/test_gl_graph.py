@@ -41,6 +41,10 @@ void bump() { uint i = gl_GlobalInvocationID.x; dst[i] = dst[i] * 5u + uint(amou
 [shader('compute'), numthreads(64, 1, 1)]
 void shadowed() { uint i = gl_GlobalInvocationID.x; uint other = i, e = 2u; other += e; dst[i] = other; }
 
+#define PUT(b, i, v) b[i] = v
+[shader('compute'), numthreads(64, 1, 1)]
+void put() { uint i = gl_GlobalInvocationID.x; PUT(dst, i, 7u); }
+
 [shader('compute'), numthreads(1, 1, 1)]
 void args_a() { args.a = uvec4(1u, 1u, 1u, 0u); }
 
@@ -475,6 +479,28 @@ def test_passes_that_conflict_do_not(gl_ctx, k, buf, second):
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.dispatch_for(k.mix3, N, src=src, dst=dst, amount=1)
     assert len(epochs(g)) == 2
+
+
+def test_a_write_through_a_macro_conflicts(gl_ctx, k, buf):
+    a, b, g = buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.put, N, dst=a)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    assert epochs(g) == [['put'], ['mix3']]
+
+
+def test_a_member_the_scan_misses_counts_as_written(gl_ctx, make_shader_dir, build_manager, buf):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+layout(std430) buffer Padded { uint head; layout(offset = 64) uint items[]; } padded;
+[buffer] uint dst[];
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { padded.items[0] = 1u; }
+[shader('compute'), numthreads(1, 1, 1)]
+void get() { dst[0] = padded.items[0]; }
+"""}), version='460 core')
+    a, g = buf(), Graph(gl_ctx)
+    g.dispatch(sm.c.put, Padded=a)
+    g.dispatch(sm.c.get, Padded=a, dst=buf())
+    assert epochs(g) == [['put'], ['get']]
 
 
 def test_members_of_a_buffer_are_apart(gl_ctx, k, buf):

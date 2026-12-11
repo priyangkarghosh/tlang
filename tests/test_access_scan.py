@@ -5,22 +5,27 @@
 
 import pytest
 
-from tlang.compiler.access_scan import written_images, written_members
+from tlang.compiler.access_scan import scan_writes
 
 BLOCK = 'layout(std430, binding = 0) buffer Data { uint count; uint data[]; };\n'
 NAMED = 'layout(std430, binding = 0) buffer Args { uint count; uvec4 groups[]; } args;\n'
 
 
 def writes(body: str, head: str = BLOCK, before: str = '') -> set[str]:
-    (members,) = written_members(f'#version 460\n{head}{before}void main() {{\n{body}\n}}\n').values()
-    return members
+    (members,) = scan_writes(f'#version 460\n{head}{before}void main() {{\n{body}\n}}\n')[0].values()
+    return {name for name, written in members.items() if written}
+
+
+def images(head: str, body: str) -> set[str]:
+    return scan_writes(f'#version 460\n{head}void main() {{ {body} }}')[1]
 
 
 @pytest.mark.parametrize('body', [
     'data[i] = 1u;', 'data[i] += 1u;', 'data[i] <<= 1;', 'data[i]++;', '++data[i];', '--data[i];',
     'data[f(g[i], 2)] = 1u;', 'data[data2[i]].x = 1.0;', 'data [ i ] . xy = v;',
     'atomicAdd(data[i], 1u);', 'x = atomicMax(data[i], 4u);', 'atomicCompSwap(data[g(i, 2)], 0u, 1u);',
-    'data[i]\n    = 1u;',
+    'data[i]\n    = 1u;', '(data[i]) = 1u;', '((data[i]).p).x = 1.0;', 'uaddCarry(a, b, data[i]);',
+    'umulExtended(a, b, hi, (data[i]));',
 ])
 def test_writes(body):
     assert 'data' in writes(body)
@@ -29,7 +34,8 @@ def test_writes(body):
 @pytest.mark.parametrize('body', [
     'x = data[i];', 'if (data[i] == 1u) x = 2;', 'x = data[i] + 1u;', 'bool b = data[i] <= 3u;', 'x = f(data[i]);',
     '// data[i] = 1u;', '/* data[i] = 1u; */', 'x[data[i]] = 1u;', 'atomicAdd(other[data[i]], 1u);',
-    'x = data.length();', 'thing.data = 1;',
+    'x = data.length();', 'thing.data = 1;', 'x = (data[i]) + 1u;', 'if ((data[i]) == 1u) x = 2;',
+    'x = min((data[i]), 2u);',
 ])
 def test_reads(body):
     assert 'data' not in writes(body)
@@ -48,12 +54,32 @@ def test_a_local_of_an_instance_members_name_is_not_it():
 def test_out_arguments_are_writes():
     fill = 'void fill(int n, out uint v, inout uint w) { v = w; }\n'
     assert 'data' in writes('fill(1, data[i], x);', before=fill)
+    assert 'data' in writes('fill(1, data[i], x);', before='uint one() { return 1u; } ' + fill)
+    assert 'data' in writes('fill(1, (data[i]), x);', before=fill)
     assert 'data' in writes('fill(1, x, data[g(i, 2)]);', before=fill)
     assert 'data' not in writes('fill(data[i], x, y);', before=fill)
 
 
 def test_a_macro_that_names_it_is_a_write():
     assert 'data' in writes('PUT(i)', before='#define PUT(i) data[i] = 1u\n')
+
+
+@pytest.mark.parametrize('define', [
+    '#define PUT(b, i) b[i] = 1u\n', '#define PUT(b, i) \\\n    b[i] = 1u\n', '#define PUT(b, i) atomicAdd(b[i], 1u)\n',
+    '#define OUT out\nvoid PUT(OUT uint v, int n) { v = 1u; }\n',
+])
+def test_a_macro_it_is_given_to_is_a_write(define):
+    assert 'data' in writes('PUT(data, 0);', before=define)
+
+
+def test_a_macro_that_names_the_instance_is_a_write():
+    assert 'groups' in writes('A.groups[i].x = 1u;', NAMED, before='#define A args\n')
+    assert 'groups' in writes('A.groups[i].x = 1u;', NAMED, before='#define A \\\n    args\n')
+
+
+def test_an_element_of_an_array_of_blocks_is_a_write():
+    many = NAMED.replace('args;', 'args[3];')
+    assert 'groups' in writes('args[pick[at[0]]].groups[i].x = 1u;', many)
 
 
 def test_a_write_in_a_helper_counts():
@@ -65,4 +91,13 @@ def test_images():
         ('readonly', 'a'), ('writeonly', 'b'), ('', 'c'), ('', 'd'), ('', 'e')))
     body = ('x = imageLoad(a, p); imageStore(b, p, x); x = imageLoad(c, p); s = imageSize(c); imageStore(d, p, x);'
             'f(e);')
-    assert written_images(f'#version 460\n{head}void main() {{ {body} }}') == {'b', 'd', 'e'}
+    assert images(head, body) == {'b', 'd', 'e'}
+
+
+def test_an_image_is_read_only_by_its_qualifier_not_its_name():
+    assert images('layout(rgba8) uniform image2D readonlyMap;\n', 'imageStore(readonlyMap, p, x);') == {'readonlyMap'}
+
+
+def test_a_macro_that_names_an_image_is_a_write():
+    head = 'layout(rgba8) uniform image2D a;\n#define PUT(x) imageStore(a, p, x)\n'
+    assert images(head, 'x = imageLoad(a, p); PUT(x);') == {'a'}
