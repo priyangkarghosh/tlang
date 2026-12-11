@@ -2,7 +2,7 @@
 # @file          attribute_manager.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-10
-# @description   Extracts and dispatches `[attr(...)]`/`#name<args>` attributes from .tlang source.
+# @description   Finds the `[name(args)]` and `#name<args>` attributes of a module and runs them.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -23,49 +23,20 @@ from tlang.shader_utils import mask_comments_and_strings
 
 _BLOCK_OPEN = re.compile(r'\s*\[')
 _PROTOTYPE = re.compile(r'\s*[A-Za-z_]\w*(?:\s+(?!layout\b)\w+)+\s*\(')
+# possessive, as a parenthesis that never closes would take exponential time
 ATTR_PATTERN = re.compile(
     r'''
-    (?P<name>\w+!?)          # attribute name: shader / include / glsl / …
-    (?:                      # argument list is OPTIONAL -- bare attributes
-                              # like `export` or `unroll` have none at all
-        \(                       # opening '('
-            (?P<args>            # everything up to the matching ')', with unlimited nesting
-                (?:              # non-capturing group
-                    [^()]++      #   a run of non-paren chars (possessive: no backtracking into it)
-                    |            #   …or…
-                    \( (?&args) \)  #   a balanced nested parenthetical, referring only to
-                                    #   this group (not the whole pattern, unlike (?R))
-                )*+              #   possessive: once a branch is taken it is never revisited,
-                                  #   which is what makes this linear instead of exponential
-            )
-        \)                       # closing ')'
-    )?
+    (?P<name>\w+!?)
+    (?:\( (?P<args> (?: [^()]++ | \( (?&args) \) )*+ ) \))?
     ''',
     re.VERBOSE | re.DOTALL
 )
 ALT_ATTR_PATTERN = re.compile(r'#(?P<name>\w+!?)\s*<\s*(?P<args>.*?)\s*>')
-# Only matches within a single line.
 
-# The old ATTR_PATTERN used `(?R)` (recurse the whole name+args pattern) inside the args
-# body. Since `\w+!?` can consume 1..k chars of any word that `[^()]` could also consume one
-# char of at a time, this made every word in the argument list ambiguous between the two
-# alternatives -- a word of length k has ~2^(k-1) parses. That's free as long as the overall
-# match succeeds (the first parse found wins), but the moment the argument text contains a
-# parenthesis `(?R)` can't close (e.g. a `(` in a comment with no partner), the engine has to
-# enumerate the whole exponential space before giving up, hanging the preprocessor.
-#
-# `(?&args)` instead recurses only the self-contained balanced-parens group, and both
-# alternatives are possessive (`++` / `*+`), so a character or a balanced parenthetical, once
-# consumed, is never reconsidered. This makes matching (and failing) linear in input length.
-
-# A generous ceiling on how long attribute-regex matching may run. Even with the pattern
-# above being linear, this is the backstop that turns "some other pathological input we
-# didn't think of hangs the preprocessor forever" into "the preprocessor raises a clear
-# error" -- matching real attribute text takes well under a millisecond, so seconds of
-# budget is never spent in practice.
+# far longer than any attribute takes, so that one that hangs is an error
 ATTR_MATCH_TIMEOUT_SECONDS = 5.0
 
-
+# the list keeps the commas in `precompile=[1, 2]` from splitting it
 ARG_PATTERN = re.compile(r"""
     \s*
     (?:@?(?P<key>\w+)\s*=\s*)?
@@ -77,11 +48,6 @@ ARG_PATTERN = re.compile(r"""
     )
     \s*(?:,|$)
 """, re.VERBOSE)
-# The `\[[^\[\]]*\]` branch lets a value be a bracketed list -- `variants=[1, 2, 4]` --
-# without its internal commas being mistaken for argument separators. No nested-bracket
-# support (mirrors every other one-level-only bracket handling in this file); tried before
-# the catch-all `[^,]+` so a bracketed value is never split, but a value that merely starts
-# with '[' and has no matching top-level ']' before the next comma still falls through to it.
 
 
 def _leading_blocks(masked: str) -> tuple[list[tuple[int, int]], int]:
@@ -115,15 +81,13 @@ class AttributeManager:
                 f"somewhere in its argument list.", location,
             )
         if m:
-            # a bare attribute (no parens at all) has raw_args='', args=[], kwargs={}
             raw_args = m.group('args') or ''
             return Attribute(m.group('name'), raw_args, *cls.split_args(m.group('name'), raw_args))
         return None
 
     @classmethod
     def split_args(cls, name: str, raw_args: str) -> tuple[list[str], dict[str, str]]:
-        """`parse_args`, except a raw attribute ([glsl]/[resourceblock]) yields no args/kwargs:
-        its text is GLSL, read by the handler from `raw_args`."""
+        """An attribute's arguments. One that takes GLSL has none: its handler reads `raw_args`."""
         if REGISTRY.is_raw(name): return [], {}
         return cls.parse_args(raw_args)
 
@@ -131,10 +95,7 @@ class AttributeManager:
     def parse_args(arg_str: str) -> tuple[list[str], dict[str, str]]:
         args: list[str] = []
         kwargs: dict[str, str] = {}
-        # Comments are masked to spaces (not stripped from arg_str itself -- callers that
-        # want the raw text, e.g. glsl, read attr.raw_args directly) so a comment's
-        # commas can't mis-split the argument list. String literals are left untouched so
-        # quoted commas/parens keep parsing exactly as before.
+        # masked, as a comment may hold a comma
         masked = mask_comments_and_strings(arg_str, mask_strings=False)
         for m in ARG_PATTERN.finditer(masked):
             val = m.group("value").strip()
@@ -147,7 +108,6 @@ class AttributeManager:
                 else: args.append(val)
         return args, kwargs
 
-    # Splits "[shader('compute'), numthreads(64, 1, 1)]" into individual Attributes.
     @classmethod
     def split_attr_block(
         cls, block_str: str, location: SourceLocation | None = None,
@@ -155,13 +115,8 @@ class AttributeManager:
     ) -> list[Attribute]:
         attrs: list[Attribute] = []
         stack_depth = start = 0
-
-        # Paren depth and top-level commas are decided on a masked copy, so a comment inside
-        # one attribute's argument list can't desync the split (a stray '(' or a ',' in a
-        # `//` or `/* */` comment no longer fools the depth counter).
         masked = mask_comments_and_strings(block_str)
 
-        # Without a collector (direct calls, tests) this raises; with one it honours `strict`.
         def fail(message: str) -> None:
             if diagnostics is None: raise TlangSyntaxError(message, location)
             diagnostics.fail(message, location, TlangSyntaxError)
@@ -198,11 +153,6 @@ class AttributeManager:
         cls._attach_func_ctx_attrs(shader_name, funcs, diagnostics)
         return cls._attach_glob_ctx_attrs(shader_name, src_map, funcs, diagnostics)
 
-    # ----- dispatch -----
-    # Looks the attribute up in attribute_handlers.REGISTRY and either runs it immediately, or
-    # (if deferred) queues it on the target function's `.attrs` for ShaderProcessor to resolve
-    # once that function's stage/StageConfig are known.
-
     @classmethod
     def _dispatch_global(
         cls, attr: Attribute, shader_name: str, funcs: FunctionList, index: int,
@@ -210,15 +160,13 @@ class AttributeManager:
         src_map: dict[int, ShaderSourceLine] | None = None, end_index: int | None = None,
         line_tail: str = '',
     ) -> tuple[str, bool]:
-        """Returns `(replacement_text, tail_consumed)`. `tail_consumed` is True only when a
-        handler claimed `line_tail` (via `ctx.result`/`ctx.tail_consumed`) instead of leaving it
-        to be appended verbatim by the caller -- see `[buffer]`'s same-line shorthand."""
+        """The text that replaces an attribute, and whether it replaces the rest of its line too."""
         if (rows := REGISTRY.resolve_scope(attr.name, Scope.GLOBAL, attr.location, diagnostics)) is None:
-            return '', False  # unknown name / wrong scope -- diagnosed already (dropped only when strict=False)
-        spec = rows[0]  # every row sharing a name agrees on `deferred` (enforced at registry construction)
+            return '', False  # diagnosed by resolve_scope
+        spec = rows[0]  # rows of one name agree on `deferred`
 
         if spec.deferred:
-            # Resolved later, in ShaderProcessor, once this function's stage is known.
+            # ShaderProcessor runs it, when it knows the function's stage
             if fn := funcs.find_next(index): fn.attrs.append(attr)
             else: diagnostics.fail(f"[{attr.name}]: no function follows it", attr.location)
             return f"//<<ATTR '{attr.name}'>>//\n", False
@@ -282,8 +230,6 @@ class AttributeManager:
         diagnostics: Diagnostics,
         **kwargs
     ) -> tuple[int, str]:
-        # Dispatch on the first non-whitespace char: '[attr(...)]' blocks and '#name<args>'
-        # directives are unrelated syntaxes and must not both hit the bracket scanner.
         init = map[index].data
         stripped = init.lstrip()
         if stripped.startswith('['):
@@ -302,9 +248,7 @@ class AttributeManager:
         diagnostics: Diagnostics,
         **kwargs
     ) -> tuple[int, str]:
-        # Accumulate the (possibly multi-line) '[...]' block without mutating `map` yet, so a
-        # raised error leaves the source map untouched. Brackets are found on a masked copy, so
-        # one in a comment or string can't desync the span.
+        # an error must leave `map` as it was, so it changes last
         start_index, init = index, map[index].data
         line_str = init
         while True:
@@ -322,14 +266,7 @@ class AttributeManager:
                 )
             return cls._dispatch_funcbody(attr, shader_name, diagnostics), False
 
-        # Attribute matching is confined to the leading run of '[...]' blocks -- not the whole
-        # (possibly GLSL-bearing) `line_str` -- so array brackets in trailing same-line code
-        # (`vec2 name[];`) can never be mistaken for another attribute block. Everything after
-        # that run is `tail`; only the LAST attribute in the run is offered it (nothing before
-        # the last match ever reaches the output anyway -- inter-attribute text is dropped, as
-        # it always has been), and only when that attribute actually claims it (`ctx.result` /
-        # `ctx.tail_consumed`, e.g. `[buffer]`'s same-line shorthand) is the raw tail withheld
-        # from the default verbatim append.
+        # what follows the attributes may have brackets of its own, as in `[buffer] vec2 name[];`
         location = map[start_index].location(start_index)
         blocks, run_end = _leading_blocks(masked)
         tail = line_str[run_end:]
@@ -355,11 +292,8 @@ class AttributeManager:
             out_line += piece
             if i == len(attrs) - 1 and consumed: tail_consumed = True
 
-        # Keep any trailing text after the last attribute (e.g. a comment), including the '\n'
-        # -- unless the last attribute already consumed it into its own replacement text.
         if not tail_consumed: out_line += tail
 
-        # Blank the interior lines only now; the caller writes the accumulated final line itself.
         for i in range(start_index, end_index): map[i].data = '\n'
         return end_index, out_line
 
@@ -374,16 +308,13 @@ class AttributeManager:
         line: str,
         **kwargs
     ) -> tuple[int, str]:
-        # If ALT_ATTR_PATTERN doesn't match, this is an ordinary preprocessor directive
-        # (#define/#version/#extension/...) and must be left completely untouched.
+        # not an attribute, but #define and the like
         if not (match := ALT_ATTR_PATTERN.search(line)):
             return index, line
 
         raw_args = match.group('args') or ''
         attr = Attribute(match.group('name'), raw_args, *cls.split_args(match.group('name'), raw_args), location=map[index].location(index))
         if scope is Scope.GLOBAL:
-            # The '#name<args>' form has no same-line-shorthand use case, so its trailing text
-            # is always appended verbatim regardless of `tail_consumed`.
             replacement, _tail_consumed = cls._dispatch_global(
                 attr, shader_name, kwargs['funcs'], index, kwargs['glob_attachments'],
                 diagnostics, src_map=map, end_index=index,
