@@ -303,16 +303,24 @@ def finish_link(linked: ComputeShader | Program, artifact: str, bindings: Bindin
 
 
 def _verify(linked: ComputeShader | Program, artifact: str, bindings: Bindings) -> None:
-    for bound, block_type in (
-        (bindings.buffers, StorageBlock), (bindings.uniform_blocks, UniformBlock),
-    ):
-        for name, expected in bound.items():
-            block = linked.get(name, None)
-            if not isinstance(block, block_type) or block.binding == expected: continue
+    for name in linked:
+        block = linked[name]
+        if isinstance(block, StorageBlock): bound = bindings.buffers
+        elif isinstance(block, UniformBlock): bound = bindings.uniform_blocks
+        else: continue
+
+        if name not in bound:
             raise TlangBindingError(
-                f"Binding mismatch for block '{name}' in artifact '{artifact}': "
-                f"tlang assigned {expected} but the linked program reports {block.binding}. "
-                f"This should be impossible -- treat it as a tlang bug.",
+                f"Artifact '{artifact}': tlang didn't find block '{name}', so it has no binding. "
+                f"A macro can't declare a block: write it out.",
+                SourceLocation(artifact),
+            )
+        # moderngl gives every block of an array the same name, and the last one's binding
+        if block.binding != bound[name]:
+            raise TlangBindingError(
+                f"Artifact '{artifact}': block '{name}' is at binding {block.binding}, where "
+                f"tlang put it at {bound[name]}. If it is an array of blocks, declare each as a "
+                f"block of its own.",
                 SourceLocation(artifact),
             )
 

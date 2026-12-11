@@ -272,7 +272,8 @@ class _FakeUniformBlock:
 
 class _FakeLinked:
     def __init__(self, members): self._members = members
-    def get(self, name, default=None): return self._members.get(name, default)
+    def __iter__(self): return iter(self._members)
+    def __getitem__(self, name): return self._members[name]
 
 
 def _verify(linked, buffers, uniform_blocks):

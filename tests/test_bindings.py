@@ -55,3 +55,24 @@ def test_a_linked_program_has_the_bindings_it_uses(gl_ctx):
         images={'img': 0}, counters={'hits': (0, 0)},
     )
     assert program['Out'].binding == 0 and bindings.textures == {'maps': 0, 'unused': 1}
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('decl, use, message', [
+    ('#define BLOCK(n) buffer B##n { float b##n[]; }\nBLOCK(x);', 'bx[0]', "didn't find block 'Bx'"),
+    ('#define BLOCK(n) layout(std140) uniform U##n { float u##n; }\nBLOCK(x);', 'o[1] = ux; o[0]',
+     "didn't find block 'Ux'"),
+    ('buffer A { float a[]; } arr[2];', 'arr[0].a[0] = arr[1].a[0]; o[0]', 'an array of blocks'),
+])
+def test_a_block_tlang_cannot_bind_is_an_error(gl_ctx, make_shader_dir, decl, use, message):
+    from tlang import ShaderManager
+    from tlang.errors import TlangBindingError
+
+    d = make_shader_dir({'m.tlang': f"""{decl}
+buffer Out {{ float o[]; }};
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs() {{ {use} = 1.0; }}
+"""})
+    with pytest.raises(TlangBindingError, match=message):
+        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))

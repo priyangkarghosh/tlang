@@ -345,6 +345,12 @@ artifact, the count, and every block name:
 cs_overflow: Artifact 'cs_overflow': comp stage references 17 SSBO blocks ['Blk0', 'Blk1', 'Blk10', 'Blk11', 'Blk12', 'Blk13', 'Blk14', 'Blk15', 'Blk16', 'Blk2', 'Blk3', 'Blk4', 'Blk5', 'Blk6', 'Blk7', 'Blk8', 'Blk9'] but the driver allows only 16 (GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS)
 ```
 
+**A block that tlang can't bind** — one that a macro declares, or an array of blocks:
+```
+cs: Artifact 'cs': tlang didn't find block 'Bx', so it has no binding. A macro can't declare a block: write it out.
+cs: Artifact 'cs': block 'A' is at binding 1, where tlang put it at 0. If it is an array of blocks, declare each as a block of its own.
+```
+
 ## Atomic counter binding errors
 
 Atomic counters (`uniform atomic_uint x;`) are a 2-D pool -- `(binding, offset)`, not a single
