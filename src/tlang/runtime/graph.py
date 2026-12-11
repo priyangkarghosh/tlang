@@ -371,6 +371,7 @@ class Graph:
         for passes in self._epochs: passes.sort(key=lambda p: p.width)
 
     def _build(self, names: frozenset[str]) -> None:
+        self._plans = []  # one that fails is tried again
         self._order()
         self._names = names
         dispatches = [p for p in self._passes if isinstance(p, _Dispatch)]

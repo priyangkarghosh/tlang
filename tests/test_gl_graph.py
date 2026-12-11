@@ -295,6 +295,19 @@ def test_launch_refuses_a_resource(gl_ctx, k, buf):
     with pytest.raises(TlangBindingError, match="'src'"): g.launch(src=b)
 
 
+def test_a_launch_that_was_refused_is_refused_again(gl_ctx, k, buf):
+    a, b, g = buf(1), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=buf())
+    g.launch(amount=5)
+    for _ in range(2):
+        with pytest.raises(TlangBindingError, match="'src'"): g.launch(src=b)
+    for _ in range(2):
+        with pytest.raises(TlangBindingError, match="'amount'"): g.launch()
+    g.launch(amount=6)
+    assert held(b)[0] == 9
+
+
 def test_launch_refuses_an_empty_graph(gl_ctx):
     with pytest.raises(TlangError): Graph(gl_ctx).launch()
 
