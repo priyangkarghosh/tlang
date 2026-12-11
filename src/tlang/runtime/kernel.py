@@ -10,7 +10,7 @@ import ctypes
 import difflib
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 from moderngl import (
     ATOMIC_COUNTER_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
@@ -158,8 +158,15 @@ def counter_table_generation() -> int:
     return _counter_table_generation
 
 
+# The Graph that is recording, if any: dispatches go into it instead of running.
+recorder: list[Any] = [None]
+# Bumped whenever a kernel sets a uniform, so a Graph knows that its own may have been replaced.
+uniform_writes = [0]
+
+
 class Kernel:
     __slots__ = (
+        '_scan_writes', '_usage',
         '_ctx', '_name', '_mglo', '_uniform_cache', '_binding_cache', '_bindings', '_ubo_cache',
         '_ssbo_bindings', '_bound_generation', '_buffer_source', '_shadow', '_mortal', '_death_seen',
         '_texture_units', '_image_units', '_texture_bindings', '_image_bindings',
@@ -177,6 +184,9 @@ class Kernel:
         self._ctx = ctx
         self._name = name
         self._mglo = shader
+        # the buffer members (per block) and images its GLSL may write. Shader sets it
+        self._scan_writes: Callable[[], tuple[dict[str, set[str]], set[str]]] = lambda: ({}, set())
+        self._usage: Any = None  # what it reads and writes, once a Graph asks
         self._uniform_cache: dict[str, Any] = {}
         self._binding_cache: dict[str, int] = {}
         self._ubo_cache: dict[str, int] = {}
@@ -381,6 +391,7 @@ class Kernel:
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
+        if recorder[0] is not None: return recorder[0]._add(self, (group_x, group_y, group_z), None)
         self._mglo.run(group_x, group_y, group_z)
         if barrier: self._ctx.memory_barrier(barrier_bits if barrier_bits is not None else self._barrier_bits)
 
@@ -439,6 +450,7 @@ class Kernel:
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
+        if recorder[0] is not None: return recorder[0]._add(self, None, (buffer, offset))
         # moderngl's own indirect entry point, not raw PyOpenGL: one C call doing
         # glUseProgram + glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER) + glDispatchComputeIndirect,
         # the same driver work `dispatch`'s `self._mglo.run(...)` does for a direct call.
@@ -474,6 +486,7 @@ class Kernel:
         if not isinstance(block, Uniform):
             raise TlangBindingError(f"'{uniform}' is not a uniform", SourceLocation(module=self._name))
         self._uniform_cache[uniform] = value
+        uniform_writes[0] += 1
         block.value = value
 
     @staticmethod
@@ -668,6 +681,7 @@ class Kernel:
         for name, value, uniform in uniforms:
             if type(value) in _PLAIN_UNIFORMS:
                 self._uniform_cache[name] = value
+                uniform_writes[0] += 1
                 uniform.value = value
             else: self.set_uniform(name, value)
         for name, value in others: route(self, name, self._plan[name][0], value)

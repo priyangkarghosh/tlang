@@ -8,6 +8,7 @@
 
 import logging
 
+from tlang.compiler.access_scan import scan_writes
 from tlang.compiler.binding_registry import BindingRegistry
 from tlang.compiler.build_cache import link_step
 from tlang.compiler.extern_structs import inline_extern_structs
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 import difflib
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Mapping
 import regex as re
 from moderngl import Buffer, Context, Program
@@ -709,6 +711,7 @@ class Shader:
             texture_units=dict(plan.texture_units), image_units=dict(plan.image_units),
             atomic_counters=counters,
         )
+        kernel._scan_writes = partial(scan_writes, plan.source)
         self._attach_printf_log(kernel)
 
     def _link_program(self, plan: ProgramPlan) -> None:
