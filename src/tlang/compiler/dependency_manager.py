@@ -9,6 +9,7 @@
 import logging
 logger = logging.getLogger(__name__)
 
+import difflib
 import re
 from jinja2 import DictLoader, Environment, StrictUndefined, Template, TemplateSyntaxError, UndefinedError
 from tlang.errors import SourceLocation, TlangDependencyError
@@ -41,6 +42,7 @@ class DependencyManager:
     def __init__(self, constants) -> None:
         self.modules: dict[str, str] = {}
         self.dps_graph: dict[str, set[str]] = {}
+        self._include_lines: dict[str, dict[str, int | None]] = {}
         self.constants = constants
         self._env: Environment | None = None
         self._resolved: dict[str, list[str]] = {}  # memoized resolve_dependencies() results, keyed by module name
@@ -52,6 +54,7 @@ class DependencyManager:
             raise TlangDependencyError(f"Shader processor '{sp.name}' already exists", SourceLocation(module=sp.name))
         self.modules[sp.name] = Shader.build_map(sp.module)
         self.dps_graph[sp.name] = sp.dps.copy()
+        self._include_lines[sp.name] = sp.include_lines
 
     def build(self, name: str) -> str:
         """One module's rendered text: its [include] closure, then its own module text."""
@@ -72,7 +75,11 @@ class DependencyManager:
             tree.add(node)
             for dep in sorted(self.dps_graph.get(node, set())):
                 if dep not in self.modules:
-                    raise TlangDependencyError(f"Missing dependency: '{dep}'", SourceLocation(module=node))
+                    close = difflib.get_close_matches(dep, self.modules, n=1)
+                    raise TlangDependencyError(
+                        f"Missing dependency: '{dep}'" + (f". Did you mean '{close[0]}'?" if close else ''),
+                        SourceLocation(node, self._include_lines[node].get(dep)),
+                    )
                 dfs(dep)
 
             tree.remove(node)

@@ -128,3 +128,11 @@ def test_a_module_scope_template_error_names_its_line(text):
     with pytest.raises(TlangDependencyError) as caught:
         dm.build('user')
     assert str(caught.value.location) == 'base:6'
+
+
+def test_a_missing_include_names_its_line_and_the_module_it_may_mean():
+    dm = DependencyManager({})
+    dm.register(_processor('utils', ''))
+    dm.register(_processor('user', '// one\n[include(utlis)]\n'))
+    with pytest.raises(TlangDependencyError, match="user:2: Missing dependency: 'utlis'. Did you mean 'utils'?"):
+        dm.build('user')

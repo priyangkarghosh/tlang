@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- An `[include]` of a module that isn't there names its line and suggests a close name.
 - An interface member may be `float[4] x` or `float x[2][2]`, and an `[extern]` default may be `16u` or
   `0xFF`. An infinite or NaN `[extern]` float is an error, where it made invalid GLSL.
 - `Graph` sees a write made through a macro's argument, through a GLSL function's out argument such as
