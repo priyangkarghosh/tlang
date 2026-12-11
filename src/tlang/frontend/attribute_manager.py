@@ -151,7 +151,22 @@ class AttributeManager:
                                  TlangSyntaxError)
             if index <= done or not _LINE_START.match(masked, start): continue
             done = cls._process_line(shader_name, index, src_map, funcs, left, diagnostics)
+        cls._check_places(src_map, funcs, diagnostics)
         return left
+
+    @staticmethod
+    def _check_places(
+        src_map: dict[int, ShaderSourceLine], funcs: FunctionList, diagnostics: Diagnostics,
+    ) -> None:
+        """Only other attributes may come between a function and its own."""
+        for fn in funcs.items:
+            if not fn.attrs: continue
+            attr = fn.attrs[0]
+            lines = range(attr.location.line, fn.line_start)
+            text = ''.join(src_map[n].data for n in lines if n in src_map)
+            if mask_directives(mask_comments_and_strings(text)).strip():
+                diagnostics.fail(f"[{attr.name}] goes just before '{fn.name}', so move what is "
+                                 f"between them", attr.location, TlangSyntaxError)
 
     @classmethod
     def _process_line(

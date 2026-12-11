@@ -8,7 +8,8 @@ import pytest
 
 from tlang.shader_source_line import source_text
 from tlang.compiler.shader_processor import ShaderProcessor
-from tlang.errors import TlangError
+from tlang.errors import TlangError, TlangSyntaxError
+from tlang.shader_stages import ShaderStage
 
 KERNEL = 'void k() {}\n'
 
@@ -98,3 +99,14 @@ def test_attributes_may_share_their_functions_line(source, names):
 def test_a_function_on_its_attributes_line_keeps_its_text():
     entry = ShaderProcessor('m', "[vertex] void one() {\n    int x = 1;\n}\n").funcs.items[0]
     assert '#line 1 "m"\nvoid one() {\n    int x = 1;\n}\n' in source_text(entry.line_body)
+
+
+@pytest.mark.parametrize('between', ['float x;', 'struct S { float a; };', '[buffer] float q[];'])
+def test_only_attributes_go_between_a_function_and_its_own(between):
+    with pytest.raises(TlangSyntaxError, match=r"demo:1: \[compute\] goes just before 'f'"):
+        ShaderProcessor('demo', f'[compute(8)]\n{between}\nvoid f() {{}}\n')
+
+
+def test_comments_directives_and_attributes_may_go_between():
+    source = '[compute(8)]\n// hi\n[glsl(\n  uniform float q;\n)]\n#define A 1\nvoid\nf() {}\n'
+    assert ShaderProcessor('demo', source).funcs.items[0].stage is ShaderStage.COMP
