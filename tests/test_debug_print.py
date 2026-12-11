@@ -386,6 +386,44 @@ def test_printf_dispatch_produces_exact_formatted_string(gl_ctx, debug_shader):
     assert lines == [f'dbg:{_MIXED_LINE}  ptc 0 depth 0.000000']
 
 
+@pytest.fixture
+def slow(gl_ctx, make_shader_dir):
+    # runs for long enough that Python gets ahead of the GPU
+    from tlang import ShaderManager
+
+    d = make_shader_dir({'m.tlang': '''
+[buffer] uint dst[];
+[shader('compute'), numthreads(64, 1, 1)]
+void slow() {
+    uint x = gl_GlobalInvocationID.x;
+    for (int i = 0; i < 100000; i++) x = x * 1664525u + 1013904223u;
+    dst[gl_GlobalInvocationID.x % 64u] = x;
+    if (gl_GlobalInvocationID.x < 12u) printf("done");
+}
+'''})
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=8)
+    dst = gl_ctx.buffer(reserve=256)
+    return sm.stdout, lambda: sm.m.slow.dispatch(4000, dst=dst)
+
+
+@pytest.mark.gl
+def test_drain_and_dropped_wait_for_the_gpu(slow):
+    stdout, run = slow
+    run()
+    assert stdout.drain(dedup=False) == ['m:8  done'] * 8
+    run()
+    assert stdout.dropped == 8
+
+
+@pytest.mark.gl
+def test_clear_waits_for_the_gpu(gl_ctx, slow):
+    stdout, run = slow
+    run()
+    stdout.clear()
+    gl_ctx.finish()
+    assert stdout.drain() == []
+
+
 @pytest.mark.gl
 def test_printf_single_uint_arg_multiple_invocations(gl_ctx, debug_shader):
     sm, shader = debug_shader

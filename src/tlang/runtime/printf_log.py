@@ -313,6 +313,7 @@ class PrintfLog:
         stale ready flag from before the clear can never be mistaken for a fresh record."""
         header = struct.pack('<II', 0, 0)
         ready_init = np.arange(self._capacity, dtype='<u4').tobytes()
+        self._wait_for_gpu()
         if self._buffer.is_pinned:
             self._buffer.mapping[0:HEADER_BYTES] = header
             self._buffer.mapping[HEADER_BYTES:HEADER_BYTES + len(ready_init)] = ready_init
@@ -320,6 +321,11 @@ class PrintfLog:
             self._buffer.write(header, offset=0)
             self._buffer.write(ready_init, offset=HEADER_BYTES)
         self._read_cursor = 0
+
+    def _wait_for_gpu(self) -> None:
+        self._ctx.memory_barrier()
+        self._buffer.fence()
+        self._buffer.wait()
 
     def _fetch(self, offset: int, size: int, *, use_mapping: bool) -> bytes:
         """Byte fetch, routed to avoid any GL call when `use_mapping` (the background
@@ -358,6 +364,7 @@ class PrintfLog:
         (see the module docstring) never has gaps, so "the next `capacity` slots are
         contiguous positions starting at the read cursor" always holds.
         """
+        if not use_mapping: self._wait_for_gpu()
         r = self._read_cursor
         ready_raw = self._fetch(HEADER_BYTES, self._capacity * 4, use_mapping=use_mapping)
         ready = np.frombuffer(ready_raw, dtype='<u4')
@@ -389,6 +396,7 @@ class PrintfLog:
 
     @property
     def dropped(self) -> int:
+        self._wait_for_gpu()
         _reserved, dropped = struct.unpack('<II', self._fetch(0, HEADER_BYTES, use_mapping=False))
         return int(dropped)
 
