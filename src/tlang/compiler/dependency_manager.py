@@ -2,7 +2,7 @@
 # @file          dependency_manager.py
 # @author        Priyangkar Ghosh
 # @created       2025-07-13
-# @description   Resolves module dependencies and renders Jinja-templated GLSL text.
+# @description   Orders each module's includes and fills in its `{{ CONSTANT }}`s.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -16,7 +16,6 @@ from tlang.errors import SourceLocation, TlangDependencyError
 from tlang.compiler.shader import Shader
 from tlang.compiler.shader_processor import ShaderProcessor
 
-# Jinja's own delimiters (block, variable, comment); text without any of them renders as itself, newlines normalized
 _DELIMITERS = ('{%', '{{', '{#')
 _NEWLINES = re.compile(r'(\r\n|\r|\n)')   # as jinja2.lexer.newline_re
 
@@ -45,9 +44,9 @@ class DependencyManager:
         self._include_lines: dict[str, dict[str, int | None]] = {}
         self.constants = constants
         self._env: Environment | None = None
-        self._resolved: dict[str, list[str]] = {}  # memoized resolve_dependencies() results, keyed by module name
+        self._resolved: dict[str, list[str]] = {}
         self._rendered: dict[str, tuple[str, str]] = {}  # module -> its text, and that rendered
-        self._templates: dict[str, Template] = {}  # compiled render() snippets, keyed by their text
+        self._templates: dict[str, Template] = {}
 
     def register(self, sp: ShaderProcessor) -> None:
         if sp.name in self.modules:
@@ -57,13 +56,13 @@ class DependencyManager:
         self._include_lines[sp.name] = sp.include_lines
 
     def build(self, name: str) -> str:
-        """One module's rendered text: its [include] closure, then its own module text."""
+        """A module's text after that of its includes."""
         return '\n'.join(self._render_module(dep) for dep in self.resolve_dependencies(name))
 
     def resolve_dependencies(self, name: str) -> list[str]:
-        """Return `name`'s full transitive dependency list (name included) in topological order.
+        """A module's includes, each after its own, and last the module.
 
-        Raises `TlangDependencyError` on a circular or missing dependency. Results are memoized per module name.
+        Raises `TlangDependencyError` on one that is missing or includes itself.
         """
         if (cached := self._resolved.get(name)) is not None: return cached
 
@@ -96,26 +95,17 @@ class DependencyManager:
             autoescape=False,
             trim_blocks=False,
             lstrip_blocks=False,
-            # render() runs per source line; stripping the trailing newline would merge lines and
-            # break line-anchored directives (e.g. #pragma, #define).
+            # without it, rendering a line would join it to the next
             keep_trailing_newline=True,
-            # An unknown {{ NAME }} raises immediately instead of rendering as the literal name.
             undefined=StrictUndefined,
         )
 
     def render(self, text: str, module: str, line: int | None = None) -> str:
-        """Render one snippet of GLSL text against the project constants, substituting `{{ NAME }}`.
-
-        Raises `TlangDependencyError` (naming `module`/`line`) instead of letting a
-        `jinja2.UndefinedError`/`TemplateSyntaxError` escape.
-
-        Note: raw GLSL is rendered directly through Jinja, so GLSL that itself contains `{{ }}`/`{% %}`
-        syntax (e.g. `mat2({{1.0, 0.0}, {0.0, 1.0}})`) will fail to parse here.
-        """
+        """`text` with its constants. GLSL with `{{` or `{%` of its own fails."""
         if self._env is None: self._create_environment()
         assert self._env is not None
 
-        # plain text (most source lines) renders as itself; Jinja would only normalize its newlines
+        # most lines have none, and Jinja is slow
         if not any(d in text for d in _DELIMITERS):
             return _NEWLINES.sub(self._env.newline_sequence, text)
         try:
