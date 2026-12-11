@@ -7,6 +7,7 @@
 
 import ctypes
 import difflib
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -97,7 +98,7 @@ class Artifact:
         '_texture_bindings', '_image_bindings', '_counter_bindings', '_ubo_bindings',
         '_bound_generation', '_bound_texture_generation', '_bound_image_generation',
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
-        '_mortal', '_death_seen', '_sourced', '_declarations', '_plan',
+        '_mortal', '_death_seen', '_sourced', '_declarations', '_plan', '_defaults', '_complete',
     )
 
     # for error messages
@@ -145,6 +146,9 @@ class Artifact:
         # bound buffers that may be freed
         self._mortal: dict[str, TempHandle] = {}
         self._death_seen = -1
+
+        self._defaults: frozenset[str] = frozenset()  # the uniforms that need no value
+        self._complete = False  # whether everything it uses was bound
 
         # found on first use
         self._declarations: dict[str, Declaration] | None = None
@@ -359,17 +363,15 @@ class Artifact:
 
     def _assert_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         # checks that everything it uses is bound, and binds again what others replaced
+        if not self._complete: self._check_complete(allow_unbound)
         if self._mortal and self._death_seen != death_epoch[0]: self._check_alive()
-        self._assert_ssbo_bindings(allow_unbound)
-        if self._texture_units: self._assert_texture_bindings(allow_unbound)
-        if self._image_units: self._assert_image_bindings(allow_unbound)
+        self._assert_ssbo_bindings()
+        if self._texture_bindings: self._assert_texture_bindings()
+        if self._image_bindings: self._assert_image_bindings()
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)
         if self._ubo_bindings: self._assert_ubo_bindings()
 
-    def _assert_ssbo_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
-        if len(self._ssbo_bindings) < len(self._bindings):
-            self._check_bound('buffer', self._bindings, self._ssbo_bindings, allow_unbound)
-
+    def _assert_ssbo_bindings(self) -> None:
         if self._bound_generation != BUFFERS.generation:
             self._write_ssbos(self._ssbo_bindings.values())
             self._bound_generation = BUFFERS.generation
@@ -390,23 +392,16 @@ class Artifact:
         finally:
             if wrote: shadow.gen = BUFFERS.bump()
 
-    def _assert_texture_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
-        if len(self._texture_bindings) < len(self._texture_units):
-            self._check_bound('texture', self._texture_units, self._texture_bindings, allow_unbound)
-
+    def _assert_texture_bindings(self) -> None:
         if self._bound_texture_generation != TEXTURES.generation:
-            # bumps first, in case binding fails halfway
-            if self._texture_bindings: TEXTURES.bump()
+            TEXTURES.bump()  # first, in case binding fails halfway
             for name, texture in self._texture_bindings.items():
                 use_texture(texture, self._texture_units[name])
             self._bound_texture_generation = TEXTURES.generation
 
-    def _assert_image_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
-        if len(self._image_bindings) < len(self._image_units):
-            self._check_bound('image', self._image_units, self._image_bindings, allow_unbound)
-
+    def _assert_image_bindings(self) -> None:
         if self._bound_image_generation != IMAGES.generation:
-            if self._image_bindings: IMAGES.bump()
+            IMAGES.bump()
             for name in self._image_bindings: self._write_image(name)
             self._bound_image_generation = IMAGES.generation
 
@@ -460,18 +455,27 @@ class Artifact:
             buffer.bind_to_uniform_block(index, offset=offset, size=size)
         self._bound_ubo_generation = generation
 
-    def _check_bound(
-        self, what: str, needed: Iterable[str], bound: Mapping[str, Any],
-        allow_unbound: frozenset[str] | set[str],
-    ) -> None:
-        missing = sorted(n for n in needed if n not in bound and n not in allow_unbound)
+    def _needs_value(self, uniform: str) -> bool:
+        # not `light` in `uniform Light light = ...`, whose members are `light.colour` and so on
+        return re.split(r'[.[]', uniform)[0] not in self._defaults
+
+    def _check_complete(self, allow_unbound: frozenset[str] | set[str]) -> None:
+        # counters are left to `_check_counters`
+        missing = []
+        for name, (kind, _) in self.resource_declarations.items():
+            if kind == COUNTER or (kind == UNIFORM and not self._needs_value(name)): continue
+            bound = {BUFFER: self._ssbo_bindings, SAMPLER: self._texture_bindings,
+                     IMAGE: self._image_bindings, UNIFORM_BLOCK: self._ubo_bindings,
+                     UNIFORM: self._uniform_cache}[kind]
+            if name not in bound: missing.append(name)
+        self._complete = not missing
+
+        missing = sorted(n for n in missing if n not in allow_unbound)
         if not missing: return
-        hint = ''
-        if what == 'buffer' and self._buffer_source is not None:
-            near = difflib.get_close_matches(missing[0], self._buffer_source, n=1)
-            hint = f". Its buffer source has '{near[0]}'" if near else ''
-        raise self._error(f"{self._RAN} with required {what}(s) never bound: "
-                          f"{', '.join(missing)} (bind them first{self._OPT_OUT}){hint}")
+        near = difflib.get_close_matches(missing[0], self._buffer_source or (), n=1)
+        hint = f". Its buffer source has '{near[0]}'" if near else ''
+        raise self._error(f"{self._RAN} with nothing bound for: {', '.join(missing)} "
+                          f"(bind them first{self._OPT_OUT}){hint}")
 
     def _check_alive(self) -> None:
         for name, handle in self._mortal.items():

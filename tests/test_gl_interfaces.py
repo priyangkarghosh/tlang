@@ -112,8 +112,7 @@ def test_buffer_and_uniforms_dispatch_a_real_compute_kernel(gl_ctx, make_shader_
     data = gl_ctx.buffer(struct.pack('f', 0.0))
     params = gl_ctx.buffer(struct.pack('f', 21.0) + b'\x00' * 12)
 
-    kernel.bind(Data=data)
-    params.bind_to_uniform_block(params_block.binding)
+    kernel.bind(Data=data, Params=params)
     kernel.dispatch(1, 1, 1)
 
     (result,) = struct.unpack('f', data.read())

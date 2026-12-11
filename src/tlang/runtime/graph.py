@@ -22,6 +22,7 @@ from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.kernel import Kernel, invalidate_bindings
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
+from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import (
     BUFFER, IMAGE, SAMPLER, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
 )
@@ -175,39 +176,26 @@ class _Usage:
         self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
         handles = {binding: handle for handle, binding in kernel.bindings.items()}
 
-        blocks = _resources(kernel.glo, GL.GL_SHADER_STORAGE_BLOCK, GL.GL_BUFFER_BINDING)
+        blocks = {b.index: b for b in map(kernel.mglo.__getitem__, kernel.mglo)
+                  if isinstance(b, mgl.StorageBlock)}
         # per block, each member's first byte and whether it is used
-        members: list[dict[str, list[int]]] = [{} for _ in blocks]
-        variables = _resources(kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
-                               GL.GL_REFERENCED_BY_COMPUTE_SHADER)
+        members: dict[int, dict[str, list[int]]] = {index: {} for index in blocks}
+        variables = program_resources(
+            kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
+            GL.GL_REFERENCED_BY_COMPUTE_SHADER)
         for name, index, offset, used in variables:
-            member = name.removeprefix(blocks[index][0] + '.').split('.')[0].split('[')[0]
+            member = name.removeprefix(blocks[index].name + '.').split('.')[0].split('[')[0]
             held = members[index].setdefault(member, [offset, 0])
             held[0], held[1] = min(held[0], offset), held[1] | used
-        for (block, binding), held in zip(blocks, members):
-            if (handle := handles.get(binding)) is None: continue
+        for index, held in members.items():
+            if (handle := handles.get(blocks[index].binding)) is None: continue
             starts = sorted(lo for lo, _ in held.values())
             self.blocks[handle] = [
                 # a member the scan didn't find counts as written
                 (lo, next((s for s in starts if s > lo), inf),
-                 writes.get(block, {}).get(member, True))
+                 writes.get(blocks[index].name, {}).get(member, True))
                 for member, (lo, used) in held.items() if used
             ]
-
-
-def _resources(program: int, interface: int, *props: int) -> list[tuple[Any, ...]]:
-    """The name and properties of each resource in a program's interface."""
-    count, length, out = _I(), _I(), []
-    wanted = (_U * len(props))(*props)
-    GL.glGetProgramInterfaceiv(program, interface, GL.GL_ACTIVE_RESOURCES, count)
-    GL.glGetProgramInterfaceiv(program, interface, GL.GL_MAX_NAME_LENGTH, length)
-    for i in range(count.value):
-        name, values = ctypes.create_string_buffer(length.value + 1), (_I * len(props))()
-        GL.glGetProgramResourceName(program, interface, i, length.value + 1, None, name)
-        GL.glGetProgramResourceiv(
-            program, interface, i, len(props), wanted, len(props), None, values)
-        out.append((name.value.decode(), *values))
-    return out
 
 
 def _usage(kernel: Kernel) -> _Usage:
@@ -466,6 +454,15 @@ class Graph:
             name: [(k, k._plan[name][1]) for k in used if k._plan.get(name, ('',))[0] == UNIFORM]
             for name in names
         }
+
+        for p in dispatches:
+            for name, (kind, _) in p.kernel.resource_declarations.items():
+                if kind != UNIFORM or name in names or name in p.uniforms: continue
+                if not p.kernel._needs_value(name): continue
+                raise TlangBindingError(
+                    f"kernel '{p.kernel.name}' needs the uniform '{name}', which neither its "
+                    f"dispatch in the graph, graph.bind() nor launch() gives",
+                    SourceLocation(module=p.kernel.name))
 
         # a uniform one pass leaves out would keep another's value
         for k in used:

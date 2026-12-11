@@ -39,6 +39,7 @@ from .runtime.artifact import Bound
 from .runtime.kernel import Kernel, invalidate_bindings
 from .runtime.graph import Graph, alias
 from .runtime.pipeline import Pipeline
+from .runtime.buffer_layout import BufferLayout
 from .runtime.buffer_pool import BufferPool, BufferPoolMetrics, TempHandle, clear_buffer
 from .runtime.pinned_buffer import PinnedBuffer, PinnedBufferFallback, buffer_storage_supported
 from .runtime.printf_log import PrintfStream
@@ -74,6 +75,7 @@ __all__ = [
     "Graph",
     "alias",
     "Pipeline",
+    "BufferLayout",
     "BufferPool",
     "BufferPoolMetrics",
     "TempHandle",

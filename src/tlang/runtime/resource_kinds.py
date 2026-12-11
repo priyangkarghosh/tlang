@@ -65,9 +65,14 @@ def _gl_type_names() -> dict[int, str]:
 _GLSL_TYPE = _gl_type_names()
 
 
+def type_name(gl_type: int) -> str:
+    """A GL type as GLSL writes it."""
+    return _GLSL_TYPE.get(gl_type, f'GL type 0x{gl_type:04x}')
+
+
 def glsl_type(uniform: Uniform) -> str:
     """The uniform's type as GLSL writes it, such as 'float[4]'."""
-    name = _GLSL_TYPE.get(uniform.gl_type, f'GL type 0x{uniform.gl_type:04x}')
+    name = type_name(uniform.gl_type)
     return f'{name}[{uniform.array_length}]' if uniform.array_length > 1 else name
 
 
