@@ -12,9 +12,12 @@
 #                live driver).
 # -------------------------------------------------------------
 
+import struct
+
 import pytest
 
-from tlang.shader_utils import EXTENSION_GROUPS
+from tlang.errors import TlangAttributeError
+from tlang.shader_utils import EXTENSION_GROUPS, subgroup_extensions
 from tlang.compiler.shader_processor import ShaderProcessor
 
 
@@ -52,6 +55,45 @@ def test_unknown_token_passes_through_unmapped():
     extension name rather than silently dropped."""
     proc = ShaderProcessor('m', "[extend(GL_SOME_MADE_UP_EXTENSION)]\n")
     assert proc.ext == {'GL_SOME_MADE_UP_EXTENSION : enable'}
+
+
+def test_a_name_that_is_neither_is_an_error():
+    with pytest.raises(TlangAttributeError, match="m:2: .*'int46' is neither.*Did you mean 'int64'"):
+        ShaderProcessor('m', "\n[extend(int46)]\n")
+
+
+@pytest.mark.parametrize('code, extensions', [
+    ('subgroupAdd(x) + subgroupExclusiveMax(y);', ['arithmetic']),
+    ('if (subgroupElect()) x = gl_SubgroupID;', ['basic']),
+    ('subgroupAll(x); subgroupAllEqual(y);', ['vote']),
+    ('subgroupBallotBitCount(subgroupBallot(x)); gl_SubgroupLtMask;', ['ballot']),
+    ('subgroupShuffle(x, y); subgroupShuffleUp(x, 1u);', ['shuffle', 'shuffle_relative']),
+    ('subgroupClusteredAdd(x, 4u); subgroupQuadSwapDiagonal(x);', ['clustered', 'quad']),
+    ('subgroupTotals[i] = x; mySubgroupAdd(y);', []),
+])
+def test_subgroup_functions_need_their_extensions(code, extensions):
+    assert subgroup_extensions(code) == [f'GL_KHR_shader_subgroup_{name}' for name in extensions]
+
+
+SUBGROUP_SRC = """\
+layout(std430) buffer Out { uint total; uint plain; };
+
+[compute(32)]
+void cs_subgroup() { uint n = subgroupAdd(1u); if (subgroupElect()) atomicAdd(total, n); }
+
+[compute]
+void cs_plain() { plain = 1u; }
+"""
+
+
+@pytest.mark.gl
+def test_a_kernel_with_subgroup_functions_builds(gl_ctx, build_manager, make_shader_dir):
+    if 'GL_KHR_shader_subgroup' not in gl_ctx.extensions: pytest.skip('no subgroups')
+    sm = build_manager(make_shader_dir({'m.tlang': SUBGROUP_SRC}), keep_sources=True)
+    assert '#extension' not in sm['m'].sources['cs_plain']
+    out = gl_ctx.buffer(bytes(8))
+    sm.m.cs_subgroup.dispatch(1, Out=out)
+    assert struct.unpack('2I', out.read()) == (32, 0)
 
 
 # ---------------------------------------------------------------------------

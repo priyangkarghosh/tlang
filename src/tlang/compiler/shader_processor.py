@@ -186,6 +186,9 @@ class ShaderProcessor:
 
                 case 'extend':
                     for name in attr.args:
+                        if name not in EXTENSION_GROUPS and not name.startswith('GL_'):
+                            problems.append(f"{attr.location}: [extend]: '{name}' is neither a GL_ extension nor one "
+                                            f"of {', '.join(EXTENSION_GROUPS)}.{_did_you_mean(name, list(EXTENSION_GROUPS))}")
                         self.ext.update(f'{ext} : enable' for ext in EXTENSION_GROUPS.get(name, [name]))
 
         self._warn_orphan_stage_functions(referenced)

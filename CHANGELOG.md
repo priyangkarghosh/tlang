@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A function's stage is an attribute of its own, with the stage's settings: `[compute(16, 16)]`, `[vertex]`,
   `[fragment(early_tests=true)]`, `[geometry(in='points')]`, `[tess_control(vertices=3)]` and `[tess_eval]`.
   `[program(...)]` takes the same names. A size that `[compute]` isn't given is 1.
+- A kernel that calls subgroup functions needs no `[extend]` for them. The groups `subgroup` and `subgroup_all`
+  are gone.
 - `[in(VertexOut)]` and `[out(VertexOut)]` are `[uses(VertexOut, dir='in')]` and `[uses(VertexOut, dir='out')]`.
 
 ### Removed

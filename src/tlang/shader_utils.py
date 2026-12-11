@@ -2,7 +2,7 @@
 # @file          shader_utils.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-10
-# @description   Extension groups, GLSL's functions, and blanking a text's comments and strings.
+# @description   GLSL's extensions and functions, and blanking a text's comments and strings.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -50,23 +50,26 @@ EXTENSION_GROUPS: dict[str, list[str]] = {
         'GL_NV_shader_atomic_int64',
         'GL_NV_gpu_shader5',
     ],
-    'subgroup': [
-        'GL_KHR_shader_subgroup_basic',
-        'GL_KHR_shader_subgroup_vote',
-        'GL_KHR_shader_subgroup_ballot',
-        'GL_KHR_shader_subgroup_arithmetic',
-    ],
-    'subgroup_all': [
-        'GL_KHR_shader_subgroup_basic',
-        'GL_KHR_shader_subgroup_vote',
-        'GL_KHR_shader_subgroup_ballot',
-        'GL_KHR_shader_subgroup_arithmetic',
-        'GL_KHR_shader_subgroup_shuffle',
-        'GL_KHR_shader_subgroup_shuffle_relative',
-        'GL_KHR_shader_subgroup_clustered',
-        'GL_KHR_shader_subgroup_quad',
-    ],
 }
+
+_SUBGROUP_EXTENSIONS = {
+    f'GL_KHR_shader_subgroup_{name}': re.compile(rf'\b(?:{names})\b') for name, names in {
+        'basic': r'subgroup(?:Elect|(?:Memory)?Barrier\w*)|gl_(?:NumSubgroups|Subgroup(?:ID|Size|InvocationID))',
+        'vote': 'subgroup(?:All|Any|AllEqual)',
+        'ballot': r'subgroup(?:Broadcast(?:First)?|(?:Inverse)?Ballot\w*)|gl_Subgroup\w\wMask',
+        'arithmetic': 'subgroup(?:Inclusive|Exclusive)?(?:Add|Mul|Min|Max|And|Or|Xor)',
+        'shuffle': 'subgroupShuffle(?:Xor)?',
+        'shuffle_relative': 'subgroupShuffle(?:Up|Down)',
+        'clustered': r'subgroupClustered\w+',
+        'quad': r'subgroupQuad\w+',
+    }.items()
+}
+
+
+def subgroup_extensions(src: str) -> list[str]:
+    """The extensions that the subgroup functions and variables in `src` need."""
+    return [ext for ext, names in _SUBGROUP_EXTENSIONS.items() if 'ubgroup' in src and names.search(src)]
+
 
 GLSL_FUNCTIONS = frozenset('''
     abs acos acosh all allInvocations allInvocationsEqual any anyInvocation asin asinh atan atanh

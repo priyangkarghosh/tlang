@@ -418,9 +418,13 @@ a dead end:
 | group | expands to |
 |---|---|
 | `int64` | `GL_ARB_gpu_shader_int64`, `GL_EXT_shader_atomic_int64`, `GL_KHR_shader_atomic_int64`, `GL_NV_shader_atomic_int64`, `GL_NV_gpu_shader5` |
-| `subgroup` | `GL_KHR_shader_subgroup_basic`, `GL_KHR_shader_subgroup_vote`, `GL_KHR_shader_subgroup_ballot`, `GL_KHR_shader_subgroup_arithmetic` |
-| `subgroup_all` | `GL_KHR_shader_subgroup_basic`, `GL_KHR_shader_subgroup_vote`, `GL_KHR_shader_subgroup_ballot`, `GL_KHR_shader_subgroup_arithmetic`, `GL_KHR_shader_subgroup_shuffle`, `GL_KHR_shader_subgroup_shuffle_relative`, `GL_KHR_shader_subgroup_clustered`, `GL_KHR_shader_subgroup_quad` |
 | `vulkan_glsl` | `GL_KHR_vulkan_glsl` |
+
+The subgroup extensions need no `[extend]`: tlang enables the ones that the functions and variables a kernel names
+need, such as `GL_KHR_shader_subgroup_arithmetic` for `subgroupAdd`. Any other name is an error:
+```
+demo:1: [extend]: 'int46' is neither a GL_ extension nor one of vulkan_glsl, int64. Did you mean 'int64'?
+```
 
 **`GL_NV_gpu_shader5` is in the `int64` group deliberately, and is load-bearing.** On
 NVIDIA the 64-bit atomic *builtin overloads* are gated behind it — NV's int64 **type**

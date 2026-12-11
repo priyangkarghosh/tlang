@@ -28,6 +28,7 @@ from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, Interf
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
 from tlang.shader_source_line import source_text
 from tlang.shader_stages import ShaderStage
+from tlang.shader_utils import subgroup_extensions
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +176,8 @@ class Planner:
         src = remove_dead_opaque(src)
 
         src, needed = rewrite_texels(src, name)
-        extensions = ''.join(f'#extension {ext}\n' for ext in sorted(self._process.ext))
+        wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
+        extensions = ''.join(f'#extension {ext}\n' for ext in sorted(wanted))
         return f'#version {self._options.version}\n{extensions}{needed}{src}'
 
 
