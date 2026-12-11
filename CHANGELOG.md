@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Sampler arrays (`uniform sampler2D maps[4];`) get a texture unit per element, and take a tuple or list of
+  that many textures in `bind()` and `bind_texture()`.
 - `ShaderManager(dir=...)` takes a list of folders as well as one. Module names stay relative to their own
   folder, includes reach across folders, and a module name found in two folders raises.
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass

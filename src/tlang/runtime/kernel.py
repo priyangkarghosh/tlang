@@ -10,7 +10,7 @@ import ctypes
 import difflib
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from moderngl import (
     ATOMIC_COUNTER_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
@@ -28,7 +28,8 @@ from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import death_epoch, forget_all, is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.resource_kinds import (
-    BUFFER, COUNTER, IMAGE, SAMPLER, UNIFORM, Declaration, declarations, fits, mismatch_error, route,
+    BUFFER, COUNTER, IMAGE, SAMPLER, UNIFORM, Declaration, declarations, fits, fits_declared, mismatch_error,
+    route, use_texture,
 )
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 
@@ -648,7 +649,7 @@ class Kernel:
                     rec = self._counter_bindings.get(name)
                     if rec is not None and rec[0] is value and rec[1] == 0: continue
                     group = others
-                if not fits(kind, value):
+                if not fits_declared(decls[name], value):
                     raise mismatch_error('Kernel', self._name, name, decls[name], value)
                 group.append((name, value, uniform) if group is uniforms else (name, value))
 
@@ -711,11 +712,11 @@ class Kernel:
             self._ubo_cache[block_name] = binding = block.binding
         buffer.bind_to_uniform_block(binding, offset=offset, size=size)
 
-    def bind_textures(self, **textures: Texture) -> None:
+    def bind_textures(self, **textures: Texture | Sequence[Texture]) -> None:
         loc = self.bind_texture
         for k, v in textures.items(): loc(k, v)
 
-    def bind_texture(self, name: str, texture: Texture) -> None:
+    def bind_texture(self, name: str, texture: Texture | Sequence[Texture]) -> None:
         """Record that `name` should be bound to `texture`'s texture unit on this kernel. Like
         `bind_ssbo`, this does NOT touch GL's (also process-global) texture-unit table
         immediately -- the actual `Texture.use(unit)` call is deferred to the next
@@ -723,6 +724,8 @@ class Kernel:
         recorded texture set right before running. See `bind_ssbo`'s docstring for why deferring
         matters: an immediate bind here could otherwise be silently overwritten by an unrelated
         kernel's dispatch before this one ever runs.
+
+        A sampler array takes a sequence of textures, one per element.
 
         `name` is validated immediately against `self.texture_units` -- a name this artifact
         does not declare at all is a typo, and raises `TlangBindingError` right here.
@@ -1019,7 +1022,7 @@ class Kernel:
             return  # nothing else has touched the global texture-unit table since our last assert
 
         for name, texture in self._texture_bindings.items():
-            texture.use(self._texture_units[name])
+            use_texture(texture, self._texture_units[name])
 
         generation = bump_texture_table_generation() if self._texture_bindings else _texture_table_generation
         self._bound_texture_generation = generation

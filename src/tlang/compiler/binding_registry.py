@@ -15,7 +15,7 @@ from typing import Any
 from moderngl import ComputeShader, Context, Program, StorageBlock, Uniform, UniformBlock
 from OpenGL.GL import (
     GL_ACTIVE_RESOURCES, GL_ATOMIC_COUNTER_BUFFER, GL_BUFFER_BINDING,
-    glGetProgramInterfaceiv, glGetProgramResourceiv, glProgramUniform1i,
+    glGetProgramInterfaceiv, glGetProgramResourceiv, glProgramUniform1iv,
 )
 import regex as re
 
@@ -514,14 +514,36 @@ class BindingRegistry():
         unbound-at-dispatch check fire on artifacts that never had a bug, which trains people
         to suppress it. The driver's own reflection is authoritative here, so the narrow set
         is free.
+
+        An array takes a unit per element, in a row from its canon's. Only the linked program knows how
+        long it is, so that is found here too: an array keeps its canon's unit if those after it are free,
+        else it moves to the first run that is.
         """
-        for canon in (texture_canon, image_canon):
+        for kind, canon in (('texture', texture_canon), ('image', image_canon)):
             reflected = {n: u for n in list(canon) if isinstance(u := linked.get(n, None), Uniform)}
             for name in [n for n in canon if n not in reflected]: del canon[name]
+
+            lengths = {n: getattr(u, 'array_length', 1) for n, u in reflected.items()}
+            taken = set(canon.values())
+            for name in sorted(n for n in canon if lengths[n] > 1):
+                taken.remove(canon[name])
+                max_pool, pool_source = BindingRegistry._max_pool(linked.ctx, kind)
+                for first in (canon[name], *range(max_pool)):
+                    run = range(first, first + lengths[name])
+                    if run.stop <= max_pool and taken.isdisjoint(run): break
+                else:
+                    raise TlangBindingError(
+                        f"out of {BLOCK_NOUN[kind]} units for the {lengths[name]} of '{name}' "
+                        f"(unit ceiling {max_pool}, from {pool_source})"
+                    )
+                canon[name] = first
+                taken.update(run)
+
             for name, unit in canon.items():
                 # not through moderngl: its `Uniform.value` ignores the image types it doesn't know
                 # (integer images, image arrays), which then all stay at unit 0
-                gl_raw.call(glProgramUniform1i, linked.glo, reflected[name].location, unit)
+                units = (ctypes.c_int * lengths[name])(*range(unit, unit + lengths[name]))
+                gl_raw.call(glProgramUniform1iv, linked.glo, reflected[name].location, lengths[name], units)
 
     @staticmethod
     def _allocate_counter_canon(

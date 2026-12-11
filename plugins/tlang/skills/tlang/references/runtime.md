@@ -296,7 +296,7 @@ the strict method for its kind, and every name it doesn't use is ignored:
 | name is this artifact's... | routed to | value |
 |---|---|---|
 | SSBO block (`kernel.bindings`) | `bind_ssbo` | `Buffer` or `(buffer, offset, size)` |
-| sampler (`kernel.texture_units`) | `bind_texture` | `Texture` |
+| sampler (`kernel.texture_units`) | `bind_texture` | `Texture`, or for a sampler array a tuple of one per element |
 | image (`kernel.image_units`) | `bind_image` | `Texture` or `(texture, read, write, level, format)` |
 | atomic counter (`kernel.atomic_counters`) | `bind_counter` | `Buffer` or `(buffer, offset)` |
 | plain uniform the linked program still has | `set_uniform` | the value |

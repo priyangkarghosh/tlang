@@ -136,10 +136,10 @@ class _FakeLinked:
 def test_assign_opaque_units_sets_the_program_uniform(monkeypatch):
     calls = []
     monkeypatch.setattr(br, 'Uniform', _FakeUniform)
-    monkeypatch.setattr(br.gl_raw, 'call', lambda fn, *args: calls.append((fn, *args)))
+    monkeypatch.setattr(br.gl_raw, 'call', lambda fn, *args: calls.append((fn, *args[:-1], *args[-1])))
     linked = _FakeLinked({'tex': _FakeUniform()})
     BindingRegistry.assign_opaque_units(linked, {'tex': 3}, {})
-    assert calls == [(br.glProgramUniform1i, 7, 5, 3)]
+    assert calls == [(br.glProgramUniform1iv, 7, 5, 1, 3)]
 
 
 def test_assign_opaque_units_skips_a_name_reflection_cannot_find(monkeypatch):
@@ -470,3 +470,72 @@ def test_image_arrays_get_their_own_units(gl_ctx, make_shader_dir):
     assert struct.unpack('8f', b.read()) == (2.0,) * 8
     a.release()
     b.release()
+
+
+SAMPLER_ARRAY_SRC = '''\
+uniform sampler2D first;
+uniform sampler2D maps[3];
+uniform sampler2D other;
+layout(std430) buffer Result { uint got[5]; };
+
+uint red(vec4 c) { return uint(c.r * 255.0 + 0.5); }
+
+[shader('compute')]
+[numthreads(1, 1, 1)]
+[link('red')]
+void cs_array() {
+    got[0] = red(texelFetch(first, ivec2(0), 0));
+    for (int i = 0; i < 3; i++) got[1 + i] = red(texelFetch(maps[i], ivec2(0), 0));
+    got[4] = red(texelFetch(other, ivec2(0), 0));
+}
+'''
+
+
+@pytest.mark.gl
+def test_sampler_array_takes_a_texture_per_element(gl_ctx, make_shader_dir):
+    """The array sits between two samplers by name, so its elements must not land on theirs."""
+    kernel = _build(gl_ctx, make_shader_dir, 'arrtex', SAMPLER_ARRAY_SRC).get_kernel('cs_array')
+    textures = [gl_ctx.texture((1, 1), 4, data=bytes([10 * (i + 1), 0, 0, 255])) for i in range(6)]
+    first, a, b, c, other, spare = textures
+    result = gl_ctx.buffer(reserve=20)
+
+    units = kernel.texture_units
+    array_units = set(range(units['maps'], units['maps'] + 3))
+    assert array_units.isdisjoint({units['first'], units['other']})
+
+    kernel.bind(first=first, maps=(a, b, c), other=other, Result=result)
+    kernel.dispatch(1)
+    assert struct.unpack('5I', result.read()) == (10, 20, 30, 40, 50)
+
+    # another kind of sequence, over the recorded one
+    kernel.bind(maps=[c, spare, a])
+    kernel.dispatch(1)
+    assert struct.unpack('5I', result.read()) == (10, 40, 60, 20, 50)
+    for tex in textures: tex.release()
+    result.release()
+
+
+@pytest.mark.gl
+def test_sampler_array_of_the_wrong_length_raises(gl_ctx, make_shader_dir):
+    kernel = _build(gl_ctx, make_shader_dir, 'arrtex', SAMPLER_ARRAY_SRC).get_kernel('cs_array')
+    tex = gl_ctx.texture((1, 1), 4)
+    for value in (tex, (tex, tex), (tex,) * 4, (tex, tex, 1)):
+        with pytest.raises(TlangBindingError, match='maps'):
+            kernel.bind(maps=value, Result=gl_ctx.buffer(reserve=20))
+    tex.release()
+
+
+@pytest.mark.gl
+def test_pipeline_sampler_array(gl_ctx, make_shader_dir):
+    src = RASTER_SRC.replace('sampler2D tex;', 'sampler2D tex[2];').replace('texture(tex, uv)', 'texture(tex[1], uv)')
+    pipeline = _build(gl_ctx, make_shader_dir, 'draw', src).get_pipeline('draw')
+    vbo = gl_ctx.buffer(struct.pack('8f', -1, -1, 1, -1, -1, 1, 1, 1))
+    vao = gl_ctx.vertex_array(pipeline.mglo, [(vbo, '2f', 'vert')])
+    a, b = (gl_ctx.texture((1, 1), 4, data=bytes([v, 0, 0, 255])) for v in (50, 60))
+    fbo = gl_ctx.framebuffer(color_attachments=[gl_ctx.texture((1, 1), 4)])
+    fbo.use()
+
+    pipeline.bind(tex=(a, b))
+    pipeline.render(vao, moderngl.TRIANGLE_STRIP)
+    assert list(fbo.color_attachments[0].read()) == [60, 0, 0, 255]
+    for held in (vbo, vao, a, b, fbo): held.release()

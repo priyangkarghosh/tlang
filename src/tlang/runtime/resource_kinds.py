@@ -105,6 +105,23 @@ def fits(kind: str, value: Any) -> bool:
     return verdict
 
 
+def fits_declared(decl: Declaration, value: Any) -> bool:
+    """`fits`, given the whole declaration: a sampler array takes a texture per element."""
+    kind, glsl = decl
+    if kind != SAMPLER or not glsl.endswith(']'): return fits(kind, value)
+    return (
+        isinstance(value, (tuple, list)) and len(value) == int(glsl[glsl.index('[') + 1:-1])
+        and all(isinstance(v, TEXTURE_TYPES) for v in value)
+    )
+
+
+def use_texture(value: Any, unit: int) -> None:
+    """Bind a sampler's texture to its unit, or a sampler array's to their units from `unit` on."""
+    if isinstance(value, (tuple, list)):
+        for i, texture in enumerate(value): texture.use(unit + i)
+    else: value.use(unit)
+
+
 def _fits(kind: str, value: Any) -> bool:
     head = value[0] if isinstance(value, tuple) and value else value
     if kind in (BUFFER, COUNTER): return _is_buffer(head)
@@ -153,5 +170,5 @@ def route(target: Any, name: str, kind: str, value: Any) -> None:
 
 __all__ = [
     'BUFFER', 'SAMPLER', 'IMAGE', 'COUNTER', 'UNIFORM', 'Declaration', 'TEXTURE_TYPES',
-    'declarations', 'describe', 'fits', 'glsl_type', 'mismatch_error', 'route',
+    'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type', 'mismatch_error', 'route', 'use_texture',
 ]
