@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from moderngl import Buffer, Context
+from tlang.compiler.declarations import normalize_declarations
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.errors import (
     SourceLocation, TlangAttributeError, TlangBindingError, TlangBuildError, TlangCompileError,
@@ -312,7 +313,7 @@ class ShaderManager:
                 if at_fault not in self._failures: self._fail_module(at_fault, e, 'substituting constants')
         self._drop_blocked(dm, processors)
         commons = {name: text for name, text in commons.items() if name in processors}
-        usage = BindingRegistry.compute_usage(commons)
+        usage = BindingRegistry.compute_usage({name: normalize_declarations(text) for name, text in commons.items()})
         pref_rank = BindingRegistry.preference_rank(usage)
 
         # all are tried before any raises
