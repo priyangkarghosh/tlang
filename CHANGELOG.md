@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - tlang needs Python 3.13.
 - `bitarray` is no longer a dependency.
+- A cold build compiles every shader at once, on the driver's threads.
 - Entry points get the private functions they call, so `[link(...)]` is no longer needed. One named
   like a GLSL function gives a warning.
 

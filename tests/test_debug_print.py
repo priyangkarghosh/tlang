@@ -141,12 +141,12 @@ def test_unterminated_string_fails_the_build():
 
 # ---------------------------------------------------------------------------
 # GL-free: call-site (module, line) resolution -- against a `#line`-annotated unit the way
-# `Shader._build` actually hands text to `rewrite_printf_calls` (see `Shader.build_map`).
+# `Planner` hands text to `rewrite_printf_calls` (see `source_text`).
 # ---------------------------------------------------------------------------
 
 
 def test_callsite_resolves_module_and_line_from_line_directives():
-    # Mirrors what Shader.build_map emits: one #line directive, then contiguous original
+    # Mirrors what source_text emits: one #line directive, then contiguous original
     # lines -- the function itself starts at original line 5.
     src = (
         '#line 5 "physics.dynamics"\n'
@@ -439,7 +439,7 @@ def test_two_threads_polling_get_each_record_once(gl_ctx, debug_shader, monkeypa
     shader.get_kernel('cs_printf_single').dispatch(8, OutB=gl_ctx.buffer(reserve=32))
     gl_ctx.finish()
 
-    fetch, log, polled = PrintfLog._fetch, sm._printf_log, []
+    fetch, log, polled = PrintfLog._fetch, sm._options.printf_log, []
     monkeypatch.setattr(PrintfLog, '_fetch', lambda *a, **kw: (time.sleep(0.05), fetch(*a, **kw))[1])
     threads = [threading.Thread(target=lambda: polled.extend(log.poll(use_mapping=True))) for _ in range(2)]
     for t in threads: t.start()

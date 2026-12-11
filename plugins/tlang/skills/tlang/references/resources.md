@@ -180,7 +180,7 @@ declaration error.
 void cs_main() { ... }
 ```
 
-`[extern]`'s `const` lands in the module text, which `Shader._build` always assembles ahead of
+`[extern]`'s `const` lands in the module text, which `Planner` always assembles ahead of
 every function's `FUNC_CONFIG` (where `[numthreads(...)]`'s `layout(local_size_x = ...)` lands) --
 so GLSL's declare-before-use rule is satisfied regardless of where in the file `[extern]` is
 written relative to the function that uses it.

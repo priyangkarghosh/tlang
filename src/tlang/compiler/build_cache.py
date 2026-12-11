@@ -6,7 +6,6 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import contextvars
 import hashlib
 import json
 import logging
@@ -30,7 +29,7 @@ from typing import Any, Iterator, Mapping
 logger = logging.getLogger(__name__)
 
 # bump when a record's layout or meaning changes
-FORMAT = 3
+FORMAT = 4
 
 ENV_DISABLE = 'TLANG_CACHE'
 ENV_DIR = 'TLANG_CACHE_DIR'
@@ -56,7 +55,7 @@ class LogLine:
 @dataclass
 class TreeRecord:
     """What a build made, but for its GL objects. A hit logs `log` again."""
-    shaders: dict[str, 'ShaderRecord']
+    shaders: dict[str, 'ShaderPlan']
     printf_formats: list[str]
     printf_callsites: list['PrintfCallSite']
     log: list[LogLine] = field(default_factory=list)
@@ -76,12 +75,13 @@ _hint_table: dict[type, dict[str, Any]] = {}
 def _classes() -> dict[str, type]:
     global _class_table
     if _class_table is None:
-        from tlang.compiler.shader import KernelPlan, ProgramPlan, ShaderRecord
+        from tlang.compiler.binding_registry import Bindings
+        from tlang.compiler.plan import ArtifactPlan, ShaderPlan
         from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind, InterfaceMember
         from tlang.runtime.printf_log import PrintfCallSite
         from tlang.shader_stages import ShaderStage
         _class_table = {c.__name__: c for c in (
-            TreeRecord, LogLine, ShaderRecord, KernelPlan, ProgramPlan, InterfaceDecl, InterfaceMember,
+            TreeRecord, LogLine, ShaderPlan, ArtifactPlan, Bindings, InterfaceDecl, InterfaceMember,
             ExternConst, PrintfCallSite, InterfaceKind, ShaderStage,
         )}
     return _class_table
@@ -353,19 +353,8 @@ class BuildCache:
         BuildCache._memo.clear()
 
 
-# set while linking, whose warnings a hit repeats by itself
-_linking: contextvars.ContextVar[bool] = contextvars.ContextVar('tlang_linking', default=False)
-
-
-@contextmanager
-def link_step() -> Iterator[None]:
-    token = _linking.set(True)
-    try: yield
-    finally: _linking.reset(token)
-
-
 class LogCapture(logging.Handler):
-    """Keeps the warnings of a build, for a hit to log again."""
+    """Keeps the warnings of planning a tree, for a hit to log again."""
 
     def __init__(self) -> None:
         super().__init__(logging.WARNING)
@@ -376,8 +365,7 @@ class LogCapture(logging.Handler):
         self._unhandled = False
 
     def emit(self, record: logging.LogRecord) -> None:
-        if not _linking.get():
-            self.lines.append(LogLine(record.name, record.levelno, record.getMessage()))
+        self.lines.append(LogLine(record.name, record.levelno, record.getMessage()))
         if self._forward_from is not None and record.levelno >= self._forward_from:
             for handler in self._others:
                 if record.levelno >= handler.level: handler.handle(record)

@@ -271,15 +271,20 @@ def test_a_unit_between_a_kernels_keeps_its_texture(gl_ctx, make_shader_dir, bui
 layout(binding = 0) uniform usampler2D a;
 layout(binding = 1) uniform usampler2D b;
 layout(binding = 3) uniform usampler2D c;
+layout(binding = 4) uniform usampler2D d;
+layout(binding = 5) uniform usampler2D e;
 [shader('compute'), numthreads(1, 1, 1)]
-void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, p, 0).x + texelFetch(c, p, 0).x; }
+void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, p, 0).x + texelFetch(c, p, 0).x
+             + texelFetch(d, p, 0).x + texelFetch(e, p, 0).x; }
 """}), version='460 core')
     mine, g = tex(), Graph(gl_ctx)
-    g.dispatch(sm.c.put, dst=buf(), a=tex(), b=tex(), c=tex())
+    g.dispatch(sm.c.put, dst=buf(), a=tex(), b=tex(), c=tex(), d=tex(), e=tex())
     mine.use(2)
     g.launch()
     GL.glActiveTexture(GL.GL_TEXTURE2)
     assert GL.glGetIntegerv(GL.GL_TEXTURE_BINDING_2D) == mine.glo
+    textures = [args for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glBindTextures')]
+    assert [args[:2] for args in textures] == [(3, 3)]  # the rest in one go
 
 
 def test_swap_takes_turns(gl_ctx, k, buf):

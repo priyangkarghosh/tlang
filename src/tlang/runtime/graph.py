@@ -63,6 +63,7 @@ _viewed: dict[int, int] = {}
 
 def alias(texture: Any, view: Any) -> None:
     """Tells graphs that `view` is a `glTextureView` of `texture`."""
+    _asked.cache_clear()
     _viewed[view.glo] = _shown(texture.glo)
 
 
@@ -78,7 +79,9 @@ def _first_level(texture: Any) -> int:
     return 0 if _shown(glo) == glo else _asked(glo, GL.GL_TEXTURE_VIEW_MIN_LEVEL)
 
 
+@cache
 def _asked(texture: int, what: int) -> int:
+    # the cache is cleared whenever a name may be another texture's
     value = _I()
     if GL.glIsTexture(texture): GL.glGetTextureParameteriv(texture, what, value)
     return value.value
@@ -190,7 +193,8 @@ class _Usage:
             starts = sorted(lo for lo, _ in held.values())
             self.blocks[handle] = [
                 # a member the scan didn't find counts as written
-                (lo, next((s for s in starts if s > lo), inf), writes.get(block, {}).get(member, True))
+                (lo, next((s for s in starts if s > lo), inf),
+                 writes.get(block, {}).get(member, True))
                 for member, (lo, used) in held.items() if used
             ]
 
@@ -248,7 +252,8 @@ class Graph:
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer used
-        self._sizes: list[tuple[mgl.Buffer, int]] = []
+        self._sized: list[mgl.Buffer] = []
+        self._sizes: list[int] = []
         self._changed()
 
     def _changed(self) -> None:
@@ -410,6 +415,7 @@ class Graph:
 
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
+        _asked.cache_clear()
         for p in self._passes:
             if isinstance(p, _Dispatch):
                 self._resolve(p)
@@ -438,7 +444,8 @@ class Graph:
         # swapping a texture and not its view, or not the framebuffer it is in, changes which passes
         # conflict. all that is swapped then counts as one resource
         swapped, place = self._swapped(), {}
-        for value in (r for p in self._passes for r in p.resources) if swapped else ():
+        used = {id(r): r for p in self._passes for r in p.resources} if swapped else {}
+        for value in used.values():
             other = swapped.get(id(value), value)
             for r, to in zip(_resources_of(value), _resources_of(other)):
                 place.setdefault(r, set()).add(to)
@@ -489,7 +496,8 @@ class Graph:
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in dispatches: held |= {id(r): r for r in p.resources}
         self._held = list(held.values())
-        self._sizes = [(r, r.size) for r in self._held if isinstance(r, mgl.Buffer)]
+        self._sized = [r for r in self._held if isinstance(r, mgl.Buffer)]
+        self._sizes = [buffer.size for buffer in self._sized]
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
@@ -533,16 +541,15 @@ class Graph:
                 k = p.kernel
                 take = lambda value: swapped.get(id(value), value)
                 units = {u: take(t).glo for u, t in p.textures.items()}
-                stale = {u: glo for u, glo in units.items() if bound.get(('texture', u)) != glo}
-                span = range(min(stale), max(stale) + 1) if len(stale) > 2 else ()
-                run = [units.get(u, bound.get(('texture', u))) for u in span]
-                # a unit the graph doesn't know of keeps its texture
-                if run and None not in run:
-                    bound.update({('texture', u): glo for u, glo in zip(span, run)})
-                    ops.append((_gl('glBindTextures'), (span[0], len(run), (_U * len(run))(*run))))
-                else:
-                    for u, glo in stale.items():
-                        put(('texture', u), glo, 'glBindTextureUnit', u, glo)
+                known = {u: bound.get(('texture', u)) for u in range(max(units, default=-1) + 1)}
+                for run in _runs(known | units, [u for u in units if known[u] != units[u]]):
+                    if len(run) < 3:
+                        for u, glo in run.items():
+                            put(('texture', u), glo, 'glBindTextureUnit', u, glo)
+                        continue
+                    bound.update({('texture', u): glo for u, glo in run.items()})
+                    textures = (_U * len(run))(*run.values())
+                    ops.append((_gl('glBindTextures'), (min(run), len(run), textures)))
                 for n, (tex, read, write, level, form) in p.images.items():
                     tex, unit = take(tex), k._image_units[n]
                     form = form or made.image_format(tex, level)
@@ -602,7 +609,7 @@ class Graph:
                     f'again, or bind() another')
 
         # orphan() can resize a buffer in place
-        if any(buffer.size != size for buffer, size in self._sizes): self._build(self._names)
+        if [b.size for b in self._sized] != self._sizes: self._build(self._names)
 
         # something else set uniforms since the last launch
         if self._writes != kernels.uniform_writes[0]:
@@ -658,6 +665,18 @@ class Graph:
         if not self._epochs and self._passes: self._order()
         rows = ('  '.join(p.name for p in passes) for passes in self._epochs)
         return '\n'.join(f'{i:3d}  {row}' for i, row in enumerate(rows))
+
+
+def _runs(units: Mapping[int, int | None], stale: Iterable[int]) -> list[dict[int, int]]:
+    # the stale units in runs to bind at once. a run may take in other units, but not ones whose
+    # texture isn't known
+    runs: list[dict[int, int]] = []
+    for u in sorted(stale):
+        since = max(runs[-1]) + 1 if runs else 0
+        between = {v: units[v] for v in range(since, u + 1)}
+        if runs and None not in between.values(): runs[-1] |= between
+        else: runs.append({u: units[u]})
+    return runs
 
 
 class _Packed:
