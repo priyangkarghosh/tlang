@@ -118,11 +118,7 @@ class _Dispatch(_Pass):
 
     @property
     def width(self) -> tuple[int, float]:
-        # a wide pass fills the GPU and the next waits for all of it to start, so the narrow go
-        # first. one that samples a texture it writes goes before them, as the driver has it wait
-        # for everything issued earlier
-        written = {a.resource for a in self.accesses if a.write and a.resource[0] == 'texture'}
-        if any(not a.write and a.resource in written for a in self.accesses): return 0, 0
+        # a wide pass fills the GPU and the next waits for all of it to start, so the narrow go first
         if self.groups is None: return 1, 0
         threads = 1
         for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
@@ -191,8 +187,8 @@ class Graph:
     overlap on the GPU, and the barriers between the rest come from what each kernel's GLSL reads
     and writes.
 
-    The first launch, and the first after a change, finds the order. It takes as long as a few
-    launches, so what changes every frame goes to `launch()` as a uniform.
+    The first launch, and the first after a change, finds the order. It takes some
+    milliseconds, so what changes every frame goes to `launch()` as a uniform.
     """
 
     def __init__(self, ctx: mgl.Context) -> None:
@@ -438,6 +434,7 @@ class Graph:
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any]) -> list[tuple[_Pass, list[Op]]]:
         bound: dict[Any, Any] = {}  # what this launch has left bound so far
+        formats: dict[tuple[int, int], int] = {}
         values = dict(last)
         plan: list[tuple[_Pass, list[Op]]] = []
 
@@ -478,7 +475,10 @@ class Graph:
                         put(('texture', u), glo, 'glBindTextureUnit', u, glo)
                 for n, (tex, read, write, level, form) in p.images.items():
                     tex, unit = take(tex), k._image_units[n]
-                    form = form or _image_format(tex, level)
+                    if not form:
+                        key = tex.glo, level
+                        if key not in formats: formats[key] = _image_format(tex, level)
+                        form = formats[key]
                     args = (tex.glo, level, 1, 0, _IMAGE_ACCESS[read, write], form)
                     put(('image', unit), args, 'glBindImageTexture', unit, *args)
                 for buffer, offset, size, index in p.buffers.values():

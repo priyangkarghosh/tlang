@@ -469,6 +469,14 @@ def test_the_narrow_go_first(gl_ctx, k, buf):
     assert epochs(g) == [['args_a', 'mix3']]
 
 
+def test_the_narrow_go_before_a_wide_one_that_samples_what_it_writes(gl_ctx, k, buf, tex):
+    t, g = tex((64, 64)), Graph(gl_ctx)
+    t.build_mipmaps(max_level=1)
+    g.dispatch_for(k.down, 64, 64, _out=(t, False, True, 1, 0), _tex=t, step=1)
+    g.dispatch(k.args_a, args=buf())
+    assert epochs(g) == [['args_a', 'down']]
+
+
 @pytest.mark.parametrize('seed', range(12))
 def test_random_graphs_do_what_dispatching_in_turn_does(gl_ctx, k, buf, seed):
     rng = random.Random(seed)

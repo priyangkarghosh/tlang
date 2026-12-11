@@ -469,8 +469,8 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 | see the order it found | `print(graph)` |
 | time each pass on the GPU | `graph.profile()` |
 
-The first launch, and the first after a change, finds the order. It takes as long as a few launches,
-so give what changes every frame to `launch()`.
+The first launch, and the first after a change, finds the order. It takes some milliseconds, so
+give what changes every frame to `launch()`.
 
 tlang can't see through a `glTextureView`. If passes write a texture and read a view of it, say so
 once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
