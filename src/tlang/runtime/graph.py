@@ -118,7 +118,8 @@ class _Dispatch(_Pass):
 
     @property
     def width(self) -> tuple[int, float]:
-        # a wide pass fills the GPU and the next waits for all of it to start, so the narrow go first
+        # a wide pass fills the GPU and the next waits for all of it to start, so the narrow go
+        # first
         if self.groups is None: return 1, 0
         threads = 1
         for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
@@ -420,7 +421,8 @@ class Graph:
         self._settled = [(kernel_of[k], name, value) for (k, name), value in last.items()
                          if name not in names]
         swaps = ({}, self._swapped()) if self._swaps else ({},)
-        self._plans = [self._emit(swapped, changing, last) for swapped in swaps]
+        made = _Made()
+        self._plans = [self._emit(swapped, changing, last, made) for swapped in swaps]
         self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
         self._writes = -1
 
@@ -432,9 +434,8 @@ class Graph:
         self._held = list(held.values())
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
-              last: Mapping[tuple[int, str], Any]) -> list[tuple[_Pass, list[Op]]]:
+              last: Mapping[tuple[int, str], Any], made: '_Made') -> list[tuple[_Pass, list[Op]]]:
         bound: dict[Any, Any] = {}  # what this launch has left bound so far
-        formats: dict[tuple[int, int], int] = {}
         values = dict(last)
         plan: list[tuple[_Pass, list[Op]]] = []
 
@@ -475,10 +476,7 @@ class Graph:
                         put(('texture', u), glo, 'glBindTextureUnit', u, glo)
                 for n, (tex, read, write, level, form) in p.images.items():
                     tex, unit = take(tex), k._image_units[n]
-                    if not form:
-                        key = tex.glo, level
-                        if key not in formats: formats[key] = _image_format(tex, level)
-                        form = formats[key]
+                    form = form or made.image_format(tex, level)
                     args = (tex.glo, level, 1, 0, _IMAGE_ACCESS[read, write], form)
                     put(('image', unit), args, 'glBindImageTexture', unit, *args)
                 for buffer, offset, size, index in p.buffers.values():
@@ -491,7 +489,7 @@ class Graph:
                     if key not in changing or n in self._names: continue
                     if k._values_equal(values[key], value): continue
                     values[key] = value
-                    ops.append(_uniform_op(k._plan[n][1], value))
+                    ops.append(made.uniform_op(p, n, value))
                 put('program', k.glo, 'glUseProgram', k.glo)
                 if p.groups is not None: ops.append((_gl('glDispatchCompute'), p.groups))
                 else:
@@ -570,21 +568,39 @@ class Graph:
         return '\n'.join(f'{i:3d}  {row}' for i, row in enumerate(rows))
 
 
-def _image_format(tex: Any, level: int) -> int:
-    value = _I()
-    GL.glGetTextureLevelParameteriv(tex.glo, level, GL.GL_TEXTURE_INTERNAL_FORMAT, value)
-    return value.value
+class _Packed:
+    """Stands in for a moderngl `Uniform`, to keep the bytes that setting one would send."""
+
+    def __init__(self, uniform: Any) -> None:
+        self.__dict__.update(uniform.__dict__)
+        self.data = b''
+
+    def write(self, data: bytes) -> None:
+        self.data = data
 
 
-def _uniform_op(uniform: Any, value: Any) -> Op:
-    # moderngl's own packing, kept for every launch
-    class Packed:
-        pass
-    data: list[bytes] = []
-    stand_in = Packed()
-    stand_in.__dict__.update(uniform.__dict__)
-    stand_in.write = data.append
-    type(uniform).value.fset(stand_in, value)
-    return uniform.ctx._write_uniform, (
-        uniform.program_obj, uniform.location, uniform.gl_type, uniform.array_length,
-        uniform.element_size, data[0])
+class _Made:
+    """What both plans of a graph ask for, made once."""
+
+    def __init__(self) -> None:
+        self._formats: dict[tuple[int, int], int] = {}
+        self._uniforms: dict[tuple[int, str], Op] = {}
+
+    def image_format(self, tex: Any, level: int) -> int:
+        key = tex.glo, level
+        if key not in self._formats:
+            value = _I()
+            GL.glGetTextureLevelParameteriv(*key, GL.GL_TEXTURE_INTERNAL_FORMAT, value)
+            self._formats[key] = value.value
+        return self._formats[key]
+
+    def uniform_op(self, p: _Dispatch, name: str, value: Any) -> Op:
+        key = id(p), name
+        if key not in self._uniforms:
+            uniform = p.kernel._plan[name][1]
+            packed = _Packed(uniform)
+            type(uniform).value.fset(packed, value)
+            self._uniforms[key] = uniform.ctx._write_uniform, (
+                uniform.program_obj, uniform.location, uniform.gl_type, uniform.array_length,
+                uniform.element_size, packed.data)
+        return self._uniforms[key]
