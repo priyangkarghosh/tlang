@@ -20,6 +20,10 @@ class ShaderSourceLine:
         return SourceLocation(self.vctx, line)
 
 
+def line_directive(line: int, module: str) -> str:
+    return f'#line {line} "{module}"'
+
+
 def source_text(lines: dict[int, ShaderSourceLine]) -> str:
     """The lines as GLSL, with a #line wherever one doesn't follow the last."""
     parts = []
@@ -29,9 +33,9 @@ def source_text(lines: dict[int, ShaderSourceLine]) -> str:
         incl = '{%' in line.data  # a Jinja statement may add lines
         emit = line.vctx != prev_vctx or (index - prev_index) != 1
 
-        if emit or span or incl: parts.append(f'#line {index} "{line.vctx}"\n')
+        if emit or span or incl: parts.append(line_directive(index, line.vctx) + '\n')
         parts.append(line.data)
-        if span or incl: parts.append(f'#line {index + 1} "{line.vctx}"\n')
+        if span or incl: parts.append(line_directive(index + 1, line.vctx) + '\n')
 
         prev_index, prev_vctx = index, line.vctx
     return ''.join(parts) + '\n'

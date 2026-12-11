@@ -393,9 +393,9 @@ def _sample_record():
                           Bindings({'Out': 0}, {}, {'tex': 1, 'maps': (2, 3)}, {}, {'ctr': (0, 4)}))
     program = ArtifactPlan('gfx', {ShaderStage.VERT: 'v', ShaderStage.FRAG: 'f'},
                            {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, Bindings({'B': 2}, {'U': 0}, {}, {'img': 0}, {}))
-    variant = ShaderPlan('axis', {}, dict(externs), {}, {'cs': 3}, (kernel,))
+    variant = ShaderPlan('axis', {}, dict(externs), {}, (kernel,))
     shader = ShaderPlan('main', {'inVals': decl}, externs, {'TlangBuf_inVals': 'inVals'},
-                        {'cs': 3, 'vs': 7, 'fs': 9}, (kernel, program), {'cs': 'src'},
+                        (kernel, program), {'cs': 'src'},
                         variants={(('flag', False),): variant, (('flag', True),): variant})
     return build_cache.TreeRecord(
         shaders={'main': shader}, printf_formats=['gid %u\n'],

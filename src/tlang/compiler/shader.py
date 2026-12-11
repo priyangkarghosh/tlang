@@ -28,8 +28,7 @@ logger = logging.getLogger(__name__)
 
 # where an error is, as NVIDIA writes it, `module(line)`, or as others do, `"module":line`
 DRIVER_LOCATION_PATTERN = re.compile(
-    r'"?FUNC_CONFIG\((?P<config>\w+)\)'
-    r'|"?(?P<paren_module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<paren_line>\d+)\s*\)'
+    r'"?(?P<paren_module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<paren_line>\d+)\s*\)'
     r'|"(?P<colon_module>[^"]+)"\s*:\s*(?P<colon_line>\d+)'
 )
 
@@ -64,7 +63,6 @@ class Shader:
         # copies, as managers may share a plan
         self._externs = {name: replace(extern) for name, extern in plan.externs.items()}
         self._handles = plan.handles
-        self._entry_lines = plan.entry_lines
 
         self._kernels: dict[str, Kernel] = {}
         self._pipelines: dict[str, Pipeline] = {}
@@ -74,7 +72,6 @@ class Shader:
         self._variants = {key: Shader(ctx, variant, options) for key, variant in plan.variants.items()}
         for variant in self._variants.values():
             self._failures += variant._failures
-            self._entry_lines = self._entry_lines | variant._entry_lines
         self._link_all(plan)
 
     @property
@@ -129,7 +126,6 @@ class Shader:
         # a driver lists its warnings with its errors
         message = '\n'.join(line for line in message.splitlines() if 'error' in line.lower()) or message
         if (m := DRIVER_LOCATION_PATTERN.search(message)) is None: return SourceLocation(self._name)
-        if m.group('config'): return SourceLocation(self._name, self._entry_lines.get(m.group('config')))
         module, line = m.group('paren_module') or m.group('colon_module'), m.group('paren_line') or m.group('colon_line')
         return SourceLocation(self._name if module == '0' else module, int(line))
 

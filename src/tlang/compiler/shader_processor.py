@@ -33,7 +33,7 @@ from tlang.frontend.interface_registry import (
     extern_literal,
     is_arrayed,
 )
-from tlang.shader_source_line import ShaderSourceLine
+from tlang.shader_source_line import ShaderSourceLine, line_directive
 from tlang.shader_stages import ShaderStage
 from tlang.shader_utils import EXTENSION_GROUPS, mask_comments_and_strings
 
@@ -286,8 +286,10 @@ class ShaderProcessor:
             self._resolve_func(func)
 
     def _resolve_func(self, func: FunctionDef) -> None:
+        if not func.attrs: return
         config = StageConfig()
         others: list[Attribute] = []
+        location = func.attrs[0].location
         for attr in func.attrs:
             spec = REGISTRY.get(attr.name)
             if spec.stage is None:
@@ -297,17 +299,21 @@ class ShaderProcessor:
                 self.diagnostics.fail(f"'{func.name}' is already a {func.stage.value} stage", attr.location)
                 continue
 
-            func.stage = spec.stage
+            func.stage, location = spec.stage, attr.location
             args = bind_params(spec.params, attr)
             for p in spec.params:
                 if (token := p.render(args[p.name])) is not None:
                     config.set_layout(p.direction, dict([token]), f'[{attr.name}] at {attr.location}')
 
+        if func.stage is None:
+            self.diagnostics.fail(f"[{others[0].name}] goes on a stage, such as a [compute] function, "
+                                  f"which '{func.name}' isn't", location)
+
         for attr in others:
             spec = REGISTRY.get(attr.name)
             spec.handler(FuncCtx(self.name, attr, func, config), bind_params(spec.params, attr))
 
-        func.config = config.emit(func.name)
+        func.config = config.emit(location)
 
     _PIPELINE_ORDER: tuple[ShaderStage, ...] = (
         ShaderStage.VERT, ShaderStage.TESC, ShaderStage.TESE, ShaderStage.GEOM, ShaderStage.FRAG,
@@ -373,7 +379,8 @@ class ShaderProcessor:
                 problems.append(str(e))  # has its location
                 continue
 
-            func.config.extend(lines)
+            at = line_directive(ref.location.line, ref.location.module)
+            func.config += (text for line in lines for text in (at, line))
 
     def _validate_program_interfaces(
         self, pdef: PipelineDef, table: InterfaceTable, quiet: Diagnostics, problems: list[str],

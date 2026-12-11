@@ -45,8 +45,7 @@ class AttributeHandlers:
             ctx.config.set_layout(direction, tokens, origin, exclusive=True, loc=ctx.attr.location)
         text = remainder.lstrip('\n')
         line = (ctx.attr.args_line or 0) + len(remainder) - len(text)
-        location = SourceLocation(ctx.shader_name, line) if ctx.attr.args_line else None
-        ctx.config.add_decl(text.rstrip('\n'), origin, location)
+        ctx.config.add_decl(text.rstrip('\n'), SourceLocation(ctx.shader_name, line))
 
     @staticmethod
     def _expected_after_desc(ctx: AttrCtx) -> str:

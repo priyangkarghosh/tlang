@@ -69,7 +69,6 @@ class ShaderPlan:
     interfaces: dict[str, InterfaceDecl]
     externs: dict[str, ExternConst]
     handles: dict[str, str]  # the names Python binds by, where the GLSL has others
-    entry_lines: dict[str, int] = field(default_factory=dict)
     artifacts: tuple[ArtifactPlan, ...] = ()
     sources: dict[str, str] = field(default_factory=dict)  # of stages that are in no artifact
     errors: tuple[Exception, ...] = ()  # only if not strict
@@ -143,8 +142,7 @@ class Planner:
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         module = describe_module(self._process, externs)
         return replace(
-            module, handles=module.handles | self._handles,
-            entry_lines={f.name: f.line_start for f in stages}, artifacts=tuple(artifacts),
+            module, handles=module.handles | self._handles, artifacts=tuple(artifacts),
             sources={e: s for e, s in sources.items() if e in unbound or keep and e not in used},
             errors=tuple(errors),
         )
@@ -157,8 +155,7 @@ class Planner:
     def _source(self, func: FunctionDef) -> str:
         """The GLSL of a stage, but for its bindings."""
         name = self._process.name
-        config = '\n'.join(func.config)
-        src = f'{self._shared}#line 1 "FUNC_CONFIG({func.name})"\n{config}\n'
+        src = self._shared + ''.join(f'{line}\n' for line in func.config)
 
         # `line_body`, as `body` still has its attributes
         body = ''.join(map(_text, self._calls.linked(func)))

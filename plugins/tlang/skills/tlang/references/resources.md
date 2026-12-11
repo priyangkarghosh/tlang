@@ -175,10 +175,8 @@ declaration error.
 void cs_main() { ... }
 ```
 
-`[extern]`'s `const` lands in the module text, which `Planner` always assembles ahead of
-every function's `FUNC_CONFIG` (where `[compute(...)]`'s `layout(local_size_x = ...)` lands) --
-so GLSL's declare-before-use rule is satisfied regardless of where in the file `[extern]` is
-written relative to the function that uses it.
+`[extern]`'s `const` lands in the module text, which goes ahead of every stage's own lines (such as
+`[compute(...)]`'s `layout(local_size_x = ...)`), so it may be written below the function that uses it.
 
 One real driver restriction to know about: a `const` used *inside a layout qualifier* (as
 `local_size_x` above does) is only a legal constant-foldable expression from **GLSL 4.40 on** --

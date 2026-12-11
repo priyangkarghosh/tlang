@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterator, Literal, cast
 
 from tlang.frontend.attribute import Attribute
 from tlang.errors import SourceLocation, TlangAttributeError, TlangError
-from tlang.shader_source_line import ShaderSourceLine
+from tlang.shader_source_line import ShaderSourceLine, line_directive
 from tlang.shader_stages import ShaderStage
 
 
@@ -89,8 +89,7 @@ class LayoutQualifier:
 @dataclass(slots=True)
 class RawDecl:
     text: str
-    origin: str
-    location: SourceLocation | None = None
+    location: SourceLocation
 
 
 @dataclass(slots=True)
@@ -124,20 +123,19 @@ class StageConfig:
         q.origin = origin
         if exclusive: q.exclusive = True
 
-    def add_decl(self, text: str, origin: str, location: SourceLocation | None = None) -> None:
-        if text.strip(): self.decls.append(RawDecl(text, origin, location))
+    def add_decl(self, text: str, location: SourceLocation) -> None:
+        if text.strip(): self.decls.append(RawDecl(text, location))
 
-    def emit(self, name: str) -> list[str]:
-        """The lines of `FunctionDef.config`, for the function `name`."""
+    def emit(self, location: SourceLocation) -> list[str]:
+        """The lines of `FunctionDef.config`, for the stage whose attribute is at `location`."""
+        stage_line = line_directive(location.line, location.module)
         lines: list[str] = []
         for d in self.decls:
-            if d.location: lines.append(f'#line {d.location.line} "{d.location.module}"')
-            lines.append(d.text)
-            if d.location: lines.append(f'#line 1 "FUNC_CONFIG({name})"')
+            lines += line_directive(d.location.line, d.location.module), d.text
         for direction in ('in', 'out'):
             if not (q := self.layouts.get(direction)) or not q.tokens: continue
             parts = [k if v is None else f'{k} = {v}' for k, v in q.tokens.items()]
-            lines.append(f"layout({', '.join(parts)}) {direction};")
+            lines += stage_line, f"layout({', '.join(parts)}) {direction};"
         return lines
 
 
