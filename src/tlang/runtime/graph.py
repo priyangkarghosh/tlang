@@ -240,7 +240,8 @@ class Graph:
     @property
     def bindings(self) -> dict[str, Any]:
         """Everything bound, for a pipeline drawn in `call()`."""
-        return {n: self.current(v) for n, v in self._bindings.items()} | self._values
+        bound = {n: self.current(v) if self._swaps else v for n, v in self._bindings.items()}
+        return bound | self._values
 
     def dispatch(self, kernel: Kernel, x: int = 1, y: int = 1, z: int = 1, /,
                  **bindings: Any) -> None:
@@ -284,7 +285,10 @@ class Graph:
     def current(self, resource: Any) -> Any:
         """The resource in `resource`'s place, after any swap."""
         in_place = self._launches == 0 or self._launches % 2 == 1
-        return resource if in_place else self._swapped().get(id(resource), resource)
+        if in_place: return resource
+        if isinstance(resource, (tuple, list)):
+            return type(resource)(self.current(part) for part in resource)
+        return self._swapped().get(id(resource), resource)
 
     def _swapped(self) -> dict[int, Any]:
         return {id(x): y for a, b in self._swaps for x, y in ((a, b), (b, a))}

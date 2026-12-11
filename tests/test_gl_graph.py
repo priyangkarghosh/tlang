@@ -212,6 +212,17 @@ def test_bindings_are_this_launchs(gl_ctx, k, buf):
     assert seen == [dict(src=a, dst=b, amount=1), dict(src=b, dst=a, amount=2)]
 
 
+def test_bindings_swap_what_is_inside_a_tuple(gl_ctx, k, buf, tex):
+    a, b, s, t, g, seen = buf(1), buf(0), tex(), tex(), Graph(gl_ctx), []
+    g.bind(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
+    g.swap((a, s), (b, t))
+    g.dispatch_for(k.mix3, N)
+    g.call(lambda: seen.append(g.bindings))
+    for _ in range(2): g.launch()
+    assert seen[0] == dict(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
+    assert seen[1] == dict(src=(b, 0, 256), dst=a, maps=[t, s], amount=1)
+
+
 def test_clear_keeps_whose_turn_it_is(gl_ctx, k, buf):
     a, b, g = buf(1), buf(0), Graph(gl_ctx)
     for want in (4, 13, 40, 121):
