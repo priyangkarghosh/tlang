@@ -71,10 +71,11 @@ def test_brackets_in_comments_and_nested_ones_are_fine(source):
     '/* a */ [compute] /* b */\n',
     '[compute (8, 8)]\n',
     '\f[compute]\n',
+    '[compute]\n' + KERNEL + '#define X \\',
 ])
 def test_an_attribute_is_one_whatever_comes_before_it_but_not_in_a_comment_or_a_macro(source):
-    process = ShaderProcessor('m', source + KERNEL)
-    assert kernels(source + KERNEL) == ['k'] and not process.dps
+    source += KERNEL * (KERNEL not in source)
+    assert kernels(source) == ['k'] and not ShaderProcessor('m', source).dps
 
 
 def test_a_program_may_be_given_its_name_by_keyword():
