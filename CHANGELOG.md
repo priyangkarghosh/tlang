@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A block declared without a `layout`, a `binding` that is a named number, `uniform sampler2D a, b;` and a
+  precision qualifier on a sampler work: such blocks shared binding 0, and the rest failed to link or to bind.
+  Removing an unused `readonly layout(...) buffer` no longer leaves its `readonly` to the next declaration.
+  Compile errors below a block declared over several lines have the right line.
 - A `const` or a block declared twice is reported wherever it is in its file, where one after the first
   function reached the driver. The alternatives of an `#if` are no longer duplicates of each other.
 - `printf` works in an `[export]`ed helper, which failed to build.

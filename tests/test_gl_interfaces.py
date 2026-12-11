@@ -160,3 +160,39 @@ def test_constant_in_emitted_member_array_suffix_is_rendered(gl_ctx, make_shader
     assert '{{' not in vs_source
     assert 'items[4]' in vs_source
     assert sh.get_program('default') is not None
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('declared', [
+    'buffer A { float a[]; };',
+    'readonly buffer A { float a[]; };',
+    '#define SLOT 3\nlayout(std430, binding = SLOT) buffer A { float a[]; };',
+])
+def test_a_buffer_declared_any_way_binds_by_name(gl_ctx, build_manager, make_shader_dir, declared):
+    source = (f"{declared}\nlayout(std430) buffer Out {{ float result[]; }};\n"
+              "[shader('compute'), numthreads(1)]\nvoid k() { result[0] = a[0]; }\n")
+    kernel = build_manager(make_shader_dir({'m.tlang': source})).get_shader('m').get_kernel('k')
+    held, result = gl_ctx.buffer(struct.pack('f', 7.0)), gl_ctx.buffer(reserve=4)
+    kernel.bind(A=held, Out=result)
+    kernel.dispatch(1)
+    assert struct.unpack('f', result.read()) == (7.0,)
+
+
+@pytest.mark.gl
+def test_samplers_declared_together_get_their_own_units(gl_ctx, build_manager, make_shader_dir):
+    source = ("uniform highp sampler2D u_a, u_b;\nlayout(std430) buffer Out { float result[]; };\n"
+              "[shader('compute'), numthreads(1)]\nvoid k() {\n"
+              "    result[0] = texelFetch(u_a, ivec2(0), 0).x;\n    result[1] = texelFetch(u_b, ivec2(0), 0).x;\n}\n")
+    kernel = build_manager(make_shader_dir({'m.tlang': source})).get_shader('m').get_kernel('k')
+    u_a, u_b = (gl_ctx.texture((1, 1), 1, struct.pack('f', x), dtype='f4') for x in (1.0, 2.0))
+    result = gl_ctx.buffer(reserve=8)
+    kernel.bind(u_a=u_a, u_b=u_b, Out=result)
+    kernel.dispatch(1)
+    assert struct.unpack('2f', result.read()) == (1.0, 2.0)
+
+
+@pytest.mark.gl
+def test_a_removed_buffer_leaves_no_qualifier_behind(build_manager, make_shader_dir):
+    source = ("readonly layout(std430) buffer Unused { float u[]; };\nlayout(std430) buffer Out { float result[]; };\n"
+              "[shader('compute'), numthreads(1)]\nvoid k() { result[0] = 1.0; }\n")
+    build_manager(make_shader_dir({'m.tlang': source}))  # must not raise

@@ -743,7 +743,8 @@ class BindingRegistry():
             if block_name not in canon: return match.group(0)
             if BINDING_PATTERN.search(layout_args): return match.group(0)
             new_args = f"binding = {canon[block_name]}, {layout_args}".strip().strip(',')
-            return f"layout({new_args}) {qualifier}{keyword} {block_name} {{"
+            newlines = '\n' * (match.group().count('\n') - qualifier.count('\n'))
+            return f"layout({new_args}) {qualifier}{keyword} {block_name} {{{newlines}"
 
         return pattern.sub(replacer, src)
 

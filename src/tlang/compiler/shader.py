@@ -11,6 +11,7 @@ import logging
 from tlang.compiler.access_scan import scan_writes
 from tlang.compiler.binding_registry import BindingRegistry
 from tlang.compiler.build_cache import link_step
+from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.struct_blocks import expand_struct_buffers
 from tlang.compiler.dead_code import CALL_SITE_PATTERN, find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque
@@ -553,6 +554,7 @@ class Shader:
 
             # buffers declared from a struct ending in a runtime-sized array become that
             # struct's block (the struct itself isn't GLSL); before anything scans blocks
+            src = normalize_declarations(resolve_bindings(src, self._name))
             src = expand_struct_buffers(src)
             src = inline_extern_structs(src)
 
