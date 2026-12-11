@@ -15,7 +15,8 @@ import pytest
 
 from tlang.compiler import build_cache
 from tlang.compiler.build_cache import BuildCache
-from tlang.compiler.shader import KernelPlan
+from tlang.compiler.plan import ArtifactPlan, ShaderPlan
+from tlang.shader_stages import ShaderStage
 
 LIB_SRC = '''\
 [export]
@@ -382,10 +383,8 @@ def test_default_cache_dir_is_under_local_app_data(monkeypatch, tmp_path):
 
 
 def _sample_record():
-    from tlang.compiler.shader import KernelPlan, ProgramPlan, ShaderRecord
     from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind, InterfaceMember
     from tlang.runtime.printf_log import PrintfCallSite
-    from tlang.shader_stages import ShaderStage
 
     decl = InterfaceDecl('inVals', InterfaceKind.BUFFER, (InterfaceMember('uint', 'inVals', '[]', ('readonly',), 3),),
                          'main', 3, layout='std430', emit_name='TlangBuf_inVals', source_member='inVals')
@@ -396,13 +395,14 @@ def _sample_record():
         'flag': ExternConst('flag', 'bool', 'main', 4, precompile=(False, True), resolved=True, value=True,
                             literal='true'),
     }
-    kernel = KernelPlan('cs', '#version 430\nvoid main() {}\n', {'Out': 0}, {}, {'tex': 1}, {}, {'ctr': (0, 4)})
-    program = ProgramPlan('gfx', {ShaderStage.VERT: 'v', ShaderStage.FRAG: 'f'},
-                          {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, {'B': 2}, {'U': 0}, {}, {'img': 0}, {})
-    variant = ShaderRecord('axis', {}, dict(externs), {}, frozenset({'cs'}), (kernel,), {}, {})
-    shader = ShaderRecord('main', {'inVals': decl}, externs, {'TlangBuf_inVals': 'inVals'},
-                          frozenset({'cs', 'vs', 'fs'}), (kernel, program), {'cs': 'src'},
-                          {(('flag', False),): variant, (('flag', True),): variant})
+    kernel = ArtifactPlan('cs', {ShaderStage.COMP: '#version 430\nvoid main() {}\n'}, {ShaderStage.COMP: 'cs'},
+                          {'Out': 0}, {}, {'tex': 1}, {}, {'ctr': (0, 4)})
+    program = ArtifactPlan('gfx', {ShaderStage.VERT: 'v', ShaderStage.FRAG: 'f'},
+                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, {'B': 2}, {'U': 0}, {}, {'img': 0}, {})
+    variant = ShaderPlan('axis', {}, dict(externs), {}, {'cs': 3}, (kernel,))
+    shader = ShaderPlan('main', {'inVals': decl}, externs, {'TlangBuf_inVals': 'inVals'},
+                        {'cs': 3, 'vs': 7, 'fs': 9}, (kernel, program), {'cs': 'src'},
+                        variants={(('flag', False),): variant, (('flag', True),): variant})
     return build_cache.TreeRecord(
         shaders={'main': shader}, printf_formats=['gid %u\n'],
         printf_callsites=[PrintfCallSite('main', 7, 0, 'gid %u\n', ('%u',))],
@@ -417,8 +417,7 @@ def test_disk_encoding_round_trips_every_shape():
     externs = decoded.shaders['main'].externs
     assert type(externs['OFFSET'].value) is int and type(externs['SCALE'].value) is float
     assert type(externs['flag'].value) is bool and externs['flag'].precompile == (False, True)
-    assert isinstance(decoded.shaders['main'].declared_entries, frozenset)
-    assert decoded.shaders['main'].plans[0].counters == {'ctr': (0, 4)}
+    assert decoded.shaders['main'].artifacts[0].counters == {'ctr': (0, 4)}
 
 
 def test_disk_encoding_is_json_not_pickle():
@@ -462,9 +461,12 @@ def test_a_cached_build_that_fails_to_link_is_discarded_and_rebuilt(gl_ctx, make
     key = entry.stem
     record = build_cache.decode_record(entry.read_bytes(), key)
     main = record.shaders['main']
-    broken = tuple(dataclasses.replace(p, source=p.source.replace('void main()', 'void main() { undefined_name; }\nvoid unused()'))
-                   if isinstance(p, KernelPlan) else p for p in main.plans)
-    record.shaders['main'] = dataclasses.replace(main, plans=broken)
+    def break_(p):
+        source = p.sources[ShaderStage.COMP].replace('void main()', 'void main() { undefined_name; }\nvoid unused()')
+        return dataclasses.replace(p, sources={ShaderStage.COMP: source})
+
+    broken = tuple(break_(p) if p.is_kernel else p for p in main.artifacts)
+    record.shaders['main'] = dataclasses.replace(main, artifacts=broken)
     entry.write_bytes(build_cache.encode_record(record, key))
     BuildCache.clear_memo()
 
@@ -473,7 +475,7 @@ def test_a_cached_build_that_fails_to_link_is_discarded_and_rebuilt(gl_ctx, make
     assert not rebuilt.failures
     assert _snapshot(rebuilt) == _snapshot(fresh)
     restored = build_cache.decode_record(entry.read_bytes(), key)
-    assert 'undefined_name' not in restored.shaders['main'].plans[0].source
+    assert 'undefined_name' not in restored.shaders['main'].artifacts[0].sources[ShaderStage.COMP]
     BuildCache.clear_memo()
     assert _build(gl_ctx, d).cache_status == 'disk'
 

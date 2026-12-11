@@ -141,12 +141,12 @@ def test_unterminated_string_fails_the_build():
 
 # ---------------------------------------------------------------------------
 # GL-free: call-site (module, line) resolution -- against a `#line`-annotated unit the way
-# `Shader._build` actually hands text to `rewrite_printf_calls` (see `Shader.build_map`).
+# `Planner` hands text to `rewrite_printf_calls` (see `source_text`).
 # ---------------------------------------------------------------------------
 
 
 def test_callsite_resolves_module_and_line_from_line_directives():
-    # Mirrors what Shader.build_map emits: one #line directive, then contiguous original
+    # Mirrors what source_text emits: one #line directive, then contiguous original
     # lines -- the function itself starts at original line 5.
     src = (
         '#line 5 "physics.dynamics"\n'

@@ -9,7 +9,7 @@ import pytest
 from tlang.compiler.dead_code import (
     find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque,
 )
-from tlang.compiler.shader import Shader
+from tlang.shader_source_line import source_text
 from tlang.compiler.shader_processor import ShaderProcessor
 
 BLOCK = 'layout(std430) buffer Data { uint data[]; };\n'
@@ -48,7 +48,7 @@ def test_a_function_a_macro_defines_stays_in_the_macro():
     src = '#define DEFINE(name) \\\nfloat name(float x) { \\\n    return x; }  // included\nDEFINE(foo)\n'
     processor = ShaderProcessor('m', src)
     assert processor.funcs.items == []
-    assert '\n'.join(src.split('\n')) in Shader.build_map(processor.module)
+    assert '\n'.join(src.split('\n')) in source_text(processor.module)
     assert remove_dead_functions(src + 'void main() {}\n').startswith(src)
 
 

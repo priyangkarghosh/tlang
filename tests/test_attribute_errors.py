@@ -6,7 +6,7 @@
 
 import pytest
 
-from tlang.compiler.shader import Shader
+from tlang.shader_source_line import source_text
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.errors import TlangError
 
@@ -59,4 +59,4 @@ def test_attributes_may_share_their_functions_line(source, names):
 
 def test_a_function_on_its_attributes_line_keeps_its_text():
     processor = ShaderProcessor('m', '[export] float one() {\n    return 1.0;\n}\n')
-    assert '#line 1 "m"\nfloat one() {\n    return 1.0;\n}\n' in Shader.build_map(processor.module)
+    assert '#line 1 "m"\nfloat one() {\n    return 1.0;\n}\n' in source_text(processor.module)

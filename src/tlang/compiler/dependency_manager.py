@@ -13,8 +13,8 @@ import difflib
 import re
 from jinja2 import DictLoader, Environment, StrictUndefined, Template, TemplateSyntaxError, UndefinedError
 from tlang.errors import SourceLocation, TlangDependencyError
-from tlang.compiler.shader import Shader
 from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.shader_source_line import source_text
 
 _DELIMITERS = ('{%', '{{', '{#')
 _NEWLINES = re.compile(r'(\r\n|\r|\n)')   # as jinja2.lexer.newline_re
@@ -51,13 +51,16 @@ class DependencyManager:
     def register(self, sp: ShaderProcessor) -> None:
         if sp.name in self.modules:
             raise TlangDependencyError(f"Shader processor '{sp.name}' already exists", SourceLocation(module=sp.name))
-        self.modules[sp.name] = Shader.build_map(sp.module)
+        self.modules[sp.name] = source_text(sp.module)
         self.dps_graph[sp.name] = sp.dps.copy()
         self._include_lines[sp.name] = sp.include_lines
 
-    def build(self, name: str) -> str:
-        """A module's text after that of its includes."""
-        return '\n'.join(self._render_module(dep) for dep in self.resolve_dependencies(name))
+    def build(self, name: str, own: str | None = None) -> str:
+        """A module's text after that of its includes. `own` goes in place of its own."""
+        *included, _ = self.resolve_dependencies(name)
+        texts = [self._render_module(dep) for dep in included]
+        texts.append(self._render_module(name) if own is None else self.render(own, name))
+        return '\n'.join(texts)
 
     def resolve_dependencies(self, name: str) -> list[str]:
         """A module's includes, each after its own, and last the module.

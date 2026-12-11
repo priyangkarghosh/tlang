@@ -72,8 +72,7 @@ def _pbd_build(tree: Path, monkeypatch, mask_impl) -> tuple[list, list]:
     for module in (glsl_scan, binding_registry, dead_code):
         monkeypatch.setattr(module, 'mask', recording)
     artifacts: list = []
-    monkeypatch.setattr(tshader.Shader, '_link_kernel', lambda self, plan: artifacts.append((plan.name, plan.source)))
-    monkeypatch.setattr(tshader.Shader, '_link_program', lambda self, plan: artifacts.append(
+    monkeypatch.setattr(tshader.Shader, '_link', lambda self, plan: artifacts.append(
         (plan.name, sorted((str(k), v) for k, v in plan.sources.items()))))
 
     sys.path.insert(0, str(tree))
