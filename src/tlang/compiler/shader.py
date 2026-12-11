@@ -40,7 +40,8 @@ from tlang.shader_stages import ShaderStage
 # back at a `#line N "module"` directive. Handles NVIDIA Cg-style `module(line)`/`0(line)` and
 # glslang/ANGLE-style `"module":line`; falls back to just the module name if neither matches.
 DRIVER_LOCATION_PATTERN = re.compile(
-    r'(?:"(?P<paren_qmodule>[^"]+)"|(?P<paren_module>[\w./-]+))\(\s*(?P<paren_line>\d+)\s*\)'
+    r'"?FUNC_CONFIG\((?P<config>\w+)\)'
+    r'|"?(?P<paren_module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<paren_line>\d+)\s*\)'
     r'|"(?P<colon_module>[^"]+)"\s*:\s*(?P<colon_line>\d+)'
 )
 
@@ -132,6 +133,7 @@ class Shader:
             self._init_from_processor(processor)
         self._failures: list[Exception] = []
         self._declared_entries: set[str] = set()
+        self._entry_lines: dict[str, int] = {}
         self._ok = True
         # buffer source shared by every kernel/pipeline in this module -- see the `source`
         # property. Kept here (rather than only pushed out) so setting it after construction
@@ -487,15 +489,13 @@ class Shader:
         # None of `missing` matched a known module-scope function -- an ordinary undefined
         # identifier (builtin typo, etc), not this diagnostic's concern.
 
-    @staticmethod
-    def _parse_error_location(message: str, fallback_module: str) -> SourceLocation:
-        if (m := DRIVER_LOCATION_PATTERN.search(message)):
-            if m.group('paren_line'):
-                module = m.group('paren_qmodule') or m.group('paren_module')
-                return SourceLocation(fallback_module if module == '0' else module, int(m.group('paren_line')))
-            if m.group('colon_line'):
-                return SourceLocation(m.group('colon_module'), int(m.group('colon_line')))
-        return SourceLocation(fallback_module)
+    def _parse_error_location(self, message: str) -> SourceLocation:
+        # a driver lists its warnings with its errors
+        message = '\n'.join(line for line in message.splitlines() if 'error' in line.lower()) or message
+        if (m := DRIVER_LOCATION_PATTERN.search(message)) is None: return SourceLocation(self._name)
+        if m.group('config'): return SourceLocation(self._name, self._entry_lines.get(m.group('config')))
+        module, line = m.group('paren_module') or m.group('colon_module'), m.group('paren_line') or m.group('colon_line')
+        return SourceLocation(self._name if module == '0' else module, int(line))
 
     def _build(
         self, module: str, process: ShaderProcessor, pref_rank: dict[str, int],
@@ -551,6 +551,9 @@ class Shader:
             body_text, used = rewrite_printf_calls(body_text, self._name, self._printf_table)
             if used and not module_prints: src += printf_module()
             src += body_text
+            if func.stage == ShaderStage.COMP and 'local_size' not in src:
+                raise TlangAttributeError(f"compute shader '{func.name}' has no [numthreads(...)]",
+                                          SourceLocation(self._name, func.line_start))
 
             # buffers declared from a struct ending in a runtime-sized array become that
             # struct's block (the struct itself isn't GLSL); before anything scans blocks
@@ -578,6 +581,7 @@ class Shader:
             stage_of[func.name] = func.stage
             dced[func.name] = src
             self._declared_entries.add(func.name)
+            self._entry_lines[func.name] = func.line_start
 
             # Provisional, no bindings assigned; overwritten below once an artifact's bindings
             # are known (or retained as-is, for an entry point neither a kernel nor a program
@@ -680,7 +684,7 @@ class Shader:
             logger.error("Failed to compile %s shader '%s': %s", stage, name, e)
             err = TlangCompileError(
                 f"Failed to compile {stage} shader '{name}': {e}",
-                Shader._parse_error_location(str(e), self._name),
+                self._parse_error_location(str(e)),
                 stage=str(stage), entry_point=name, source=error_source,
             )
             self._failures.append(err)
@@ -703,7 +707,7 @@ class Shader:
             logger.error("Failed to link program '%s': %s", prog_name, e)
             err = TlangLinkError(
                 f"Failed to link program '{prog_name}': {e}",
-                Shader._parse_error_location(str(e), self._name),
+                self._parse_error_location(str(e)),
             )
             self._failures.append(err)
             failed_entries.update(entry_names)

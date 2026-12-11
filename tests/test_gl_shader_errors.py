@@ -8,6 +8,8 @@
 
 import pytest
 
+from tlang.errors import TlangAttributeError
+
 pytestmark = pytest.mark.gl
 
 
@@ -72,3 +74,8 @@ def test_compile_error_strict_false_logs_and_continues(gl_ctx, make_shader_dir):
     assert shader.ok is False
     assert shader.failures
     assert 'cs_bad' not in shader.kernels
+
+
+def test_a_compute_shader_with_no_size_is_named(build_manager, make_shader_dir):
+    with pytest.raises(TlangAttributeError, match=r"m:2: compute shader 'k' has no \[numthreads"):
+        build_manager(make_shader_dir({'m.tlang': "[shader('compute')]\nvoid k() {}\n"}))
