@@ -99,6 +99,12 @@ def _resources_of(value: Any) -> list[Resource]:
     raise TlangError(f'graph.call() uses textures, buffers and framebuffers, not {value!r}')
 
 
+def _is_set(held: Any, value: Any) -> bool:
+    # a list that changed in place is still equal to itself
+    fixed = all(isinstance(v, (int, float)) for v in (value if type(value) is tuple else (value,)))
+    return fixed and Kernel._values_equal(held, value)
+
+
 def _same(a: Any, b: Any) -> bool:
     return a is b or (type(a) is type(b) and Kernel._values_equal(a, b))
 
@@ -597,8 +603,7 @@ class Graph:
             kernels.uniform_writes[0] += 1
             self._writes = kernels.uniform_writes[0]
         for name, value in values.items():
-            unchanging = isinstance(value, (int, float, tuple))  # a list is equal to itself, changed
-            if unchanging and Kernel._values_equal(self._values.get(name), value): continue
+            if _is_set(self._values.get(name), value): continue
             self._values[name] = value
             for k, uniform in self._uniforms[name]:
                 k._uniform_cache[name] = value

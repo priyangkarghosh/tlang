@@ -156,6 +156,21 @@ def test_launch_values_replace_the_passes(gl_ctx, k, buf):
         assert (held(b)[0], held(c)[0]) == (3 + amount, amount)
 
 
+def test_a_launch_sees_a_list_in_a_tuple_changed_in_place(gl_ctx, make_shader_dir, build_manager, buf):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+uniform vec2 at[2];
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { dst[0] = uint(at[0].x + at[1].y); }
+"""}), version='460 core')
+    b, g, at = buf(), Graph(gl_ctx), ([1.0, 0.0], [0.0, 1.0])
+    g.dispatch(sm.c.put, dst=b)
+    for x in (1, 5, 6):
+        at[0][0] = x
+        g.launch(at=at)
+        assert held(b)[0] == x + 1
+
+
 @pytest.mark.parametrize('make', [list, lambda v: np.array(v, np.float32)])
 def test_a_launch_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_manager, buf, make):
     sm = build_manager(make_shader_dir({'c.tlang': """
