@@ -177,11 +177,16 @@ def test_same_kind_different_glsl_type_is_reported(build_manager, make_shader_di
         'a.tlang': _uniform_kernel('cs_a', 'uniform float gain;', 'gain'),
         'b.tlang': _uniform_kernel('cs_b', 'uniform vec2 gain;', 'gain.x'),
         'c.tlang': _uniform_kernel('cs_c', 'uniform sampler2D tex;', 'texelFetch(tex, ivec2(0), 0).r'),
-        'd.tlang': _uniform_kernel('cs_d', 'layout(rgba8) uniform readonly image2D tex;', 'imageLoad(tex, ivec2(0)).r'),
+        'd.tlang': _uniform_kernel('cs_d', 'layout(rgba8ui) uniform readonly uimage2D tex;',
+                                  'float(imageLoad(tex, ivec2(0)).r)'),
+        # one texture fits both
+        'e.tlang': _uniform_kernel('cs_e', 'layout(rgba8) uniform readonly image2D both;', 'imageLoad(both, ivec2(0)).r'),
+        'f.tlang': _uniform_kernel('cs_f', 'uniform sampler2D both;', 'texelFetch(both, ivec2(0), 0).r'),
     })
     conflicts = build_manager(d).name_conflicts
     assert conflicts['gain'] == {'a:cs_a': 'uniform (float)', 'b:cs_b': 'uniform (vec2)'}
-    assert conflicts['tex'] == {'c:cs_c': 'sampler (sampler2D)', 'd:cs_d': 'image (image2D)'}
+    assert conflicts['tex'] == {'c:cs_c': 'sampler (sampler2D)', 'd:cs_d': 'image (uimage2D)'}
+    assert 'both' not in conflicts
 
 
 def test_an_optimized_out_declaration_is_not_a_conflict(build_manager, make_shader_dir, caplog):

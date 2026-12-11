@@ -20,11 +20,13 @@ from OpenGL import GL, platform
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
+from tlang.runtime.double import Double
 from tlang.runtime.kernel import Kernel, invalidate_bindings
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import (
-    BUFFER, IMAGE, SAMPLER, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
+    BUFFER, IMAGE, SAMPLER, TARGET, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
+    read_and_written,
 )
 
 END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # after a launch, and around a call
@@ -108,12 +110,30 @@ def _is_set(held: Any, value: Any) -> bool:
 
 
 def _kept(value: Any) -> Any:
-    # the caller can change a list later
-    return copy(value) if isinstance(value, (list, np.ndarray)) else value
+    # the caller can change a list later, or swap a Double
+    return copy(value) if isinstance(value, (list, np.ndarray, Double)) else value
+
+
+def _parts(value: Any) -> list[Any]:
+    # a Double may hold tuples of textures
+    if not isinstance(value, (tuple, list)): return [value]
+    return [part for v in value for part in _parts(v)]
+
+
+def _swapped_in(value: Any, swapped: Mapping[int, Any]) -> Any:
+    # what is in the place of `value`, or of what is in it
+    if isinstance(value, Double):
+        value = copy(value)
+        value.swap()
+    if isinstance(value, (tuple, list)):
+        parts = [_swapped_in(part, swapped) for part in value]
+        return parts if isinstance(value, list) else tuple(parts)
+    return swapped.get(id(value), value)
 
 
 def _same(a: Any, b: Any) -> bool:
     if isinstance(a, np.ndarray): return isinstance(b, np.ndarray) and np.array_equal(a, b)
+    if isinstance(a, Double): return isinstance(b, Double) and a.now is b.now and a.last is b.last
     return a is b or (type(a) is type(b) and values_equal(a, b))
 
 
@@ -171,7 +191,8 @@ class _Usage:
     """What a kernel reads and writes."""
 
     def __init__(self, kernel: Kernel) -> None:
-        writes, self.images = kernel._scan_writes()
+        writes, images = kernel._scan_writes()
+        self.images = {kernel._image_names.get(name, name) for name in images}
         # per block, the byte ranges used and whether each may be written
         self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
         handles = {binding: handle for handle, binding in kernel.bindings.items()}
@@ -220,7 +241,6 @@ class Graph:
 
     def __init__(self, ctx: mgl.Context) -> None:
         self.ctx = ctx
-        self._launches = 0
         self.clear()
 
     def clear(self) -> None:
@@ -228,7 +248,10 @@ class Graph:
         self._passes: list[_Pass] = []
         self._bindings: dict[str, Any] = {}
         self._part = self._parts = 0
-        self._swaps: list[tuple[Any, Any]] = []
+        # each with its `now` and `last` when it was added
+        self._doubles: list[tuple[Double, Any, Any]] = []
+        self._swaps: list[tuple[Any, Any]] = []  # what they hold
+        self._turned = False  # whether they are the other way round in this launch
         # the uniforms each launch argument sets
         self._uniforms: dict[str, list[tuple[Kernel, Any]]] = {}
         # uniforms that are the same every launch
@@ -260,7 +283,8 @@ class Graph:
     @property
     def bindings(self) -> dict[str, Any]:
         """Everything bound, for a pipeline drawn in `call()`."""
-        bound = {n: self.current(v) if self._swaps else v for n, v in self._bindings.items()}
+        bound = self._bindings
+        if self._turned: bound = {n: _swapped_in(v, self._swapped()) for n, v in bound.items()}
         return bound | self._values
 
     def dispatch(self, kernel: Kernel, x: int = 1, y: int = 1, z: int = 1, /,
@@ -294,22 +318,25 @@ class Graph:
         self._passes.append(node)
         self._changed()
 
-    def swap(self, a: Any, b: Any) -> None:
-        """Swaps `a` and `b` (textures, buffers or tuples of them) after every launch."""
-        if isinstance(a, (tuple, list)):
-            for x, y in zip(a, b, strict=True): self.swap(x, y)
-            return
-        self._swaps.append((a, b))
+    def swap(self, double: Double) -> None:
+        """Swaps it before every launch, which then writes its `now` and may read its `last`."""
+        if any(double is d for d, *_ in self._doubles): return
+        self._doubles.append((double, double.now, double.last))
+        self._swaps += zip(_parts(double.now), _parts(double.last), strict=True)
         self._changed()
 
-    def current(self, resource: Any) -> Any:
-        """The resource in `resource`'s place, after any swap."""
-        in_place = self._launches == 0 or self._launches % 2 == 1
-        if in_place: return resource
-        if isinstance(resource, (tuple, list)):
-            parts = [self.current(part) for part in resource]
-            return parts if isinstance(resource, list) else tuple(parts)
-        return self._swapped().get(id(resource), resource)
+    def _take_turns(self) -> None:
+        # swaps the doubles for a launch
+        turned = set()
+        for double, now, last in self._doubles:
+            if double.now is now and double.last is last: turned.add(True)
+            elif double.now is last and double.last is now: turned.add(False)
+            else: turned |= {True, False}
+        if len(turned) > 1:
+            raise TlangError("the graph's Doubles were swapped or filled since they were added: "
+                             "let it swap them, or clear() it and lay it out again")
+        for double, *_ in self._doubles: double.swap()
+        self._turned = True in turned
 
     def _swapped(self) -> dict[int, Any]:
         return {id(x): y for a, b in self._swaps for x, y in ((a, b), (b, a))}
@@ -359,6 +386,7 @@ class Graph:
 
             if not fits_declared(declared, value):
                 raise mismatch_error('Kernel', k.name, name, declared, value)
+            read, value = read_and_written(value)
             first, *rest = value if isinstance(value, tuple) else (value,)
             if hasattr(first, 'alive'):
                 raise TlangBindingError(
@@ -371,7 +399,9 @@ class Graph:
                 units = k.texture_units[name]
                 if isinstance(units, tuple): p.textures |= zip(units, value, strict=True)
                 else: p.textures[units] = first
-            elif kind == IMAGE: p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
+            elif kind in (IMAGE, TARGET):
+                if kind == TARGET: p.textures[k.texture_units[name]] = read
+                p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
             else: p.uniforms[name] = value
         p.resources = [r for r, *_ in (*p.images.values(), *p.buffers.values())]
         p.resources += p.textures.values()
@@ -618,9 +648,8 @@ class Graph:
                 k._uniform_cache[name] = value
                 uniform.value = value
 
-        due = self._launches % len(self._plans)
-        self._launches += 1
-        return due
+        self._take_turns()
+        return int(self._turned)
 
     @contextmanager
     def _launching(self, values: Mapping[str, Any]) -> Iterator[int]:

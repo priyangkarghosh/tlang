@@ -452,7 +452,7 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 |---|---|
 | set a uniform every frame | `graph.launch(time=t)` |
 | replace a resource, such as after a resize | `graph.bind(_scene=new)`, or `graph.clear()` and lay it out again |
-| have two resources take turns, this frame's and last's | `graph.swap(a, b)`, and `graph.current(a)` to read the result |
+| keep last frame's of a texture or buffer | `graph.swap(double)` of a `Double`, whose `now` and `last` the passes use |
 | draw, copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
 | bind the pipeline of a draw in `graph.call()` | `pipeline.bind(**graph.bindings)` |
 | let passes that use different parts of one resource, reads included, overlap | `with graph.disjoint():` |

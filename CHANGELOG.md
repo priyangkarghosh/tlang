@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like a GLSL function gives a warning.
 
 ### Added
+- `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
 - `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
 - `pipeline.render()` and the like take bindings, as a dispatch does.
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes

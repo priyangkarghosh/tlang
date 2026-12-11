@@ -37,6 +37,7 @@ from .compiler.shader import Shader
 from .compiler.shader_group import ShaderGroup
 from .runtime.artifact import Bound
 from .runtime.kernel import Kernel, invalidate_bindings
+from .runtime.double import Double
 from .runtime.graph import Graph, alias
 from .runtime.pipeline import Pipeline
 from .runtime.buffer_layout import BufferLayout
@@ -72,6 +73,7 @@ __all__ = [
     "Kernel",
     "Bound",
     "invalidate_bindings",
+    "Double",
     "Graph",
     "alias",
     "Pipeline",

@@ -15,10 +15,12 @@ from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime.buffer_pool import TempHandle
+from tlang.runtime.double import Double
 
 BUFFER = 'buffer block'
 SAMPLER = 'sampler'
 IMAGE = 'image'
+TARGET = 'texture to read and write'  # a sampler, and an image to write it by
 COUNTER = 'atomic counter'
 UNIFORM_BLOCK = 'uniform block'
 UNIFORM = 'uniform'
@@ -27,7 +29,7 @@ Declaration = tuple[str, str]  # its kind and GLSL type, as ('uniform', 'vec2')
 
 TEXTURE_TYPES = (Texture, Texture3D, TextureArray, TextureCube)
 _GL_OBJECT_TYPES = (
-    Buffer, TempHandle, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray, Program,
+    Buffer, TempHandle, Double, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray, Program,
     ComputeShader, Query, Scope,
 )
 
@@ -78,13 +80,21 @@ def glsl_type(uniform: Uniform) -> str:
 
 def declarations(
     mglo: Any, bindings: Mapping[str, Any], texture_units: Mapping[str, Any],
-    image_units: Mapping[str, int], counters: Mapping[str, Any],
+    image_units: Mapping[str, int], counters: Mapping[str, Any], image_names: Mapping[str, str],
 ) -> dict[str, Declaration]:
-    """What a linked program declares and uses, by name."""
+    """What a linked program declares and uses, by name.
+
+    `image_names` has the name that Python uses for an image, where the GLSL has another.
+    """
     out: dict[str, Declaration] = {name: (BUFFER, 'buffer') for name in bindings}
     for name in counters: out.setdefault(name, (COUNTER, 'atomic_uint'))
     for name in mglo:
         if name in out: continue
+        if name in image_names:
+            in_glsl, name = name, image_names[name]
+            kind = TARGET if name in texture_units else IMAGE
+            out[name] = kind, glsl_type(mglo[in_glsl])
+            continue
         member = mglo[name]
         if isinstance(member, UniformBlock): out[name] = UNIFORM_BLOCK, 'uniform'
         if not isinstance(member, Uniform): continue
@@ -110,7 +120,7 @@ def fits(kind: str, value: Any) -> bool:
     verdict = _fit_by_type.get((kind, type(value)))
     if verdict is not None: return verdict
     verdict = _fits(kind, value)
-    if not isinstance(value, (tuple, list)): _fit_by_type[kind, type(value)] = verdict
+    if not isinstance(value, (tuple, list, Double)): _fit_by_type[kind, type(value)] = verdict
     return verdict
 
 
@@ -130,11 +140,19 @@ def use_texture(value: Any, units: int | tuple[int, ...]) -> None:
     else: value.use(units)
 
 
+def read_and_written(value: Any) -> tuple[Any, Any]:
+    """The texture a kernel reads of one bound for both, and the image it writes."""
+    if isinstance(value, Double): return value.last, value.now
+    return value[0] if isinstance(value, tuple) else value, value
+
+
 def _fits(kind: str, value: Any) -> bool:
     head = value[0] if isinstance(value, tuple) and value else value
     if kind in (BUFFER, COUNTER, UNIFORM_BLOCK): return _is_buffer(head)
     if kind == SAMPLER: return isinstance(value, TEXTURE_TYPES)
-    if kind == IMAGE: return isinstance(head, TEXTURE_TYPES)
+    if kind in (IMAGE, TARGET):
+        parts = value if isinstance(value, Double) else (head,)
+        return all(isinstance(part, TEXTURE_TYPES) for part in parts)
     if isinstance(value, (tuple, list)): return not any(_is_gl_object(v) for v in value)
     return not _is_gl_object(value)
 
@@ -151,6 +169,10 @@ def mismatch_error(
     owner: str, artifact: str, name: str, decl: Declaration, value: Any,
 ) -> TlangBindingError:
     """The error for a value that doesn't fit what `name` is declared as."""
+    if isinstance(value, Double):
+        return TlangBindingError(
+            f"{owner} '{artifact}' doesn't both read and write '{name}': give it the Double's "
+            f".now or .last", SourceLocation(module=artifact))
     article = 'an' if decl[0] in (IMAGE, COUNTER) else 'a'
     return TlangBindingError(
         f"{owner} '{artifact}': bind() got {_describe(value)} for '{name}', which this "
@@ -165,8 +187,15 @@ def describe(decl: Declaration) -> str:
     return f'{decl[0]} ({decl[1]})'
 
 
+def meaning(decl: Declaration) -> Declaration:
+    """The same for declarations that one value fits."""
+    kind, glsl = decl
+    if kind not in (SAMPLER, IMAGE, TARGET): return decl
+    return 'texture', glsl.replace('sampler', '').replace('image', '')
+
+
 __all__ = [
-    'BUFFER', 'SAMPLER', 'IMAGE', 'COUNTER', 'UNIFORM', 'UNIFORM_BLOCK', 'Declaration',
+    'BUFFER', 'SAMPLER', 'IMAGE', 'TARGET', 'COUNTER', 'UNIFORM', 'UNIFORM_BLOCK', 'Declaration',
     'TEXTURE_TYPES', 'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type',
-    'mismatch_error', 'use_texture',
+    'meaning', 'mismatch_error', 'read_and_written', 'use_texture',
 ]
