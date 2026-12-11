@@ -556,7 +556,8 @@ class Graph:
             kernels.uniform_writes[0] += 1
             self._writes = kernels.uniform_writes[0]
         for name, value in values.items():
-            if Kernel._values_equal(self._values.get(name), value): continue
+            unchanging = isinstance(value, (int, float, tuple))  # a list is equal to itself, changed
+            if unchanging and Kernel._values_equal(self._values.get(name), value): continue
             self._values[name] = value
             for k, uniform in self._uniforms[name]:
                 k._uniform_cache[name] = value
