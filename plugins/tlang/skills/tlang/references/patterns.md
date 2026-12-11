@@ -48,8 +48,8 @@ struct Frame { float time; };
 [program('default', vertex='vs_main', fragment='fs_main')]
 
 [vertex]
-[uses(MeshVertex, dir='in')]
-[uses(VertexOut, dir='out')]
+[in(MeshVertex)]
+[out(VertexOut)]
 void vs_main() {
     color = normal * 0.5 + 0.5;
     uv = position.xy;
@@ -57,7 +57,7 @@ void vs_main() {
 }
 
 [fragment]
-[uses(VertexOut, dir='in')]
+[in(VertexOut)]
 [glsl(
     out vec4 fragColor;
 )]
@@ -111,15 +111,15 @@ struct GOut { vec3 gcolor; };
 [program('default', vertex='vs_main', geometry='gs_main', fragment='fs_main')]
 
 [vertex]
-[uses(VOut, dir='out')]
+[out(VOut)]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
 [geometry(in='triangles', out='triangle_strip', max_verts=3)]
-[uses(VOut, dir='in')]
-[uses(GOut, dir='out')]
+[in(VOut)]
+[out(GOut)]
 void gs_main() {
     for (int i = 0; i < 3; i++) {
         gcolor = color[i];              // `color` is `in vec3 color[];` here -- arrayed automatically
@@ -130,7 +130,7 @@ void gs_main() {
 }
 
 [fragment]
-[uses(GOut, dir='in')]
+[in(GOut)]
 [glsl(
     out vec4 fragColor;
 )]
@@ -139,7 +139,7 @@ void fs_main() {
 }
 ```
 
-Note `gs_main` does not add `[]` itself — `[uses(VOut, dir='in')]` on a geometry
+Note `gs_main` does not add `[]` itself — `[in(VOut)]` on a geometry
 stage already emits `in vec3 color[];`; the shader indexes `color[i]`.
 
 ## UBO (`[uniforms(std140)]`) bound by name
@@ -176,14 +176,14 @@ struct Batch { vec4 items[{{ N }}]; };
 [program('default', vertex='vs_main', fragment='fs_main')]
 
 [vertex]
-[uses(Batch, dir='out')]
+[out(Batch)]
 void vs_main() {
     for (int i = 0; i < {{ N }}; i++) items[i] = vec4(float(i));
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
 [fragment]
-[uses(Batch, dir='in')]
+[in(Batch)]
 [glsl(
     out vec4 fragColor;
 )]

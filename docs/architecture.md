@@ -39,7 +39,7 @@ the end of this document). The public API is re-exported from `tlang/__init__.py
      ├─ DependencyManager      resolve [include] graph, render {{ constants }}
      │
      ├─ resolve_interfaces     per module: merge own + dependency interfaces,
-     │                         resolve [uses(...)], emit per-stage GLSL, validate
+     │                         resolve [in(...)] and [out(...)], emit per-stage GLSL, validate
      │
      ├─ rank_buffers           project-wide block popularity → preference ranks
      │
@@ -152,7 +152,7 @@ with `#line N` / `#line N+1` and everything after it stays line-accurate.
 
 `[buffer]` and `[uniforms]` desugar into module text. **`[varyings]` does not** — the
 same declaration is `out` in one stage and `in` in the next, so there is no correct
-module-scope form. Varyings reach a stage only through a `[uses(...)]` reference, which
+module-scope form. Varyings reach a stage only through an `[in(...)]` or `[out(...)]` reference, which
 emits into `func.config`.
 
 Emission is **flat**, not GLSL interface blocks: blocks are illegal for vertex inputs and

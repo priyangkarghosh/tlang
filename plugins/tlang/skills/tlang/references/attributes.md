@@ -16,14 +16,15 @@ Arguments are coerced to the declared type, and values outside
 | `fragment` | early_tests: bool = False | Makes the next function a fragment stage. | `[fragment(early_tests=true)]` |
 | `geometry` | in: str ∈ {points,lines,triangles,lines_adjacency,triangles_adjacency} = 'triangles'; out: str ∈ {points,line_strip,triangle_strip} = 'triangle_strip'; max_verts: int = 3; stream: int = None | Makes the next function a geometry stage. | `[geometry(in='points', out='triangle_strip', max_verts=6)]` |
 | `glsl` | raw GLSL (verbatim, not parsed as arguments) | Escapes into raw GLSL: injects the text verbatim immediately before this function's body. The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine. | `[glsl(out vec4 fragColor;)]` |
+| `in` | name: str | Gives the next function, a stage, the members of a varyings struct as inputs. | `[in(VertexOut)]` |
 | `include` | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
+| `out` | name: str | Gives the next function, a stage, the members of a varyings struct as outputs. | `[out(VertexOut)]` |
 | `program` | name: str | Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval. | `[program('default', vertex='vs_main', fragment='fs_main')]` |
 | `shared` | raw GLSL (verbatim, not parsed as arguments) | Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits 'shared Type name;' before its body. Type may be a struct (read as name.member). | `[shared(uint groupTotal)]`<br>`[shared(Reduction reduction)]` |
 | `tess_control` | vertices: int = 0 | Makes the next function a tessellation control stage. | `[tess_control(vertices=3)]` |
 | `tess_eval` | in: str ∈ {triangles,quads,isolines} = 'triangles'; spacing: str ∈ {equal_spacing,fractional_even_spacing,fractional_odd_spacing} = 'equal_spacing'; order: str ∈ {cw,ccw} = 'ccw'; point_mode: bool = False | Makes the next function a tessellation evaluation stage. | `[tess_eval(in='quads', spacing='fractional_odd_spacing')]` |
 | `uniforms` | layout: str ∈ {,std140} = '' | Declares loose uniforms (default), or a std140 UBO block, from the following struct. | `[uniforms(std140)]`<br>`struct Frame { mat4 view; float time; };` |
-| `uses` | name: str; dir: str ∈ {in,out} = 'in' | References a declared varyings interface for this function's stage, in the given direction. | `[uses(VertexOut, dir='out')]` |
-| `varyings` | locations: bool = True | Declares a flat varying interface from the following struct; emits GLSL only per [uses(...)] reference, one direction per stage. | `[varyings]`<br>`struct VertexOut { vec3 color; vec2 uv; };` |
+| `varyings` | locations: bool = True | Declares a flat varying interface from the following struct; a stage takes it with [in(...)] or [out(...)]. | `[varyings]`<br>`struct VertexOut { vec3 color; vec2 uv; };` |
 | `vertex` | — | Makes the next function a vertex stage. | `[vertex]` |
 
 ## Notes that the table cannot express

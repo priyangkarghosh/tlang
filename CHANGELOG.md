@@ -33,9 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A function's stage is an attribute of its own, with the stage's settings: `[compute(16, 16)]`, `[vertex]`,
   `[fragment(early_tests=true)]`, `[geometry(in='points')]`, `[tess_control(vertices=3)]` and `[tess_eval]`.
   `[program(...)]` takes the same names. A size that `[compute]` isn't given is 1.
+- `[in(VertexOut)]` and `[out(VertexOut)]` are `[uses(VertexOut, dir='in')]` and `[uses(VertexOut, dir='out')]`.
 
 ### Removed
-- `[link(...)]`, `[export]`, `[shader(...)]` and `[numthreads(...)]`.
+- `[link(...)]`, `[export]`, `[shader(...)]`, `[numthreads(...)]` and `[uses(...)]`.
 - `[extend!(...)]` and `[require(...)]`: write `[extend(...)]`.
 - `[triangles]`, `[quads]`, `[max_verts(n)]`, `[cw]`, `[early_fragment_tests]` and the other attributes that
   were one setting of a stage, and `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` and `[frag(...)]`.
@@ -44,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Added
+- `field[q]` reads a texel of a sampler or an image, and `image[q] = v;` writes one, of 1 to 4 channels.
 - `pipeline.render()` and the like take bindings, as a dispatch does.
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.

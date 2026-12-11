@@ -24,7 +24,7 @@ from tlang.shader_source_line import ShaderSourceLine
 
 
 class InterfaceRef(NamedTuple):
-    """A `[uses(...)]`, looked up when the interfaces of all includes are known."""
+    """An `[in(...)]` or `[out(...)]`, looked up when the interfaces of all includes are known."""
     name: str
     direction: str
     location: SourceLocation

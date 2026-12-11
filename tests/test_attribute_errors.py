@@ -28,7 +28,7 @@ def kernels(source: str) -> list[str]:
     ("[computee]\n" + KERNEL, "Did you mean 'compute'"),
     ('[vertex(3)]\n' + KERNEL, "unexpected argument '3'"),
     ('[compute] [vertex]\n' + KERNEL, 'already a compute stage'),
-    ("[vertex]\n[uses(A, out)]\n" + KERNEL, "unexpected argument 'out'"),
+    ("[vertex]\n[in(A, out)]\n" + KERNEL, "unexpected argument 'out'"),
     ("[compute(8, 8, 8, 8)]\n" + KERNEL, "unexpected argument '8'"),
 ])
 def test_an_attribute_mistake_is_an_error_at_its_line(source, message):

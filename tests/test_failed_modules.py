@@ -38,6 +38,6 @@ def test_its_error_is_the_one_raised(make_shader_dir, kind):
 
 
 def test_an_interface_error_is_the_one_raised(make_shader_dir):
-    base = "[vertex, uses(Missing)]\nvoid vs() {}\n"
+    base = "[vertex, in(Missing)]\nvoid vs() {}\n"
     with pytest.raises(TlangAttributeError, match='Missing'):
         ShaderManager(ctx=NO_GL, version='460 core', dir=str(make_shader_dir(TREE | {'base.tlang': base})))

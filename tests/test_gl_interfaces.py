@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          test_gl_interfaces.py
 # @description   GL-marked integration tests for [varyings]/[uniforms]/
-#                [buffer]/[uses(...)]: builds and links a real vert+frag
+#                [buffer]/[in(...)]: builds and links a real vert+frag
 #                program, dispatches a compute kernel, and confirms the
 #                V4 headline diagnostic replaces the driver's unlocated
 #                link failure on a real typo.
@@ -22,7 +22,7 @@ VARYINGS_SRC = """\
 struct VertexOut {{ vec3 color; vec2 uv; }};
 
 [vertex]
-[uses(VertexOut, dir='out')]
+[out(VertexOut)]
 void vs_main() {{
     color = vec3(1.0, 0.0, 0.0);
     uv = vec2(0.0, 0.0);
@@ -30,7 +30,7 @@ void vs_main() {{
 }}
 
 [fragment]
-[uses(VertexOut, dir='in')]
+[in(VertexOut)]
 [glsl(out vec4 fragColor;)]
 void fs_main() {{
     fragColor = vec4(color, 1.0);
@@ -65,7 +65,7 @@ def test_varying_name_typo_raises_located_error_instead_of_driver_link_failure(g
     instead raise TlangAttributeError naming both entry points, both interface
     names, and both source lines -- before the driver is ever asked to link."""
     bad_src = VARYINGS_SRC.format().replace(
-        "[uses(VertexOut, dir='in')]", "[uses('VertexOu', dir='in')]",
+        "[in(VertexOut)]", "[in(VertexOu)]",
     )
     d = make_shader_dir({'demo.tlang': bad_src})
     from tlang import ShaderManager
@@ -128,14 +128,14 @@ CONST_ARRAY_SRC = """\
 struct Batch {{ vec4 items[{{{{ N }}}}]; }};
 
 [vertex]
-[uses(Batch, dir='out')]
+[out(Batch)]
 void vs_main() {{
     items[0] = vec4(1.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }}
 
 [fragment]
-[uses(Batch, dir='in')]
+[in(Batch)]
 [glsl(out vec4 fragColor;)]
 void fs_main() {{
     fragColor = items[0];

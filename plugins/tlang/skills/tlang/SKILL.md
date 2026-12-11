@@ -48,7 +48,7 @@ resource once as a struct, reference it by name from each stage:
 [varyings]
 struct MeshVertex { vec3 position; vec3 normal; };
 
-// Varyings passed vertex -> fragment. Declared once; both [uses(...)] below
+// Varyings passed vertex -> fragment. Declared once; both stages below
 // reference it, so layout(location=N) matches by construction.
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
@@ -60,8 +60,8 @@ struct Frame { float time; };
 [program('default', vertex='vs_main', fragment='fs_main')]   // required to link a raster stage
 
 [vertex]
-[uses(MeshVertex, dir='in')]     // vertex attributes in
-[uses(VertexOut,  dir='out')]    // varyings out
+[in(MeshVertex)]     // vertex attributes in
+[out(VertexOut)]    // varyings out
 void vs_main() {
     color = normal * 0.5 + 0.5;
     uv = position.xy;
@@ -69,7 +69,7 @@ void vs_main() {
 }
 
 [fragment]
-[uses(VertexOut, dir='in')]      // SAME declaration -> matches by construction
+[in(VertexOut)]      // SAME declaration -> matches by construction
 [glsl(                  // escape hatch for anything structs can't express
     out vec4 fragColor;
 )]
@@ -102,9 +102,8 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
 - **Locations come from member order.** `mat4` consumes 4 locations, `vec3` consumes 1.
   Reordering or inserting a member shifts every location after it. Use
   `member_locations(decl)` (importable from `tlang`) instead of computing by hand.
-- **`[uses(name, dir=...)]`** only names a `[varyings]` declaration — never
-  `[uniforms]`/`[buffer]` — and takes exactly one `dir='in'` and one `dir='out'` per
-  stage function. A second `dir='out'` on the same function is a build error.
+- **`[in(Name)]` and `[out(Name)]`** only name a `[varyings]` declaration — never
+  `[uniforms]`/`[buffer]` — and a stage function takes one of each at most.
 - **The declaration follows its attribute directly** — on the same line or the next,
   with nothing between: `[varyings] struct VertexOut { vec3 color; };` and the two-line
   form are equivalent.
@@ -118,7 +117,7 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
   rather than an integer literal. Leaving it out is a build-time error naming the
   member.
 - **Geometry/tess stages array their per-vertex `in` (and tess-control `out`)
-  interfaces automatically** — `[uses(..., dir='in')]` emits `in vec3 color[];`, you
+  interfaces automatically** — `[in(...)]` emits `in vec3 color[];`, you
   index `color[i]`. Do not add your own `[]`.
 - **`[glsl(...)]` still works and is not deprecated** — it's the escape hatch
   for interface blocks, mixed-direction resources, and anything the struct form can't
@@ -204,7 +203,7 @@ shaders.stdout.dropped            # lines lost: only ~125 a dispatch get through
 | Question | Read |
 |---|---|
 | Every attribute, its args, valid stages | `references/attributes.md` (generated — do not hand-edit) |
-| Declaring varyings/uniforms/buffers as structs, locations, `[uses]`, `[glsl]`, reflection | `references/resources.md` |
+| Declaring varyings/uniforms/buffers as structs, locations, `[in]`, `[out]`, `[glsl]`, reflection | `references/resources.md` |
 | `ShaderManager`, `Kernel`, `Pipeline`, `Graph`, `BufferPool`, `printf`: building, binding, running | `references/runtime.md` |
 | An exact error message and what to do about it | `references/errors.md` |
 | Full working shaders to copy: compute kernel, vert+frag with structured varyings, cross-module include, geometry stage | `references/patterns.md` |

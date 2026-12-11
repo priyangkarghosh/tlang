@@ -22,7 +22,7 @@ struct VertexOut { vec3 color; vec2 uv; };
 [program('default', vertex='vs_main', fragment='fs_main')]
 
 [vertex]
-[uses(VertexOut, dir='out')]
+[out(VertexOut)]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     uv = vec2(0.0);
@@ -30,7 +30,7 @@ void vs_main() {
 }
 
 [fragment]
-[uses(VertexOut, dir='in')]
+[in(VertexOut)]
 [glsl(
     out vec4 fragColor;
 )]

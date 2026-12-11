@@ -33,7 +33,7 @@ check('every module built', demo.ok and compute.ok)
 check('a module that is not there is not in it', 'nope' not in shaders)
 check('no build failures', shaders.failures == {}, str(shaders.failures))
 
-# --- raster: [program], [varyings], [uses], [uniforms] ---------------------
+# --- raster: [program], [varyings], [in], [out], [uniforms] ---------------------
 
 check('program linked', 'default' in demo.pipelines)
 check('varyings interface registered', 'VertexOut' in demo.interfaces)

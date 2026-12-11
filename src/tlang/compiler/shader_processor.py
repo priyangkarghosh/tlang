@@ -301,7 +301,7 @@ class ShaderProcessor:
     )
 
     def resolve_interfaces(self, table: InterfaceTable) -> None:
-        """Writes the GLSL of each `[uses(...)]`, or raises with every one that is wrong."""
+        """Writes the GLSL of each `[in(...)]` and `[out(...)]`, or raises with every one that is wrong."""
         self.resolved_interfaces = table
         problems: list[str] = []
         quiet = Diagnostics(strict=False)
@@ -323,7 +323,7 @@ class ShaderProcessor:
         for ref in func.iface_refs:
             if (existing := seen.get(ref.direction)) is not None:
                 problems.append(
-                    f"{ref.location}: [uses('{ref.name}', dir='{ref.direction}')]: function '{func.name}' "
+                    f"{ref.location}: [{ref.direction}({ref.name})]: function '{func.name}' "
                     f"already declares an '{ref.direction}' interface ('{existing.name}' at {existing.location}); "
                     f"a stage may reference one interface per direction"
                 )
@@ -332,7 +332,7 @@ class ShaderProcessor:
 
             if func.stage is ShaderStage.COMP:
                 problems.append(
-                    f"{ref.location}: [uses('{ref.name}')]: function '{func.name}' is a compute stage; "
+                    f"{ref.location}: [{ref.direction}({ref.name})]: function '{func.name}' is a compute stage; "
                     f"compute has no stage interface direction to attach '{ref.name}' to"
                 )
                 continue
@@ -340,16 +340,16 @@ class ShaderProcessor:
             if (decl := table.resolve(ref.name, ref.location, quiet)) is None:
                 suggestion = _did_you_mean(ref.name, sorted(d.name for d in table))
                 problems.append(
-                    f"{ref.location}: [uses('{ref.name}')]: no interface named '{ref.name}' is declared "
+                    f"{ref.location}: [{ref.direction}({ref.name})]: no interface named '{ref.name}' is declared "
                     f"or included.{suggestion}"
                 )
                 continue
 
             if decl.kind is not InterfaceKind.VARYINGS:
                 problems.append(
-                    f"{ref.location}: [uses('{ref.name}')]: '{ref.name}' is a {decl.kind.value} interface "
+                    f"{ref.location}: [{ref.direction}({ref.name})]: '{ref.name}' is a {decl.kind.value} interface "
                     f"(declared {decl.location}), not varyings; only a [varyings] declaration can be "
-                    f"referenced with [uses(...)]"
+                    f"referenced with [{ref.direction}(...)]"
                 )
                 continue
 
@@ -367,7 +367,7 @@ class ShaderProcessor:
     ) -> None:
         """Checks that the varyings of a program's neighbouring stages match.
 
-        Skips a stage that `[uses]` none, as it may declare its own in GLSL.
+        Skips a stage with neither an `[in]` nor an `[out]`, as it may declare its own in GLSL.
         """
         present = [s for s in self._PIPELINE_ORDER if s in pdef.stages]
         for stage_a, stage_b in zip(present, present[1:]):

@@ -257,8 +257,8 @@ class AttributeHandlers:
         AttributeHandlers._declare_interface(ctx, InterfaceKind.BUFFER, {'layout': args['layout'], 'name': name})
 
     @staticmethod
-    def uses(ctx: FuncCtx, args: dict[str, Any]) -> None:
-        ctx.func.iface_refs.append(InterfaceRef(args['name'], args['dir'], ctx.attr.location))
+    def reference(ctx: FuncCtx, args: dict[str, Any]) -> None:
+        ctx.func.iface_refs.append(InterfaceRef(args['name'], ctx.attr.name, ctx.attr.location))
 
     @staticmethod
     def _parse_extern_flags(ctx: AttrCtx) -> str | None:
@@ -496,7 +496,7 @@ SPECS: list[AttrSpec] = [
         name='varyings',
         params=(Param('locations', bool, default=True),),
         handler=AttributeHandlers.varyings,
-        summary="Declares a flat varying interface from the following struct; emits GLSL only per [uses(...)] reference, one direction per stage.",
+        summary="Declares a flat varying interface from the following struct; a stage takes it with [in(...)] or [out(...)].",
         example="[varyings]\nstruct VertexOut { vec3 color; vec2 uv; };",
     ),
     AttrSpec(
@@ -534,14 +534,14 @@ SPECS: list[AttrSpec] = [
     ),
 
     AttrSpec(
-        name='uses', deferred=True,
-        params=(
-            Param('name', str, positional=0),
-            Param('dir', str, choices=('in', 'out'), default='in'),
-        ),
-        handler=AttributeHandlers.uses,
-        summary="References a declared varyings interface for this function's stage, in the given direction.",
-        example="[uses(VertexOut, dir='out')]",
+        name='in', deferred=True, params=(Param('name', str, positional=0),), handler=AttributeHandlers.reference,
+        summary="Gives the next function, a stage, the members of a varyings struct as inputs.",
+        example="[in(VertexOut)]",
+    ),
+    AttrSpec(
+        name='out', deferred=True, params=(Param('name', str, positional=0),), handler=AttributeHandlers.reference,
+        summary="Gives the next function, a stage, the members of a varyings struct as outputs.",
+        example="[out(VertexOut)]",
     ),
 ]
 

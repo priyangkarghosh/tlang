@@ -26,14 +26,14 @@ struct Corner { vec2 uv; };
 [program('present', vertex='vs_present', fragment='fs_present')]
 
 [vertex]
-[uses(Corner, dir='out')]
+[out(Corner)]
 void vs_present() {
     uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
     gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
 [fragment]
-[uses(Corner, dir='in')]
+[in(Corner)]
 [glsl(out vec4 color;)]
 void fs_present() {
     color = texture(_scene, uv);

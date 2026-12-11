@@ -202,7 +202,7 @@ instead of hand-written and duplicated across stages:
 struct VertexOut { vec3 color; vec2 uv; };
 
 [vertex]
-[uses(VertexOut, dir='out')]
+[out(VertexOut)]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     uv = vec2(0.0, 0.0);
@@ -210,7 +210,7 @@ void vs_main() {
 }
 
 [fragment]
-[uses(VertexOut, dir='in')]
+[in(VertexOut)]
 [glsl(out vec4 fragColor;)]
 void fs_main() {
     fragColor = vec4(color, 1.0);
@@ -231,7 +231,7 @@ never.
 
 | Attribute | Declares | Emits |
 |---|---|---|
-| `[varyings]` | a stage-to-stage interface | nothing at module scope — only through `[uses(...)]`, per stage (see below) |
+| `[varyings]` | a stage-to-stage interface | nothing at module scope — only through `[in(...)]` or `[out(...)]`, per stage (see below) |
 | `[uniforms]` | loose uniforms (default) | `uniform <type> <name>;` per member |
 | `[uniforms(std140)]` | a UBO block | `layout(std140) uniform Name { ... };` |
 | `[buffer(std430)]` (or `std140`) | an SSBO block | `layout(std430) buffer Name { ... };` |
@@ -244,23 +244,23 @@ simply stripped, the same as an unreferenced raw `buffer`/`uniform` block.
 
 `[varyings]` is different: it has no single correct module-scope form (the same
 declaration is `out` in the vertex stage and `in` in the fragment stage), so it emits
-nothing until a stage brings it in with `[uses(...)]`.
+nothing until a stage brings it in with `[in(...)]` or `[out(...)]`.
 
-**`[uses(Name, dir='in'|'out')]`** ties one stage function to one declared `[varyings]`
+**`[in(Name)]` and `[out(Name)]`** tie one stage function to one declared `[varyings]`
 interface, in one direction:
 
 ```glsl
 [vertex]
-[uses(MeshVertex, dir='in')]     // vertex attributes
-[uses(VertexOut,  dir='out')]    // varyings out
+[in(MeshVertex)]     // vertex attributes
+[out(VertexOut)]    // varyings out
 void vs_main() { ... }
 ```
 
-A stage may reference at most one interface per direction — a second `[uses(..., dir='out')]`
-on the same function is a build error naming both interfaces and both lines. `[uses(...)]`
+A stage may reference at most one interface per direction — a second `[out(...)]`
+on the same function is a build error naming both interfaces and both lines. `[in(...)]` or `[out(...)]`
 only accepts a `[varyings]` declaration; naming a `[uniforms]` or `[buffer]` struct is
 rejected, naming the kind it actually is. Compute stages have no stage in/out to attach
-to, so `[uses(...)]` on a `[compute]` function is also an error.
+to, so `[in(...)]` or `[out(...)]` on a `[compute]` function is also an error.
 
 **Locations come from member order, not an allocator.** The first member gets location
 0; each subsequent member's location is the previous one plus how many location slots
@@ -299,7 +299,7 @@ as the fix.
 
 **Geometry and tessellation stages array their per-vertex interfaces automatically.**
 GLSL requires `in vec3 color[];` (not `in vec3 color;`) for a per-vertex input on these
-stages — `[uses(..., dir='in')]` emits the arrayed form for you:
+stages — `[in(...)]` emits the arrayed form for you:
 
 | stage | `in` arrayed? | `out` arrayed? |
 |---|---|---|
@@ -311,7 +311,7 @@ stages — `[uses(..., dir='in')]` emits the arrayed form for you:
 
 ```glsl
 [geometry(in='triangles', out='triangle_strip', max_verts=3)]
-[uses(VOut, dir='in')]
+[in(VOut)]
 void gs_main() {
     for (int i = 0; i < 3; i++) {
         gColor = color[i];              // `color` is `in vec3 color[];` here
@@ -337,10 +337,10 @@ void fs_main() { fragColor = vec4(1.0); }
 
 **Cross-stage validation.** Because both stages of a `[program(...)]` reference the
 declaration by name, a typo or a divergent struct is caught before the driver ever sees
-the GLSL. A one-character typo in one stage's `[uses(...)]`:
+the GLSL. A one-character typo in one stage's `[in(...)]`:
 
 ```
-demo:13: [uses('VertexOu')]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
+demo:13: [in(VertexOu)]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
 demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:2) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:13). Did you mean 'VertexOut'?
 ```
 
@@ -507,7 +507,7 @@ Every exception derives from `TlangError` and carries a `module:line` location:
 | Exception | Raised when |
 |---|---|
 | `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated function body, malformed `[varyings]`/`[uniforms]`/`[buffer]` struct |
-| `TlangAttributeError` | unknown or misapplied attribute, bad arguments, invalid `[program(...)]`, unresolved or mismatched `[uses(...)]` interface |
+| `TlangAttributeError` | unknown or misapplied attribute, bad arguments, invalid `[program(...)]`, an interface that isn't there or doesn't match |
 | `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing constant |
 | `TlangBindingError` | binding conflict or exhaustion, unknown block name at runtime |
 | `TlangCompileError` | a stage failed to compile — carries `.stage`, `.entry_point`, `.source` |
@@ -558,7 +558,7 @@ is a confusing compile error), but an unrelated identifier of the same name else
 the file will keep a block alive.
 
 **A stage references one `[varyings]` interface per direction.** A vertex stage can
-`[uses(..., dir='in')]` one interface and `[uses(..., dir='out')]` one interface, no
+`[in(...)]` one interface and `[out(...)]` one interface, no
 more — there's no way to compose two structs into one stage's inputs short of putting
 every member in a single struct.
 

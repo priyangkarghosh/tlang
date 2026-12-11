@@ -15,7 +15,7 @@ from tlang.errors import (
 | Exception | Raised when |
 |---|---|
 | `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated body, malformed `[varyings]`/`[uniforms]`/`[buffer]` struct |
-| `TlangAttributeError` | unknown/misapplied attribute, bad arguments, invalid `[program(...)]`, unresolved/mismatched `[uses(...)]` |
+| `TlangAttributeError` | unknown/misapplied attribute, bad arguments, invalid `[program(...)]`, an interface that isn't there or doesn't match |
 | `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing shader dir, missing template constant, `{{ }}` template syntax error |
 | `TlangBindingError` | binding conflict/exhaustion, unknown block name at runtime, stage over its block limit |
 | `TlangCompileError` | a stage failed to compile — carries `.stage`, `.entry_point`, `.source` |
@@ -86,12 +86,12 @@ demo:8: '_out' is an image, which takes a whole texel at a time: '_out[...] = v'
 demo:8: '_field' is a sampler2D, which can't be written
 ```
 
-## `[varyings]`/`[uses(...)]` errors
+## `[varyings]`, `[in(...)]` and `[out(...)]` errors
 
-**Typo in `[uses(...)]` — reported twice: once at the attribute, once at the
+**Typo in `[in(...)]` — reported twice: once at the attribute, once at the
 program's cross-stage check, both with did-you-mean:**
 ```
-demo:12: [uses('VertexOu')]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
+demo:12: [in(VertexOu)]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
 demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:3) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:12). Did you mean 'VertexOut'?
 ```
 
@@ -100,19 +100,19 @@ demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (de
 a: 'VertexOut' is declared differently in two modules: b:3 has 'vec4 color' but a:4 has 'vec3 color'
 ```
 
-**Second `[uses(..., dir=...)]` for a direction already claimed on this function:**
+**A second `[in(...)]` or `[out(...)]` on one function:**
 ```
-demo:9: [uses('B', dir='out')]: function 'vs_main' already declares an 'out' interface ('A' at demo:8); a stage may reference one interface per direction
-```
-
-**`[uses(...)]` on a compute stage** (no in/out to attach to):
-```
-demo:6: [uses('A')]: function 'cs_bad' is a compute stage; compute has no stage interface direction to attach 'A' to
+demo:9: [out(B)]: function 'vs_main' already declares an 'out' interface ('A' at demo:8); a stage may reference one interface per direction
 ```
 
-**`[uses(...)]` naming a `[uniforms]`/`[buffer]` struct instead of `[varyings]`:**
+**On a compute stage**:
 ```
-demo:6: [uses('Frame')]: 'Frame' is a uniforms interface (declared demo:3), not varyings; only a [varyings] declaration can be referenced with [uses(...)]
+demo:6: [in(A)]: function 'cs_bad' is a compute stage; compute has no stage interface direction to attach 'A' to
+```
+
+**`[in(...)]` naming a `[uniforms]`/`[buffer]` struct instead of `[varyings]`:**
+```
+demo:6: [in(Frame)]: 'Frame' is a uniforms interface (declared demo:3), not varyings; only a [varyings] declaration can be referenced with [in(...)]
 ```
 
 **Missing `[varyings(locations=false)]` on a member with no measurable location
@@ -511,7 +511,7 @@ demo(5) : error C1503: undefined variable "broken_ident"
 ```
 
 **A `[program(...)]` link failure** (e.g. a raw `[glsl(...)]` on each stage
-declaring the same varying name with mismatched types — the struct/`[uses(...)]`
+declaring the same varying name with mismatched types — the struct form
 form catches this before it ever reaches the driver; raw declarations don't get that
 check):
 ```

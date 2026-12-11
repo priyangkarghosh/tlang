@@ -7,7 +7,7 @@ stripped exactly like a hand-written `buffer`/`uniform` block.
 
 | Attribute | Declares | Emits |
 |---|---|---|
-| `[varyings]` | stage-to-stage interface (also used for vertex attributes) | nothing at module scope — only through `[uses(...)]`, per stage |
+| `[varyings]` | stage-to-stage interface (also used for vertex attributes) | nothing at module scope — only through `[in(...)]` or `[out(...)]`, per stage |
 | `[uniforms]` | loose uniforms (default) | `uniform <type> <name>;` per member |
 | `[uniforms(std140)]` | a UBO block | `layout(std140) uniform Name { ... };` |
 | `[buffer(std430)]` (or `std140`) | an SSBO block | `layout(std430) buffer Name { ... };` |
@@ -37,7 +37,7 @@ they mean the same thing regardless of which stage reads them, so they need no
 direction and are visible at module scope to any stage that references a member.
 `[varyings]` is different: the same declaration is `out` in the vertex stage and `in`
 in the fragment stage, so it has no single correct module-scope form and emits nothing
-until a stage brings it in with `[uses(...)]`.
+until a stage brings it in with `[in(...)]` or `[out(...)]`.
 
 ## `[buffer]` single-declarator shorthand
 
@@ -295,25 +295,25 @@ build time and retained memory are identical to a build predating this feature.
 `precompile=[...]` cannot be combined with `= default` — `precompile=[...]` already supplies
 every value this constant will ever take, so a fallback default has nothing left to fall back to.
 
-## `[uses(Name, dir='in'|'out')]`
+## `[in(Name)]` and `[out(Name)]`
 
 Ties one stage function to one declared `[varyings]` interface, in one direction:
 
 ```glsl
 [vertex]
-[uses(MeshVertex, dir='in')]     // vertex attributes
-[uses(VertexOut,  dir='out')]    // varyings out
+[in(MeshVertex)]     // vertex attributes
+[out(VertexOut)]    // varyings out
 void vs_main() { ... }
 ```
 
-- One interface per direction per stage. A second `[uses(..., dir='out')]` on the same
+- One interface per direction per stage. A second `[out(...)]` on the same
   function is a build error naming both interfaces and both lines — not a silent
   overwrite.
 - Only accepts a `[varyings]` declaration. Naming a `[uniforms]`/`[buffer]` struct is
   rejected, and the message names the kind it actually is.
-- Compute stages have no in/out to attach to — `[uses(...)]` on a `[compute]`
+- Compute stages have no in/out to attach to — `[in(...)]` or `[out(...)]` on a `[compute]`
   function is a build error.
-- `[varyings]` used for vertex attributes (`dir='in'` on the vertex stage) works the
+- `[varyings]` used for vertex attributes (`[in(...)]` on the vertex stage) works the
   same as any other varyings interface; there's no separate "attributes" attribute.
 
 ## Locations
@@ -367,7 +367,7 @@ this is true even though `N` will resolve to a concrete integer later. Always us
 ## Geometry and tessellation: automatic arraying
 
 GLSL requires `in vec3 color[];` (not `in vec3 color;`) for a per-vertex input on
-these stages. `[uses(..., dir=...)]` emits the arrayed form automatically — you index
+these stages. `[in(...)]` and `[out(...)]` emit the arrayed form automatically — you index
 the member, you never write your own `[]`:
 
 | stage | `in` arrayed? | `out` arrayed? |
@@ -388,15 +388,15 @@ struct GOut { vec3 gcolor; };
 [program('default', vertex='vs_main', geometry='gs_main', fragment='fs_main')]
 
 [vertex]
-[uses(VOut, dir='out')]
+[out(VOut)]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
 [geometry(in='triangles', out='triangle_strip', max_verts=3)]
-[uses(VOut, dir='in')]
-[uses(GOut, dir='out')]
+[in(VOut)]
+[out(GOut)]
 void gs_main() {
     for (int i = 0; i < 3; i++) {
         gcolor = color[i];              // `color` is `in vec3 color[];` here
@@ -407,7 +407,7 @@ void gs_main() {
 }
 
 [fragment]
-[uses(GOut, dir='in')]
+[in(GOut)]
 [glsl( out vec4 fragColor; )]
 void fs_main() { fragColor = vec4(gcolor, 1.0); }
 ```
@@ -462,10 +462,10 @@ form for new code; do not "fix" existing `[glsl(...)]` usage unasked.
 ## Cross-stage and cross-module validation
 
 Because both stages of a `[program(...)]` reference an interface by name, a mismatch
-is caught before the driver ever sees GLSL. A typo in one stage's `[uses(...)]`:
+is caught before the driver ever sees GLSL. A typo in one stage's `[in(...)]`:
 
 ```
-demo:12: [uses('VertexOu')]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
+demo:12: [in(VertexOu)]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
 demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:3) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:12). Did you mean 'VertexOut'?
 ```
 
