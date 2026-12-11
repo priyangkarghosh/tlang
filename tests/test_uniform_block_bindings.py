@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_uniform_block_bindings.py
-# @description   GL-free regression tests for BindingRegistry's
+# @description   GL-free regression tests for the registry's
 #                generalisation to uniform blocks: the shared
 #                buffer/uniform regex template, DCE over both
 #                keywords, two-pool allocation, and verify_link's
@@ -13,15 +13,16 @@ import logging
 import pytest
 
 import tlang.compiler.binding_registry as br
-from tlang.compiler.binding_registry import BindingRegistry, BLOCK_PATTERN
+from tlang.compiler.binding_registry import allocate
+from tlang.compiler.declarations import BLOCK_PATTERN
 from tlang.compiler.dead_code import remove_dead_blocks
 from tlang.errors import TlangBindingError
 from tlang.shader_stages import ShaderStage
 
 
 class _FakeCtx:
-    """Duck-typed stand-in for `moderngl.Context` -- `_stage_limit`/`_max_pool`
-    only ever touch `.info.get(key)`, so no real GL is needed to exercise them."""
+    """Duck-typed stand-in for `moderngl.Context` -- the limits only
+    ever touch `.info.get(key)`, so no real GL is needed to exercise them."""
 
     def __init__(self, info: dict):
         self.info = info
@@ -178,16 +179,6 @@ def _comp_src(*blocks: str) -> dict[ShaderStage, str]:
     return {ShaderStage.COMP: '\n'.join(blocks) + '\nvoid main() {}\n'}
 
 
-def test_allocate_artifact_returns_three_tuple():
-    ctx = _ctx()
-    stage_sources = _comp_src("layout(std430) buffer Data { uint x[]; };")
-    result = BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
-    assert len(result) == 3
-    patched, ssbo_canon, uniform_canon = result
-    assert ssbo_canon == {'Data': 0}
-    assert uniform_canon == {}
-
-
 def test_ssbo_and_uniform_blocks_allocate_from_independent_pools():
     """Both pools start numbering from 0 -- a shared `Data` SSBO and a
     `Frame` uniform block in the same stage must each land at 0 in their
@@ -197,11 +188,11 @@ def test_ssbo_and_uniform_blocks_allocate_from_independent_pools():
         "layout(std430) buffer Data { uint x[]; };",
         "layout(std140) uniform Frame { float time; };",
     )
-    patched, ssbo_canon, uniform_canon = BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
-    assert ssbo_canon == {'Data': 0}
-    assert uniform_canon == {'Frame': 0}
-    assert 'Frame' not in ssbo_canon
-    assert 'Data' not in uniform_canon
+    patched, bindings = allocate(ctx, 'art', stage_sources, {})
+    assert bindings.buffers == {'Data': 0}
+    assert bindings.uniform_blocks == {'Frame': 0}
+    assert 'Frame' not in bindings.buffers
+    assert 'Data' not in bindings.uniform_blocks
 
 
 def test_explicit_pins_on_same_index_in_different_pools_do_not_conflict():
@@ -210,16 +201,16 @@ def test_explicit_pins_on_same_index_in_different_pools_do_not_conflict():
         "layout(std430, binding = 0) buffer Data { uint x[]; };",
         "layout(std140, binding = 0) uniform Frame { float time; };",
     )
-    patched, ssbo_canon, uniform_canon = BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
-    assert ssbo_canon == {'Data': 0}
-    assert uniform_canon == {'Frame': 0}
+    patched, bindings = allocate(ctx, 'art', stage_sources, {})
+    assert bindings.buffers == {'Data': 0}
+    assert bindings.uniform_blocks == {'Frame': 0}
 
 
 def test_explicit_uniform_binding_pin_is_patched_into_source():
     ctx = _ctx()
     stage_sources = _comp_src("layout(std140) uniform Frame { float time; };")
-    patched, ssbo_canon, uniform_canon = BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
-    assert uniform_canon == {'Frame': 0}
+    patched, bindings = allocate(ctx, 'art', stage_sources, {})
+    assert bindings.uniform_blocks == {'Frame': 0}
     assert 'layout(binding = 0, std140) uniform Frame' in patched[ShaderStage.COMP]
 
 
@@ -230,7 +221,7 @@ def test_two_uniform_blocks_explicitly_pinned_to_same_binding_raises():
         "layout(std140, binding = 2) uniform B { float b; };",
     )
     with pytest.raises(TlangBindingError):
-        BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
+        allocate(ctx, 'art', stage_sources, {})
 
 
 def test_per_stage_uniform_block_limit_is_enforced():
@@ -240,7 +231,7 @@ def test_per_stage_uniform_block_limit_is_enforced():
         "layout(std140) uniform B { float b; };",
     )
     with pytest.raises(TlangBindingError, match="uniform"):
-        BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
+        allocate(ctx, 'art', stage_sources, {})
 
 
 def test_uniform_pool_exhaustion_raises():
@@ -250,7 +241,7 @@ def test_uniform_pool_exhaustion_raises():
         "layout(std140) uniform B { float b; };",
     )
     with pytest.raises(TlangBindingError):
-        BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
+        allocate(ctx, 'art', stage_sources, {})
 
 
 def test_uniform_limit_fallback_logs_loudly_when_driver_omits_it(caplog):
@@ -263,12 +254,12 @@ def test_uniform_limit_fallback_logs_loudly_when_driver_omits_it(caplog):
     ctx = _FakeCtx(info)
     stage_sources = _comp_src("layout(std140) uniform A { float a; };")
     with caplog.at_level(logging.WARNING):
-        BindingRegistry.allocate_artifact(ctx, 'art', stage_sources, {})
+        allocate(ctx, 'art', stage_sources, {})
     assert any('GL_MAX_COMPUTE_UNIFORM_BLOCKS' in rec.message for rec in caplog.records)
 
 
 # ---------------------------------------------------------------------------
-# verify_link: UniformBlock branch (moderngl types monkeypatched, no GPU)
+# _verify: UniformBlock branch (moderngl types monkeypatched, no GPU)
 # ---------------------------------------------------------------------------
 
 class _FakeStorageBlock:
@@ -281,7 +272,12 @@ class _FakeUniformBlock:
 
 class _FakeLinked:
     def __init__(self, members): self._members = members
-    def get(self, name, default=None): return self._members.get(name, default)
+    def __iter__(self): return iter(self._members)
+    def __getitem__(self, name): return self._members[name]
+
+
+def _verify(linked, buffers, uniform_blocks):
+    br._verify(linked, 'art', br.Bindings(buffers, uniform_blocks, {}, {}, {}))
 
 
 @pytest.fixture
@@ -290,34 +286,28 @@ def fake_block_types(monkeypatch):
     monkeypatch.setattr(br, 'UniformBlock', _FakeUniformBlock)
 
 
-def test_verify_link_passes_when_reflected_uniform_binding_matches(fake_block_types):
+def test_verify_passes_when_reflected_uniform_binding_matches(fake_block_types):
     linked = _FakeLinked({'Data': _FakeStorageBlock(0), 'Frame': _FakeUniformBlock(3)})
-    BindingRegistry.verify_link(linked, {'Data': 0}, 'art', {'Frame': 3})  # must not raise
+    _verify(linked, {'Data': 0}, {'Frame': 3})  # must not raise
 
 
-def test_verify_link_raises_on_uniform_binding_mismatch(fake_block_types):
+def test_verify_raises_on_uniform_binding_mismatch(fake_block_types):
     linked = _FakeLinked({'Frame': _FakeUniformBlock(5)})
     with pytest.raises(TlangBindingError):
-        BindingRegistry.verify_link(linked, {}, 'art', {'Frame': 2})
-
-
-def test_verify_link_ignores_missing_uniform_canon():
-    """`uniform_canon` is optional -- omitting it must not affect the SSBO check."""
-    linked = _FakeLinked({})
-    BindingRegistry.verify_link(linked, {}, 'art')  # must not raise
+        _verify(linked, {}, {'Frame': 2})
 
 
 # --- regression: commented-out block declarations must not reach the patcher ---
 
 @pytest.mark.parametrize("keyword", ["buffer", "uniform"])
-def test_patch_bindings_ignores_commented_out_declaration(keyword):
+def test_bind_blocks_ignores_commented_out_declaration(keyword):
     """Allocation scans masked source, patching scans raw, so a declaration inside a
     comment has no binding assigned. It must be left alone, not raise KeyError."""
     src = (
         f"/* leftover:\nlayout(std430) {keyword} Ghost {{ uint x[]; }};\n*/\n"
         f"layout(std430) {keyword} Live {{ uint y[]; }};\n"
     )
-    out = br.BindingRegistry._patch_bindings(src, keyword, {"Live": 0})
+    out = br._bind_blocks(src, keyword, {"Live": 0})
     assert "binding = 0" in out
     assert f"{keyword} Ghost" in out          # comment survives verbatim
     assert out.count("binding =") == 1        # ghost got no binding
@@ -325,7 +315,7 @@ def test_patch_bindings_ignores_commented_out_declaration(keyword):
 
 @pytest.mark.parametrize("comment", ["// layout(std430) buffer Ghost { uint x[]; };",
                                      "/* layout(std430) buffer Ghost { uint x[]; }; */"])
-def test_patch_bindings_line_and_block_comments(comment):
+def test_bind_blocks_line_and_block_comments(comment):
     src = f"{comment}\nlayout(std430) buffer Live {{ uint y[]; }};\n"
-    out = br.BindingRegistry._patch_bindings(src, "buffer", {"Live": 0})
+    out = br._bind_blocks(src, 'buffer', {"Live": 0})
     assert out.count("binding =") == 1

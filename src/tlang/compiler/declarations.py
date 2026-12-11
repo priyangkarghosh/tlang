@@ -1,20 +1,64 @@
 # -------------------------------------------------------------
 # @file          declarations.py
-# @description   Rewrites buffer, uniform block, sampler and image declarations into the one
-#                form the later passes look for.
+# @description   Finds the declarations of blocks, samplers, images and counters, and rewrites
+#                them into the one form the patterns here match.
 # @license       MIT
 # -------------------------------------------------------------
 
 import regex as re
 
-from tlang.compiler.binding_registry import BUFFER_QUALIFIER, IMAGE_TYPE_ALT, SAMPLER_TYPE_ALT
 from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangBindingError
+
+BUFFER_QUALIFIER = r'(?:readonly|writeonly|coherent|volatile|restrict)'
+
+
+def _block_pattern(keyword: str) -> re.Pattern:
+    """A block up to its '{', with the layout's arguments, the qualifiers and the name."""
+    return re.compile(
+        rf'layout\s*\(\s*([^)]*?)\s*\)\s*((?:{BUFFER_QUALIFIER}\s+)*){keyword}\s+(\w+)\s*{{',
+    )
+
+
+def _any_of(*names: str) -> str:
+    return '|'.join(sorted(set(names), key=len, reverse=True))
+
+
+def _opaque_pattern(types: str) -> re.Pattern:
+    """A uniform of one of the types, with its type and name."""
+    return re.compile(
+        rf'\buniform\s+(?:{BUFFER_QUALIFIER}\s+)*({types})\s+(\w+)\s*(?:\[[^\]]*\])?\s*;',
+    )
+
+
+_DIMS = (
+    '1D', '2D', '3D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DMS', '2DMSArray', 'Buffer',
+    '2DRect',
+)
+_SHADOW_DIMS = ('1D', '2D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DRect')
+_SAMPLER_TYPES = _any_of(
+    *(f'{prefix}sampler{dim}' for prefix in ('', 'i', 'u') for dim in _DIMS),
+    *(f'sampler{dim}Shadow' for dim in _SHADOW_DIMS),
+)
+_IMAGE_TYPES = _any_of(*(f'{prefix}image{dim}' for prefix in ('', 'i', 'u') for dim in _DIMS))
+
+# the form that normalize_declarations gives each declaration
+BLOCK_PATTERN = {keyword: _block_pattern(keyword) for keyword in ('buffer', 'uniform')}
+OPAQUE_PATTERN = {
+    'texture': _opaque_pattern(_SAMPLER_TYPES), 'image': _opaque_pattern(_IMAGE_TYPES),
+}
+ATOMIC_COUNTER_PATTERN = re.compile(r'\buniform\s+atomic_uint\s+(\w+)\s*(?:\[[^\]]*\])?\s*;')
+
+# what may come before the last two. One pattern for both parts took 60 times as long
+OPAQUE_PREFIX_PATTERN = re.compile(rf'layout\s*\(\s*([^)]*)\s*\)\s*(?:{BUFFER_QUALIFIER}\s+)*$')
+
+BINDING_PATTERN = re.compile(r'\bbinding\s*=\s*(\d+)\b')
+OFFSET_PATTERN = re.compile(r'\boffset\s*=\s*(\d+)\b')
 
 _PRECISION = ('highp', 'mediump', 'lowp')
 _QUALIFIER = rf'(?:{BUFFER_QUALIFIER}|{"|".join(_PRECISION)})'
 _BLOCK = re.compile(r'\b(buffer|uniform)\s+\w+\s*\{')
-_OPAQUE = re.compile(rf'\buniform\s+((?:{_QUALIFIER}\s+)*)({SAMPLER_TYPE_ALT}|{IMAGE_TYPE_ALT})\s+([^;{{}}()]+);')
+_OPAQUE = re.compile(rf'\buniform\s+((?:{_QUALIFIER}\s+)*)({_SAMPLER_TYPES}|{_IMAGE_TYPES})\s+([^;{{}}()]+);')
 _BEFORE = re.compile(rf'(?<!\w)(?:layout\s*\([^)]*\)\s*|{_QUALIFIER}\s+)+$')
 _LAYOUT = re.compile(r'layout\s*\(([^)]*)\)')
 _BINDING = re.compile(r'\blayout\s*\([^)]*\bbinding\s*=\s*+(?!\d+\s*[,)])([^,)]+)')

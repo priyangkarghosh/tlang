@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          test_atomic_counters.py
 # @description   Atomic counter binding allocation: discovery, 2-D (binding, offset) allocation
-#                (mirroring BindingRegistry's other pools but packing unpinned counters into one
+#                (mirroring the other pools but packing unpinned counters into one
 #                binding at successive 4-byte offsets, since two counters sharing a binding at
 #                different offsets is the idiomatic GLSL form), textual patching (atomic counters
 #                are invisible to moderngl reflection, unlike samplers/images, so an unpinned
@@ -9,7 +9,7 @@
 #                pruning via raw pyOpenGL (the only way to learn which declared counters a linked
 #                program actually kept active), and the Kernel/Pipeline `bind_counter` ergonomics.
 #
-#                Split like `test_texture_units.py`: a GL-free tier exercising BindingRegistry
+#                Split like `test_texture_units.py`: a GL-free tier allocating
 #                directly against a fake context, and a GL-marked tier building real
 #                kernels/pipelines and proving the right counter values actually arrive via
 #                readback -- not a mock.
@@ -21,7 +21,7 @@ import struct
 import pytest
 
 import tlang.compiler.binding_registry as br
-from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.binding_registry import allocate
 from tlang.errors import TlangBindingError
 from tlang.shader_stages import ShaderStage
 
@@ -51,7 +51,7 @@ def test_two_counters_in_one_artifact_get_distinct_binding_offset():
     pair."""
     ctx = _ctx()
     stage_sources = _comp_src("uniform atomic_uint a;", "uniform atomic_uint b;")
-    canon = BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+    canon = allocate(ctx, 'art', stage_sources, {})[1].counters
     assert set(canon) == {'a', 'b'}
     assert canon['a'][0] == canon['b'][0]  # packed into the same binding
     assert canon['a'][1] != canon['b'][1]  # at distinct offsets
@@ -64,7 +64,7 @@ def test_explicit_pin_is_honoured_and_not_moved():
         "layout(binding = 3, offset = 0) uniform atomic_uint pinned;",
         "uniform atomic_uint other;",
     )
-    canon = BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+    canon = allocate(ctx, 'art', stage_sources, {})[1].counters
     assert canon['pinned'] == (3, 0)
     assert canon['other'][0] != 3
 
@@ -76,7 +76,7 @@ def test_two_counters_sharing_one_binding_at_different_offsets_is_fine():
         "layout(binding = 0, offset = 0) uniform atomic_uint a;",
         "layout(binding = 0, offset = 4) uniform atomic_uint b;",
     )
-    canon = BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+    canon = allocate(ctx, 'art', stage_sources, {})[1].counters
     assert canon == {'a': (0, 0), 'b': (0, 4)}
 
 
@@ -87,14 +87,14 @@ def test_two_counters_pinned_to_same_binding_and_offset_raises():
         "layout(binding = 0, offset = 0) uniform atomic_uint b;",
     )
     with pytest.raises(TlangBindingError):
-        BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+        allocate(ctx, 'art', stage_sources, {})[1].counters
 
 
 def test_explicit_pin_past_ceiling_raises():
     ctx = _ctx(GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS=2)
     stage_sources = _comp_src("layout(binding = 5, offset = 0) uniform atomic_uint a;")
     with pytest.raises(TlangBindingError):
-        BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+        allocate(ctx, 'art', stage_sources, {})[1].counters
 
 
 def test_counter_binding_pool_exhaustion_raises():
@@ -106,7 +106,7 @@ def test_counter_binding_pool_exhaustion_raises():
         "uniform atomic_uint unpinned;",
     )
     with pytest.raises(TlangBindingError):
-        BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+        allocate(ctx, 'art', stage_sources, {})[1].counters
 
 
 def test_counter_buffer_ceiling_falls_back_when_driver_omits_it(caplog):
@@ -114,7 +114,7 @@ def test_counter_buffer_ceiling_falls_back_when_driver_omits_it(caplog):
     ctx = _ctx()  # no GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS key
     stage_sources = _comp_src("uniform atomic_uint a;")
     with caplog.at_level(logging.WARNING):
-        canon = BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+        canon = allocate(ctx, 'art', stage_sources, {})[1].counters
     assert canon == {'a': (0, 0)}
     assert any('GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS' in rec.message for rec in caplog.records)
 
@@ -128,7 +128,7 @@ def test_stage_over_counter_buffer_limit_raises():
         "layout(binding = 1, offset = 0) uniform atomic_uint b;",
     )
     with pytest.raises(TlangBindingError):
-        BindingRegistry._allocate_counter_canon(ctx, 'art', stage_sources)
+        allocate(ctx, 'art', stage_sources, {})[1].counters
 
 
 def test_commented_out_counter_declaration_is_not_picked_up():
@@ -138,7 +138,7 @@ def test_commented_out_counter_declaration_is_not_picked_up():
         "/* uniform atomic_uint ghost; */\n"
         "uniform atomic_uint live;\n"
     )
-    canon = BindingRegistry._allocate_counter_canon(ctx, 'art', {ShaderStage.COMP: src + 'void main(){}\n'})
+    canon = allocate(ctx, 'art', {ShaderStage.COMP: src}, {})[1].counters
     assert canon == {'live': (0, 0)}
     assert 'ghost' not in canon
 
@@ -149,13 +149,13 @@ def test_commented_out_counter_declaration_is_not_picked_up():
 
 def test_patch_injects_layout_on_unpinned_declaration():
     src = "uniform atomic_uint a;\nvoid main() {}\n"
-    patched = BindingRegistry._patch_counter_bindings(src, {'a': (2, 4)})
+    patched = br._bind_counters(src, {'a': (2, 4)})
     assert "layout(binding = 2, offset = 4) uniform atomic_uint a;" in patched
 
 
 def test_patch_leaves_an_existing_explicit_pin_untouched():
     src = "layout(binding = 1, offset = 0) uniform atomic_uint a;\nvoid main() {}\n"
-    patched = BindingRegistry._patch_counter_bindings(src, {'a': (1, 0)})
+    patched = br._bind_counters(src, {'a': (1, 0)})
     assert patched == src
 
 
@@ -164,7 +164,7 @@ def test_patch_leaves_a_name_absent_from_canon_untouched():
     patching must not touch it either -- it's masked-scan-then-raw-patch, exactly like
     `_patch_bindings`."""
     src = "/* uniform atomic_uint ghost; */\nuniform atomic_uint live;\nvoid main() {}\n"
-    patched = BindingRegistry._patch_counter_bindings(src, {'live': (0, 0)})
+    patched = br._bind_counters(src, {'live': (0, 0)})
     assert "/* uniform atomic_uint ghost; */" in patched
     assert "layout(binding = 0, offset = 0) uniform atomic_uint live;" in patched
 
@@ -189,7 +189,7 @@ def test_active_atomic_counter_bindings_queries_raw_opengl(monkeypatch):
     class _FakeLinked:
         glo = 42
 
-    bindings = BindingRegistry.active_atomic_counter_bindings(_FakeLinked())
+    bindings = br._active_counter_bindings(_FakeLinked())
     assert bindings == {0, 3}
     assert calls  # the interface query was actually made
 

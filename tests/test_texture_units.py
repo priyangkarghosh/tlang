@@ -1,13 +1,13 @@
 # -------------------------------------------------------------
 # @file          test_texture_units.py
 # @description   Sampler/image binding allocation: discovery, per-pool allocation (mirroring
-#                BindingRegistry's buffer/uniform pools), reflection-based unit assignment (NOT
+#                the buffer/uniform pools), reflection-based unit assignment (NOT
 #                textual patching -- samplers/images reflect as a plain `Uniform` with a
 #                writable `.value`), and the Kernel/Pipeline `bind_texture`/`bind_image`
 #                ergonomics this all exists to support.
 #
 #                Split like `test_uniform_block_bindings.py`/`test_gl_uniform_blocks.py`: a
-#                GL-free tier exercising BindingRegistry directly against a fake context, and a
+#                GL-free tier allocating directly against a fake context, and a
 #                GL-marked tier building real kernels/pipelines and proving the right texture/
 #                image data actually arrives via readback -- not a mock.
 # -------------------------------------------------------------
@@ -18,7 +18,6 @@ import moderngl
 import pytest
 
 import tlang.compiler.binding_registry as br
-from tlang.compiler.binding_registry import BindingRegistry
 from tlang.errors import TlangBindingError
 from tlang.shader_stages import ShaderStage
 
@@ -38,6 +37,11 @@ def _comp_src(*decls: str) -> dict[ShaderStage, str]:
     return {ShaderStage.COMP: '\n'.join(decls) + '\nvoid main() {}\n'}
 
 
+def _units(ctx, artifact, stage_sources):
+    _, bindings = br.allocate(ctx, artifact, stage_sources, {})
+    return bindings.textures, bindings.images
+
+
 # ---------------------------------------------------------------------------
 # GL-free: discovery + allocation
 # ---------------------------------------------------------------------------
@@ -48,7 +52,7 @@ def test_two_samplers_get_distinct_units():
     facts. Allocation must give them two different units."""
     ctx = _ctx()
     stage_sources = _comp_src("uniform sampler2D a;", "uniform sampler2D b;")
-    texture_canon, image_canon = BindingRegistry.allocate_opaque_units(ctx, 'art', stage_sources)
+    texture_canon, image_canon = _units(ctx, 'art', stage_sources)
     assert image_canon == {}
     assert len(texture_canon) == 2
     assert texture_canon['a'] != texture_canon['b']
@@ -60,7 +64,7 @@ def test_explicit_binding_pin_is_honoured_and_not_moved():
         "layout(binding = 5) uniform sampler2D pinned;",
         "uniform sampler2D other;",
     )
-    texture_canon, _ = BindingRegistry.allocate_opaque_units(ctx, 'art', stage_sources)
+    texture_canon, _ = _units(ctx, 'art', stage_sources)
     assert texture_canon['pinned'] == 5
     assert texture_canon['other'] != 5
 
@@ -72,7 +76,7 @@ def test_two_names_pinned_to_same_unit_raises():
         "layout(binding = 2) uniform sampler2D b;",
     )
     with pytest.raises(TlangBindingError):
-        BindingRegistry.allocate_opaque_units(ctx, 'art', stage_sources)
+        _units(ctx, 'art', stage_sources)
 
 
 def test_texture_and_image_pools_are_independent():
@@ -83,7 +87,7 @@ def test_texture_and_image_pools_are_independent():
         "uniform sampler2D tex;",
         "layout(rgba8) uniform image2D img;",
     )
-    texture_canon, image_canon = BindingRegistry.allocate_opaque_units(ctx, 'art', stage_sources)
+    texture_canon, image_canon = _units(ctx, 'art', stage_sources)
     assert texture_canon == {'tex': 0}
     assert image_canon == {'img': 0}
 
@@ -92,7 +96,7 @@ def test_texture_unit_pool_exhaustion_raises():
     ctx = _ctx(GL_MAX_TEXTURE_IMAGE_UNITS=1)
     stage_sources = _comp_src("uniform sampler2D a;", "uniform sampler2D b;")
     with pytest.raises(TlangBindingError):
-        BindingRegistry.allocate_opaque_units(ctx, 'art', stage_sources)
+        _units(ctx, 'art', stage_sources)
 
 
 def test_image_unit_ceiling_falls_back_when_driver_omits_it(caplog):
@@ -102,7 +106,7 @@ def test_image_unit_ceiling_falls_back_when_driver_omits_it(caplog):
     ctx = _ctx()  # no GL_MAX_IMAGE_UNITS key
     stage_sources = _comp_src("layout(rgba8) uniform image2D img;")
     with caplog.at_level(logging.WARNING):
-        _, image_canon = BindingRegistry.allocate_opaque_units(ctx, 'art', stage_sources)
+        _, image_canon = _units(ctx, 'art', stage_sources)
     assert image_canon == {'img': 0}
     assert any('GL_MAX_IMAGE_UNITS' in rec.message for rec in caplog.records)
 
@@ -114,7 +118,7 @@ def test_commented_out_sampler_declaration_is_not_picked_up():
         "/* uniform sampler2D ghost; */\n"
         "uniform sampler2D live;\n"
     )
-    texture_canon, _ = BindingRegistry.allocate_opaque_units(ctx, 'art', {ShaderStage.COMP: src + 'void main(){}\n'})
+    texture_canon, _ = _units(ctx, 'art', {ShaderStage.COMP: src})
     assert texture_canon == {'live': 0}
     assert 'ghost' not in texture_canon
 
@@ -133,21 +137,21 @@ class _FakeLinked:
         return self._members.get(name, default)
 
 
-def test_assign_opaque_units_sets_the_program_uniform(monkeypatch):
+def test_set_units_sets_the_program_uniform(monkeypatch):
     calls = []
     monkeypatch.setattr(br, 'Uniform', _FakeUniform)
     monkeypatch.setattr(br.gl_raw, 'call', lambda fn, *args: calls.append((fn, *args[:-1], *args[-1])))
     linked = _FakeLinked({'tex': _FakeUniform()})
-    BindingRegistry.assign_opaque_units(linked, {'tex': 3}, {})
+    assert br._set_units(linked, 'art', {'tex': 3}) == {'tex': 3}
     assert calls == [(br.glProgramUniform1iv, 7, 5, 1, 3)]
 
 
-def test_assign_opaque_units_skips_a_name_reflection_cannot_find(monkeypatch):
+def test_set_units_skips_a_name_reflection_cannot_find(monkeypatch):
     """GL strips inactive (declared-but-unreferenced) uniforms -- assignment must not raise for
     a canon name the linked program no longer reflects."""
     monkeypatch.setattr(br, 'Uniform', _FakeUniform)
     linked = _FakeLinked({})  # 'stripped' never reflects
-    BindingRegistry.assign_opaque_units(linked, {'stripped': 0}, {})  # must not raise
+    assert br._set_units(linked, 'art', {'stripped': 0}) == {}
 
 
 # ---------------------------------------------------------------------------

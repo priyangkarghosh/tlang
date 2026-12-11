@@ -8,7 +8,7 @@
 
 import regex as re
 
-from tlang.compiler.binding_registry import BLOCK_PATTERN
+from tlang.compiler.declarations import BLOCK_PATTERN
 from tlang.compiler.glsl_scan import FIELD_QUALIFIER_WORDS, mask, match_brace, split_top_level
 
 _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
