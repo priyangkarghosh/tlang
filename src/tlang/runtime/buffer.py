@@ -7,13 +7,18 @@
 from typing import Any
 
 import moderngl as mgl
+import numpy as np
 from OpenGL import GL
 
+from tlang.errors import TlangError
 from tlang.runtime import gl_raw
-from tlang.runtime.binding_shadow import COUNTERS, UNIFORM_BLOCKS, forget_buffer
+from tlang.runtime.binding_shadow import (
+    COUNTERS, UNIFORM_BLOCKS, Released, forget_buffer, is_released,
+)
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 
 FRAMES_LATE = 2  # how far behind the CPU the GPU may be
+MOST_BYTES = 2 ** 31 - 1  # that moderngl gives a buffer
 
 
 class Buffer:
@@ -26,10 +31,13 @@ class Buffer:
 
     def __init__(self, contents: Any) -> None:
         ctx = mgl.get_context()
-        if isinstance(contents, int):
-            self._gl = ctx.buffer(reserve=contents)
+        if isinstance(contents, (int, np.integer)):
+            self._gl = ctx.buffer(reserve=_checked(contents))
             self.clear()
-        else: self._gl = ctx.buffer(contents)
+        else:
+            if isinstance(contents, np.ndarray): contents = np.ascontiguousarray(contents)
+            _checked(memoryview(contents).nbytes)
+            self._gl = ctx.buffer(contents)
         self._copies = _LateCopies()
 
     @property
@@ -49,26 +57,41 @@ class Buffer:
     def fit(self, size: int) -> bool:
         """Grows it to hold `size` bytes, and whether it had to. What it held is lost."""
         if size <= self.size: return False
-        forget_buffer(self)
-        for table in (COUNTERS, UNIFORM_BLOCKS): table.bump()
+        size = min(1 << (_checked(size) - 1).bit_length(), MOST_BYTES)
+        self._forget()
         self._gl.release()
-        self._gl = mgl.get_context().buffer(reserve=1 << (size - 1).bit_length())
+        self._gl = mgl.get_context().buffer(reserve=size)
         self.clear()
         return True
 
+    def _forget(self) -> None:
+        # whatever it's bound to binds it again
+        forget_buffer(self)
+        for table in (COUNTERS, UNIFORM_BLOCKS): table.bump()
+
     def write(self, data: Any, offset: int = 0) -> None:
+        if isinstance(data, np.ndarray): data = np.ascontiguousarray(data)
+        self._within(memoryview(data).nbytes, offset)
         self._written().write(data, offset)
 
     def read(self, size: int = -1, offset: int = 0) -> bytes:
         """Its bytes, once the GPU has finished with it."""
-        return self._written().read(size, offset)
+        size = self._within(size, offset)
+        return self._written().read(size, offset) if size else b''
 
     def read_late(self, size: int = -1, offset: int = 0) -> bytes | None:
         """Its bytes from 2 calls ago, or None on the first 2. Doesn't wait for the GPU.
 
         Call it once a frame, with the same `size`.
         """
-        return self._copies.take(self._written(), self.size - offset if size < 0 else size, offset)
+        return self._copies.take(self._written(), self._within(size, offset), offset)
+
+    def _within(self, size: int, offset: int) -> int:
+        # `size`, or the rest of it
+        taken = self.size - offset if size < 0 else size
+        if offset < 0 or taken < 0 or offset + taken > self.size:
+            raise TlangError(f'{self} has no {taken} bytes at {offset}')
+        return taken
 
     def clear(self) -> None:
         """Fills it with zeros."""
@@ -76,9 +99,11 @@ class Buffer:
                     GL.GL_UNSIGNED_BYTE, None)
 
     def release(self) -> None:
-        forget_buffer(self)
+        if is_released(self): return
+        self._forget()
         self._copies.release()
         self._gl.release()
+        self._gl = Released('the Buffer')
 
     def _written(self) -> mgl.Buffer:
         # with what shaders wrote in it
@@ -92,7 +117,14 @@ class Buffer:
     def bind_to_uniform_block(self, binding: int, offset: int = 0, size: int = -1) -> None:
         self._gl.bind_to_uniform_block(binding, offset=offset, size=size)
 
-    def __repr__(self) -> str: return f'<Buffer of {self.size} bytes>'
+    def __repr__(self) -> str:
+        return '<Buffer, released>' if is_released(self) else f'<Buffer of {self.size} bytes>'
+
+
+def _checked(size: Any) -> int:
+    if not 1 <= size <= MOST_BYTES:
+        raise TlangError(f'a Buffer is 1 to {MOST_BYTES} bytes, not {size}')
+    return int(size)
 
 
 class _LateCopies:

@@ -10,6 +10,7 @@ import difflib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -20,7 +21,7 @@ from OpenGL.GL import (
     GL_ATOMIC_COUNTER_BUFFER, GL_ATOMIC_COUNTER_BUFFER_BINDING, glBindBufferRange, glGetIntegeri_v,
 )
 
-from tlang.errors import SourceLocation, TlangBindingError
+from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import (
     BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, death_epoch, is_released, shadow_for,
@@ -29,7 +30,7 @@ from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.double import Double
 from tlang.runtime.resource_kinds import (
     BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, Declaration,
-    declarations, fits_declared, mismatch_error, read_and_written, use_texture,
+    declarations, fits_declared, glsl_type, mismatch_error, read_and_written, use_texture,
 )
 from tlang.runtime.tree_names import TreeNames
 
@@ -80,6 +81,11 @@ def values_equal(a: Any, b: Any) -> bool:
     # comparing numpy arrays gives an array, which has no truth value
     try: return bool(a == b)
     except (ValueError, TypeError): return False
+
+
+@cache
+def _storage_step() -> int:
+    return gl_raw.get_integer('GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT') or 1
 
 
 def _is_immutable(value: Any) -> bool:
@@ -312,9 +318,16 @@ class Artifact:
         return prev is not _NOT_SET and _is_immutable(value) and values_equal(prev, value)
 
     def _write_uniform(self, name: str, uniform: Uniform, value: Any) -> None:
-        uniform.value = value  # goes first, as it raises on a value that doesn't fit
+        self._send(name, uniform, value)  # goes first, as it raises on a value that doesn't fit
         self._uniform_cache[name] = value
         uniform_writes[0] += 1
+
+    def _send(self, name: str, uniform: Any, value: Any) -> None:
+        try: Uniform.value.fset(uniform, value)
+        except Exception as e:
+            glsl = glsl_type(uniform)
+            hint = f': a matrix is {uniform.dimension} numbers in a row' if 'mat' in glsl else ''
+            raise self._error(f"can't set the {glsl} '{name}' to {value!r:.60}{hint}") from e
 
     def _hold_buffer(self, name: str, buffer: Buffer, offset: int = 0, size: int = -1) -> None:
         # a size of -1 means the rest of it
@@ -322,8 +335,17 @@ class Artifact:
         if prev is not None and prev[0] is buffer and prev[1] == offset and prev[2] == size: return
 
         raw = buffer._buffer if isinstance(buffer, TempHandle) else buffer
+        if offset or size != -1: self._check_range(name, raw, offset, size)
         self._ssbo_bindings[name] = buffer, offset, size, self._bindings[name], raw
         self._bound_generation = -1
+
+    def _check_range(self, name: str, buffer: Any, offset: int, size: int) -> None:
+        # GL would leave what was there before
+        step = _storage_step()
+        taken = size if size >= 0 else buffer.size - offset
+        if offset >= 0 and offset % step == 0 and taken > 0: return
+        raise self._error(f"can't bind {taken} bytes at {offset} of a buffer of {buffer.size} as "
+                          f"'{name}': it must start within it, at a multiple of {step}")
 
     def _hold_texture(self, name: str, texture: Texture | Sequence[Texture]) -> None:
         if self._texture_bindings.get(name) is texture: return
@@ -373,7 +395,10 @@ class Artifact:
         # what comes before it runs
         if self._doubles: bindings = {**self._doubles, **bindings}  # they may have swapped
         if bindings or self._buffer_source is not None: self._bind(bindings)
-        self._assert_bindings(allow_unbound)
+        try: self._assert_bindings(allow_unbound)
+        except (AttributeError, TlangError):
+            self._check_released()
+            raise
 
     def _assert_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         # checks that everything it uses is bound, and binds again what others replaced
@@ -445,9 +470,10 @@ class Artifact:
     def _check_counters(self, allow_unbound: frozenset[str] | set[str]) -> None:
         # a counter may be bound just once, outside tlang, so this asks GL
         bound = (ctypes.c_int * 1)()
+        given = {self._atomic_counters[name][0] for name in self._counter_bindings}
         for name in sorted(self._atomic_counters.keys() - self._counter_bindings.keys()):
-            if name in allow_unbound: continue
             binding = self._atomic_counters[name][0]
+            if name in allow_unbound or binding in given: continue
             gl_raw.call(glGetIntegeri_v, GL_ATOMIC_COUNTER_BUFFER_BINDING, binding, bound)
             if bound[0]: continue
             raise self._error(
@@ -490,6 +516,21 @@ class Artifact:
         hint = f". Its buffer source has '{near[0]}'" if near else ''
         raise self._error(f"{self._RAN} with nothing bound for: {', '.join(missing)} "
                           f"(bind them first{self._OPT_OUT}){hint}")
+
+    def _check_counts(self, buffer: Any, offset: int, count: int) -> None:
+        # GL would ignore counts that aren't there
+        if not fits_declared((BUFFER, ''), buffer):
+            raise self._error(f"takes a buffer of counts, not {buffer!r:.60}")
+        if offset % 4 == 0 and 0 <= offset <= buffer.size - 4 * count: return
+        raise self._error(f"takes {count} counts at a multiple of 4 bytes, and a buffer of "
+                          f"{buffer.size} has none at {offset}")
+
+    def _check_released(self) -> None:
+        for name, value in (self._ssbo_bindings | self._texture_bindings | self._image_bindings
+                            | self._counter_bindings | self._ubo_bindings).items():
+            if name in self._mortal: continue
+            if not any(map(is_released, value if isinstance(value, tuple) else (value,))): continue
+            raise self._error(f"{self._RAN} with '{name}', which was released: bind another")
 
     def _check_alive(self) -> None:
         for name, handle in self._mortal.items():

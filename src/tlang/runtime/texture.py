@@ -5,6 +5,8 @@
 # -------------------------------------------------------------
 
 import ctypes
+import difflib
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple
@@ -12,9 +14,11 @@ from typing import Any, NamedTuple
 import moderngl as mgl
 import numpy as np
 from OpenGL import GL
+from OpenGL.error import GLError
 
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.binding_shadow import IMAGES, TEXTURES, Released, is_released
 from tlang.runtime.draw_targets import forget_target
 from tlang.runtime.pinned_buffer import create_pinned_buffer, is_busy
 
@@ -62,20 +66,38 @@ class Texture:
     ) -> None:
         """`format` is GLSL's name for it, or 'srgb8_alpha8' or 'depth'."""
         if (found := FORMATS.get(format)) is None:
-            raise TlangError(f"no texture format '{format}'. There are {', '.join(FORMATS)}")
-        if found.internal is not None and (layers or len(size) == 3):
+            near = difflib.get_close_matches(str(format).lower(), FORMATS, n=1)
+            hint = f"Did you mean '{near[0]}'?" if near else f"There are {', '.join(FORMATS)}"
+            raise TlangError(f"no texture format '{format}'. {hint}")
+        _check_sizes(size, layers, levels)
+        if (found.internal or format == 'depth') and (layers or len(size) == 3):
             raise TlangError(f"only a plain 2D texture can be '{format}'")
+        if levels > 1 and found.dtype[0] in 'iu':
+            raise TlangError(f"a texture of integers, as '{format}' is, has just one level")
+        # moderngl crashes on some that are wrong
+        if not re.fullmatch('[RGBA01]{1,4}', str(swizzle), re.IGNORECASE):
+            raise TlangError(f"swizzle={swizzle!r} isn't four of 'RGBA01', as in 'BGRA'")
         self._size, self._format, self._layers = tuple(size), format, layers
-        self._gl = _make(size, found, layers, format == 'depth')
+        self._bytes = found.components * int(found.dtype[-1])  # per pixel
+        self._image_format = found.internal or 0
+        self._levels = levels
+        # as GLSL calls it, after 'sampler' or 'image'
+        dims = '2DArray' if layers else f'{len(size)}D'
+        self._glsl = found.dtype[0] + dims if found.dtype[0] in 'iu' else dims
         self._uploads = _Uploads()
+        try: self._fill(found, linear, repeat, swizzle)
+        except (GLError, mgl.Error) as e: raise TlangError(f"the driver can't make {self}") from e
 
+    def _fill(self, found: _Format, linear: bool, repeat: bool, swizzle: str) -> None:
+        # makes it, of zeros
+        size, levels = self._size, self._levels
+        self._gl = _make(size, found, self._layers, self._format == 'depth')
         near, far = (mgl.LINEAR, mgl.LINEAR_MIPMAP_LINEAR) if linear else \
             (mgl.NEAREST, mgl.NEAREST_MIPMAP_NEAREST)
         if levels > 1: self._gl.build_mipmaps(max_level=levels - 1)
         self._gl.filter = (far if levels > 1 else near), near
         for axis in 'xyz'[:len(size)]: setattr(self._gl, f'repeat_{axis}', repeat)
         if swizzle != 'RGBA': self._gl.swizzle = swizzle
-        self._levels = levels
         self.clear()
 
     @property
@@ -104,14 +126,29 @@ class Texture:
 
     def level(self, n: int) -> tuple['Texture', bool, bool, int]:
         """A mip level, to bind as an image."""
+        if n not in range(self._levels):
+            raise TlangError(f'{self} has no level {n}: its levels go from 0 to {self._levels - 1}')
         return self, True, True, n
 
     def upload(self, pixels: Any, *, at: tuple[int, int] = (0, 0),
                size: tuple[int, int] | None = None, layer: int = 0) -> None:
         """Writes pixels at `at`, `size` of them. Waits for the GPU if it's frames behind."""
-        rect = *at, *(size or self._size[:2])
-        if len(self._size) == 3: area = None
-        else: area = (*at, layer, *rect[2:], 1) if self._layers else rect
+        (x, y), (w, h), is_3d = at, size or self._size[:2], len(self._size) == 3
+        if is_3d: fits = not (any(at) or size or layer)
+        else:
+            fits = 0 <= x <= x + w <= self._size[0] and 0 <= y <= y + h <= self._size[1] \
+                and layer in range(self._layers or 1)
+        if not fits:
+            raise TlangError(f"{self} can't take pixels at={at}, size={size}, layer={layer}"
+                             + (': a 3D texture is uploaded whole' if is_3d else ''))
+
+        takes = w * h * (self._size[2] if is_3d else 1) * self._bytes
+        if (given := memoryview(pixels).nbytes) != takes:
+            of = f' of {pixels.dtype}' if isinstance(pixels, np.ndarray) else ''
+            raise TlangError(f'{w}x{h} pixels of {self} are {takes} bytes, not {given}{of}')
+
+        if is_3d: area = None
+        else: area = (x, y, layer, w, h, 1) if self._layers else (x, y, w, h)
         with self._uploads.holding(self._gl.ctx, pixels) as held:
             self._gl.write(held, viewport=area)
 
@@ -123,9 +160,14 @@ class Texture:
                 size: tuple[int, int] | None = None, layer: int = 0) -> None:
         """Copies `size` pixels at `corner` to the corner of `texture`, or of its `layer`."""
         size = size or self._size[:2]
-        gl_raw.call(GL.glCopyImageSubData, self.glo, GL.GL_TEXTURE_2D, 0, *corner, 0, texture.glo,
-                    GL.GL_TEXTURE_2D_ARRAY if texture.layers else GL.GL_TEXTURE_2D, 0, 0, 0, layer,
-                    *size, 1)
+        try:
+            gl_raw.call(GL.glCopyImageSubData, self.glo, GL.GL_TEXTURE_2D, 0, *corner, 0,
+                        texture.glo, GL.GL_TEXTURE_2D_ARRAY if texture.layers else GL.GL_TEXTURE_2D,
+                        0, 0, 0, layer, *size, 1)
+        except (GLError, AttributeError) as e:
+            raise TlangError(
+                f"can't copy {'x'.join(map(str, size))} pixels of {self} at {corner} to {texture}: "
+                f"both must be 2D, of one format, and large enough") from e
 
     def clear(self, value: float = 0) -> None:
         """Sets every channel to `value`."""
@@ -140,20 +182,33 @@ class Texture:
             gl_raw.call(GL.glClearTexImage, self.glo, level, layout, kind, (array * 4)(*[value] * 4))
 
     def release(self) -> None:
+        if is_released(self): return
         forget_target(self)
         self._uploads.release()
         self._gl.release()
+        self._gl = Released(str(self))
+        for table in (TEXTURES, IMAGES): table.bump()
 
     # what binds one calls these
     def use(self, unit: int) -> None: self._gl.use(unit)
 
     def bind_to_image(self, unit: int, read: bool = True, write: bool = True, level: int = 0,
                       format: int = 0) -> None:
-        self._gl.bind_to_image(unit, read, write, level, format)
+        self._gl.bind_to_image(unit, read, write, level, format or self._image_format)
 
     def __repr__(self) -> str:
         of = f' of {self._layers}' if self._layers else ''
         return f"<Texture {self._format} {'x'.join(map(str, self._size))}{of}>"
+
+
+def _check_sizes(size: Any, layers: int, levels: int) -> None:
+    whole = isinstance(size, (tuple, list)) and all(isinstance(n, (int, np.integer)) for n in size)
+    if not whole or len(size) not in (2, 3) or min(size) < 1:
+        raise TlangError(f"a texture's size is two or three whole numbers, not {size!r}")
+    if layers < 0: raise TlangError(f"a texture can't have {layers} layers")
+    most = int(max(size)).bit_length()
+    if not 1 <= levels <= most:
+        raise TlangError(f'a texture of size {tuple(size)} has 1 to {most} levels, not {levels}')
 
 
 def _make(size: Size, format: _Format, layers: int, depth: bool) -> Any:

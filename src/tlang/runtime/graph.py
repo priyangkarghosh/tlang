@@ -70,6 +70,14 @@ def _swapped_in(value: Any, swapped: Mapping[int, Any]) -> Any:
     return swapped.get(id(value), value)
 
 
+def _check_released(resources: Iterable[Any]) -> None:
+    for resource in resources:
+        if not is_released(resource): continue
+        raise TlangBindingError(
+            f'{resource!r} is in the graph and was released: clear() the graph and lay it out '
+            f'again, or bind() another')
+
+
 def _same(a: Any, b: Any) -> bool:
     if isinstance(a, np.ndarray): return isinstance(b, np.ndarray) and np.array_equal(a, b)
     if isinstance(a, Double): return isinstance(b, Double) and a.now is b.now and a.last is b.last
@@ -159,6 +167,7 @@ class Graph:
         if options := KERNEL_OPTIONS & bindings.keys() - kernel.resource_declarations.keys():
             raise TlangError(
                 f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='")
+        if (groups := size.get('groups')) is not None: kernel._check_groups(*groups)
         self._add_shaded(Dispatch(kernel.name, artifact=kernel, bindings=bindings, **size))
 
     def rasterize(
@@ -266,6 +275,7 @@ class Graph:
                     f"which will be another's by the next launch", SourceLocation(module=k.name))
             if kind == BUFFER:
                 offset, size = (*rest, *(0, -1)[len(rest):])
+                if offset or size != -1: k._check_range(name, first, offset, size)
                 p.buffers[name] = first, offset, size, k.bindings[name]
             elif kind == SAMPLER:
                 units = k.texture_units[name]
@@ -277,10 +287,13 @@ class Graph:
             else: p.uniforms[name] = value
         p.resources = [r for r, *_ in (*p.images.values(), *p.buffers.values())]
         p.resources += p.textures.values()
-        if p.indirect is not None: p.resources.append(p.indirect[0])
+        if p.indirect is not None:
+            k._check_counts(*p.indirect, 4 if isinstance(p, Draw) else 3)
+            p.resources.append(p.indirect[0])
         if isinstance(p, Draw):
             if isinstance(p.to, Double): p.to = p.to.now
             p.resources += targets_of(p.to)
+        _check_released(p.resources)
 
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
@@ -499,12 +512,7 @@ class Graph:
         # rebuilds if needed, sets the uniforms, returns the plan to run
         if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
-
-        for held in self._held:
-            if is_released(held):
-                raise TlangBindingError(
-                    f'{held!r} is in the graph and was released: clear() the graph and lay it out '
-                    f'again, or bind() another')
+        _check_released(self._held)
 
         # orphan() and fit() resize a buffer in place
         if [(b.glo, b.size) for b in self._sized] != self._sizes: self._build(self._names)
@@ -519,7 +527,7 @@ class Graph:
         for name, value in values.items():
             if _is_set(self._values.get(name), value): continue
             for k, uniform in self._uniforms[name]:
-                uniform.value = value  # first, as it raises on a value that doesn't fit
+                k._send(name, uniform, value)  # first, as it raises on a value that doesn't fit
                 k._uniform_cache[name] = value
             self._values[name] = value
 

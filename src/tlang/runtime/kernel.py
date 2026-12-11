@@ -9,6 +9,7 @@
 import ctypes
 from typing import Any
 
+import numpy as np
 from moderngl import (
     ATOMIC_COUNTER_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
     SHADER_STORAGE_BARRIER_BIT, TEXTURE_FETCH_BARRIER_BIT, TEXTURE_UPDATE_BARRIER_BIT, Buffer,
@@ -92,7 +93,12 @@ class Kernel(Artifact):
         `barrier` is False for no barrier after it, or a barrier's bits.
         """
         self._prepare(bindings, allow_unbound)
-        self._mglo.run(x, y, z)
+        try:
+            if x < 0 or y < 0 or z < 0: raise TypeError  # which GL ignores
+            self._mglo.run(x, y, z)
+        except TypeError:
+            self._check_groups(x, y, z)
+            raise
         if barrier: self._ctx.memory_barrier(self._barrier_bits if barrier is True else barrier)
 
     def dispatch_for(
@@ -108,6 +114,7 @@ class Kernel(Artifact):
         allow_unbound: frozenset[str] | set[str] = NOTHING, **bindings: Any,
     ) -> None:
         """Like `dispatch()`, with the work-group counts at `offset` bytes in `buffer`."""
+        self._check_counts(buffer, offset, 3)
         self._prepare(bindings, allow_unbound)
         if hasattr(buffer, 'mglo'): self._mglo.run_indirect(buffer, offset)
         else:
@@ -117,6 +124,10 @@ class Kernel(Artifact):
             gl_raw.clear_stale_errors('dispatch')
             glDispatchComputeIndirect(offset)
         if barrier: self._ctx.memory_barrier(self._barrier_bits if barrier is True else barrier)
+
+    def _check_groups(self, *groups: Any) -> None:
+        if all(isinstance(n, (int, np.integer)) and n >= 0 for n in groups): return
+        raise self._error(f"takes whole numbers of work groups, not {groups}")
 
     def groups_for(self, x: int, y: int = 1, z: int = 1, /) -> tuple[int, int, int]:
         """How many work groups this many threads need."""

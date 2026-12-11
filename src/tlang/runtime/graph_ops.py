@@ -77,7 +77,7 @@ class SharedOps:
         if key not in self._uniforms:
             uniform = p.kernel._plan[name][1]
             packed = _Packed(uniform)
-            type(uniform).value.fset(packed, value)
+            p.kernel._send(name, packed, value)
             self._uniforms[key] = uniform.ctx._write_uniform, (
                 uniform.program_obj, uniform.location, uniform.gl_type, uniform.array_length,
                 uniform.element_size, packed.data)

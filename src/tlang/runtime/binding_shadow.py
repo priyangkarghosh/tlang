@@ -8,6 +8,8 @@ from typing import Any
 
 from _moderngl import InvalidObject
 
+from tlang.errors import TlangError
+
 
 class BindingTable:
     """One of GL's binding tables. Whatever writes to it calls `bump()`."""
@@ -60,6 +62,19 @@ def forget_buffer(raw: Any) -> None:
         for i in stale: del shadow.slots[i]
         dropped = dropped or bool(stale)
     if dropped: BUFFERS.bump()
+
+
+class Released:
+    """Takes the place of what was released, so using it says so."""
+    mglo = InvalidObject()
+
+    def __init__(self, what: str) -> None:
+        self._what = what
+
+    def release(self) -> None: pass
+
+    def __getattr__(self, name: str) -> Any:
+        raise TlangError(f'{self._what} was released')
 
 
 def is_released(raw: Any) -> bool:
