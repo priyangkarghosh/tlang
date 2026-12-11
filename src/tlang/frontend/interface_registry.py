@@ -131,8 +131,8 @@ def parse_extern_default(type_name: str, raw: str) -> Any:
     text = raw.strip()
     if type_name == 'bool':
         low = text.lower()
-        if low in ('true', '1'): return True
-        if low in ('false', '0'): return False
+        if low == 'true': return True
+        if low == 'false': return False
         raise ValueError(f"'{text}' is not a valid bool default (use true/false)")
     if type_name in ('int', 'uint'):
         try:

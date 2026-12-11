@@ -42,9 +42,9 @@ demo: 'cs_go': source was not retained (built with keep_sources=False) -- rebuil
 demo:2: Unknown attribute 'shadr'. Did you mean 'shader'?
 ```
 
-**Stage-specific attribute on the wrong stage** — names the stages it's valid on:
+**Stage-specific attribute on the wrong stage** — names the stage it's valid on:
 ```
-demo:3: 'early_fragment_tests' is not valid on a comp function (valid on: frag)
+demo:3: 'frag' is not valid on a comp function (valid on: frag)
 ```
 
 **Conflicting duplicate attribute** (two `[numthreads(...)]` on one function):
@@ -461,7 +461,7 @@ demo:3: 'mix' is used instead of GLSL's own function of that name. Rename it, or
 
 ## Extension groups — what `[extend(...)]` actually enables
 
-`[extend(name)]` / `[require(name)]` take either a raw `GL_*` extension or one of tlang's
+`[extend(name)]` takes either a raw `GL_*` extension or one of tlang's
 group aliases. The groups expand to exactly this, and nothing else — so "I asked for the
 `int64` group and int64 atomics still don't resolve" is a checkable statement rather than
 a dead end:

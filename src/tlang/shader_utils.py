@@ -37,7 +37,7 @@ def mask_directives(masked: str) -> str:
     return _DIRECTIVE.sub(_blank, masked)
 
 
-# the names `[extend]` and `[require]` take for a set of extensions
+# the names `[extend]` takes for a set of extensions
 EXTENSION_GROUPS: dict[str, list[str]] = {
     'vulkan_glsl': [
         'GL_KHR_vulkan_glsl',

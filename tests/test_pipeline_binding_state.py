@@ -30,7 +30,7 @@ layout(std430, binding = 0) buffer PipelineColor { vec4 color; };
 [program('draw', vert='vs_main', frag='fs_main')]
 
 [shader('vertex')]
-[resourceblock(
+[glsl(
     in vec2 vert;
 )]
 void vs_main() {
@@ -38,7 +38,7 @@ void vs_main() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     out vec4 fragColor;
 )]
 void fs_main() {
@@ -58,7 +58,7 @@ FLAT_SRC = '''\
 [program('flat', vert='vs_flat', frag='fs_flat')]
 
 [shader('vertex')]
-[resourceblock(
+[glsl(
     in vec2 vert;
 )]
 void vs_flat() {
@@ -66,7 +66,7 @@ void vs_flat() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     out vec4 fragColor;
 )]
 void fs_flat() {

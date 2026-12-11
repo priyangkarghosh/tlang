@@ -88,33 +88,22 @@ An attribute is one `AttrSpec` row:
 
 ```python
 AttrSpec(
-    name='geom',
-    scope=Scope.GLOBAL,
-    stages=frozenset({ShaderStage.GEOM}),
+    name='geom', stage=ShaderStage.GEOM, deferred=True,
     params=(Param('in', str, choices=(...), default='triangles'), ...),
     summary='Geometry-stage settings.',
     example="[geom(in='points', out='triangle_strip', max_verts=6)]",
 )
 ```
 
-The table is a **list**, and lookup is keyed on `(name, stage)`, not on name alone. That
-matters: `[triangles]` means "input primitive" for a geometry shader and "domain" for a
-tess-eval shader, so it has two rows. A flat name-keyed dict cannot express that, and the
-previous design worked around it with a `triangles_tese` entry no user could ever type.
-
 Everything else derives from the table:
 
-- **Dispatch** — one function resolves `(name, scope)`, filters by stage, coerces
-  arguments against `params`, then either calls the spec's handler or applies its
-  declarative `emits`. Only genuinely imperative attributes (`shader`, `program`,
-  `include`, `extend`, `link`, `export`, `numthreads`, `glsl`) need handler
-  code; the ~20 bare markers and the function-body pragmas are pure data.
+- **Dispatch** — `AttributeManager` finds the row, coerces the arguments against `params` and
+  calls the row's handler.
 - **Validation** — `Param.type` coercion means `[frag(early_tests=false)]` yields a real
   `False`, not the truthy string `'false'`. `Param.choices` rejects invalid values with
   the legal set listed.
 - **Diagnostics** — unknown names get a `difflib` did-you-mean; wrong-stage use names the
-  stages that *are* valid; wrong-scope use says whether the attribute belongs at file
-  level or inside a function body.
+  stage that *is* valid.
 - **Documentation** — `scripts/gen_attribute_docs.py` renders the table to Markdown, so
   the reference cannot drift from the implementation.
 

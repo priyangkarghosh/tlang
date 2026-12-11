@@ -180,7 +180,7 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   from the shader's. `dispatch(groups)` (raw group counts) is still there as the explicit
   form.
 - **A helper needs `[export()]` only if other files, exported functions or module-scope code call
-  it.** Entry points get the private functions they call by themselves, so don't write `[link]`.
+  it.** Entry points get the private functions they call by themselves.
 - **`[glsl(...)]` text is raw GLSL**, never parsed as attribute arguments, so
   `layout(rgba16f, binding=0) uniform writeonly image2D img;` is fine inside it, and the
   explicit binding is honoured.

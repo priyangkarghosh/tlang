@@ -120,7 +120,7 @@ def test_multiline_signature_helper_is_kept():
 
 
 def test_linked_helper_called_by_main_is_kept():
-    """A [link(...)]ed helper is inlined ahead of its caller's body before
+    """A private helper is inlined ahead of its caller's body before
     this pass ever runs -- from here it's just an ordinary top-level
     definition that main's call graph reaches."""
     src = (

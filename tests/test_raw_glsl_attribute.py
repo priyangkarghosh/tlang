@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_raw_glsl_attribute.py
-# @description   `[glsl(...)]` / `[resourceblock(...)]` take raw GLSL: their argument text is
+# @description   `[glsl(...)]` takes raw GLSL: its argument text is
 #                never split into attribute args/kwargs, so GLSL such as
 #                `layout(rgba16f, binding=0) uniform ... image2D x;` is accepted. A GL-free
 #                tier checks parsing; a GL tier checks the block compiles, an explicit image
@@ -10,13 +10,12 @@
 import pytest
 
 from tlang.compiler.shader_processor import ShaderProcessor
-from tlang.frontend.attribute_handlers import REGISTRY
 from tlang.frontend.attribute_manager import AttributeManager
 
 
 DOWNSTREAM_SRC = """\
 [shader('compute'), numthreads(16, 16, 1)]
-[resourceblock(
+[glsl(
     layout(rgba16f, binding=0) uniform writeonly image2D _mainTex;
     uniform sampler2D _mergeTex;
 )]
@@ -31,18 +30,11 @@ void build_cascade() {
 # GL-free: parsing
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('name', ['glsl', 'resourceblock'])
-def test_raw_attribute_yields_no_args_or_kwargs(name):
-    attr = AttributeManager.match_attr(f"{name}(layout(rgba16f, binding=0) uniform image2D a; int b = 1, c = 2;)")
+def test_raw_attribute_yields_no_args_or_kwargs():
+    attr = AttributeManager.match_attr("glsl(layout(rgba16f, binding=0) uniform image2D a; int b = 1, c = 2;)")
     assert attr is not None
     assert attr.args == [] and attr.kwargs == {}
     assert 'binding=0' in attr.raw_args and 'int b = 1, c = 2;' in attr.raw_args
-
-
-def test_registry_marks_glsl_and_its_alias_raw():
-    assert REGISTRY.is_raw('glsl')
-    assert REGISTRY.is_raw('resourceblock')
-    assert not REGISTRY.is_raw('numthreads')
 
 
 def test_ordinary_attributes_still_split_their_arguments():
@@ -50,7 +42,7 @@ def test_ordinary_attributes_still_split_their_arguments():
     assert attr.args == ['draw'] and attr.kwargs == {'vert': 'vs', 'frag': 'fs'}
 
 
-def test_resourceblock_with_binding_kwarg_shaped_glsl_processes():
+def test_glsl_with_binding_kwarg_shaped_glsl_processes():
     """`binding=0` inside the raw text is GLSL, not an attribute keyword argument."""
     proc = ShaderProcessor('lcomp', DOWNSTREAM_SRC)
     fn = proc.funcs.keyed_items['build_cascade'][0]
@@ -93,7 +85,7 @@ void cs() { }
 # ---------------------------------------------------------------------------
 
 @pytest.mark.gl
-def test_downstream_resourceblock_compiles_and_honours_the_pinned_image_unit(build_manager, make_shader_dir):
+def test_downstream_glsl_compiles_and_honours_the_pinned_image_unit(build_manager, make_shader_dir):
     d = make_shader_dir({'lcomp.tlang': DOWNSTREAM_SRC})
     sm = build_manager(d)
     kernel = sm.get_shader('lcomp').get_kernel('build_cascade')

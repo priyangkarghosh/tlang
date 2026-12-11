@@ -407,7 +407,7 @@ RASTER_SRC = '''\
 [program('draw', vert='vs_main', frag='fs_main')]
 
 [shader('vertex')]
-[resourceblock(
+[glsl(
     in vec2 vert;
 )]
 void vs_main() {
@@ -415,7 +415,7 @@ void vs_main() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     uniform atomic_uint hits;
     out vec4 fragColor;
 )]

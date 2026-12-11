@@ -2,7 +2,7 @@
 # @file          test_gl_shader_build.py
 # @description   GL-marked integration tests for ShaderManager/Shader:
 #                constant substitution reaching kernel bodies at
-#                runtime, cross-module [include]/[export], [link]ed
+#                runtime, cross-module [include]/[export], private
 #                helpers, per-artifact SSBO binding allocation, and
 #                explicit layout(binding=N) pins.
 #
@@ -46,7 +46,6 @@ MAIN_SRC = '''\
 
 uint scaled(uint x) {
     uint result = x;
-    [unroll]
     for (int i = 0; i < 1; i++) {
         result = result * BLOCK_SIZE;
     }
@@ -62,7 +61,6 @@ layout(std430, binding = 5) buffer Pinned { uint pinned_data[]; };
 layout(std430) buffer AutoAssigned { uint auto_data[]; };
 
 [shader('compute')]
-[link('scaled')]
 [numthreads(BLOCK_SIZE, 1, 1)]
 void cs_const() {
     if (gl_LocalInvocationID.x == 0u) {
@@ -85,9 +83,8 @@ void cs_kernel_c() {
 }
 
 [shader('compute')]
-[link('doubled')]
 [numthreads(1, 1, 1)]
-void cs_export_link() {
+void cs_exported() {
     f_data[0] = doubled(4u);
 }
 
@@ -136,13 +133,9 @@ def test_constants_reach_kernel_bodies_at_runtime(gl_ctx, main_shader):
     assert _read_u32(gl_ctx, buf) == 7 * 4  # BLOCK_SIZE == 4
 
 
-def test_linked_helper_emits_pragma_and_substituted_constant(gl_ctx, main_shader):
-    """[link('scaled')] must inline 'scaled's PROCESSED text: the
-    [unroll] pragma emitted as '#pragma unroll' (not the literal
-    attribute text), and its `{{ }}`-templated body already substituted."""
+def test_a_helper_has_its_constants(gl_ctx, main_shader):
+    """A private helper is emitted with its `{{ }}` already substituted."""
     src = main_shader.get_source('cs_const')
-    assert '#pragma unroll' in src
-    assert '[unroll' not in src
     assert 'uint scaled(uint x)' in src
 
 
@@ -159,17 +152,12 @@ def test_include_export_cross_module_call_dispatches_correctly(gl_ctx, main_shad
     assert _read_u32(gl_ctx, buf_b) == 1 + 2  # helper_add(1, 2), from lib.tlang
 
 
-def test_export_and_link_on_same_helper_yields_exactly_one_definition(gl_ctx, main_shader):
-    """'doubled' is both [export]ed (folded into the shared module) AND
-    targeted by [link('doubled')] from cs_export_link in the SAME module.
-    It must appear exactly once in the generated source (a duplicate
-    would be a GLSL redefinition error), and the kernel must actually
-    compile and run."""
-    src = main_shader.get_source('cs_export_link')
+def test_an_exported_helper_is_defined_once(gl_ctx, main_shader):
+    src = main_shader.get_source('cs_exported')
     assert src.count('uint doubled(uint x)') == 1
 
     buf_f = gl_ctx.buffer(reserve=4)
-    kernel = main_shader.get_kernel('cs_export_link')
+    kernel = main_shader.get_kernel('cs_exported')
     kernel.bind_ssbo('BufF', buf_f)
     kernel.dispatch(1, 1, 1)
     assert _read_u32(gl_ctx, buf_f) == 4 * 2
@@ -183,7 +171,7 @@ def test_per_artifact_bindings_stay_small_despite_shared_library(gl_ctx, main_sh
     assert set(main_shader.get_kernel('cs_const').bindings) == {'BufA'}
     assert set(main_shader.get_kernel('cs_kernel_b').bindings) == {'BufB', 'BufC'}
     assert set(main_shader.get_kernel('cs_kernel_c').bindings) == {'BufD', 'BufE'}
-    assert set(main_shader.get_kernel('cs_export_link').bindings) == {'BufF'}
+    assert set(main_shader.get_kernel('cs_exported').bindings) == {'BufF'}
 
 
 def test_explicit_binding_pin_is_honoured_and_does_not_collide(gl_ctx, main_shader):
@@ -220,7 +208,7 @@ void vs_m() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     out vec4 fragColor;
 )]
 void fs_m() {

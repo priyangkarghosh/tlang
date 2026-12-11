@@ -91,11 +91,6 @@ def test_raw_glsl_buffer_block_is_untouched_by_the_interface_registry():
 # ---------------------------------------------------------------------------
 
 def test_same_line_shorthand_emits_same_member_line_as_two_line_shorthand():
-    """Same desugared block either way -- the two-line form additionally
-    leaves behind its usual '//<<ATTR ...>>//' marker comment on the
-    attribute's own (now-separate) line, which the same-line form has no
-    equivalent slot for, so this compares the meaningful GLSL, not the
-    full text verbatim."""
     same_line = _text(_processor('demo', "[buffer] vec2 ptcPositions[];\n"))
     two_line = _text(_processor('demo', "[buffer]\nvec2 ptcPositions[];\n"))
     block = 'layout(std430) buffer ptcPositions__blk {\n    vec2 ptcPositions[];\n};'

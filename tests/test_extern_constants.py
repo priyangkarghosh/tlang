@@ -101,12 +101,11 @@ def test_same_line_form_preserves_trailing_text_on_the_line():
     assert 'uniform float pad;' in text
 
 
-def test_next_line_form_leaves_the_usual_attribute_marker_on_its_own_line():
+def test_next_line_form_takes_the_declaration_off_its_line():
     proc = _processor('demo', "[extern]\nint BLOCK_SIZE;\n")
     proc.resolve_externs({'BLOCK_SIZE': 256})
-    text = _text(proc)
-    assert "//<<ATTR 'extern'>>//" in text
-    assert 'const int BLOCK_SIZE = 256;' in text
+    assert _text(proc).count('BLOCK_SIZE') == 1
+    assert 'const int BLOCK_SIZE = 256;' in _text(proc)
 
 
 # ---------------------------------------------------------------------------
@@ -269,18 +268,6 @@ def test_multiple_declarators_rejected():
     msg = str(exc_info.value)
     assert 'A' in msg and 'B' in msg
 
-
-# ---------------------------------------------------------------------------
-# module scope only
-# ---------------------------------------------------------------------------
-
-def test_extern_inside_a_function_body_is_rejected():
-    src = "void helper() {\n    [extern] int A;\n}\n"
-    with pytest.raises(TlangAttributeError) as exc_info:
-        _processor('demo', src)
-    msg = str(exc_info.value)
-    assert 'extern' in msg
-    assert 'cannot be used here' in msg or 'global' in msg
 
 
 # ---------------------------------------------------------------------------

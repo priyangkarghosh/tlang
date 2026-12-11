@@ -11,8 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - tlang needs Python 3.13.
 - `bitarray` is no longer a dependency.
 - A cold build compiles every shader at once, on the driver's threads.
-- Entry points get the private functions they call, so `[link(...)]` is no longer needed. One named
-  like a GLSL function gives a warning.
+- Entry points get the private functions they call. One named like a GLSL function gives a warning.
+
+### Removed
+- `[link(...)]`.
+- `[extend!(...)]` and `[require(...)]`: write `[extend(...)]`.
+- `[triangles]`, `[quads]`, `[max_verts(n)]`, `[cw]`, `[early_fragment_tests]` and the other attributes that
+  were one setting of `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` or `[frag(...)]`.
+- `[unroll]`, `[loop]`, `[branch]`, `[flatten]`, `[fastopt]` and `[noopt]`, which drivers ignore.
+- `#name<args>` for an attribute, and `[resourceblock(...)]` for `[glsl(...)]`.
+- `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Added
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes

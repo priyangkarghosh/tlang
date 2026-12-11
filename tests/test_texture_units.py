@@ -352,7 +352,7 @@ RASTER_SRC = '''\
 [program('draw', vert='vs_main', frag='fs_main')]
 
 [shader('vertex')]
-[resourceblock(
+[glsl(
     in vec2 vert;
     out vec2 uv;
 )]
@@ -362,7 +362,7 @@ void vs_main() {
 }
 
 [shader('fragment')]
-[resourceblock(
+[glsl(
     in vec2 uv;
     uniform sampler2D tex;
     out vec4 fragColor;
@@ -486,7 +486,6 @@ uint red(vec4 c) { return uint(c.r * 255.0 + 0.5); }
 
 [shader('compute')]
 [numthreads(1, 1, 1)]
-[link('red')]
 void cs_array() {
     got[0] = red(texelFetch(first, ivec2(0), 0));
     for (int i = 0; i < 3; i++) got[1 + i] = red(texelFetch(maps[i], ivec2(0), 0));

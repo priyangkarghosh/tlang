@@ -1,7 +1,7 @@
 {
   "name": "tlang",
   "displayName": "tlang",
-  "description": "Syntax highlighting for .tlang files (GLSL plus tlang attribute blocks, #name<args> directives, and {{ }} templating).",
+  "description": "Syntax highlighting for .tlang files (GLSL plus tlang attribute blocks and {{ }} templating).",
   "version": "0.1.0",
   "publisher": "tlang",
   "license": "MIT",

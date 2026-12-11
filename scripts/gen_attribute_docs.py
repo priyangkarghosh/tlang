@@ -21,14 +21,11 @@ TARGETS = {
 Every attribute tlang understands, generated from the registry that also drives
 parsing and validation, so this table cannot drift from the implementation.
 
-**Scope** is where the attribute may be written: `global` attributes sit at file
-level and attach to the *next* function; `function-body` attributes are pragmas
-written inside a function. Using one in the wrong place is a build error naming
-the correct scope.
+An attribute is written at file level. One for a function goes above it, or at the
+start of its line.
 
-**Stages** lists which shader stages accept the attribute. `any` means it is not
-stage-specific. Using a stage-specific attribute on the wrong stage is a build
-error that names the stages it *is* valid on.
+**Stage** is the only stage that accepts the attribute, or `any`. Using it on another
+is a build error that names the one it *is* valid on.
 
 **Params** shows each argument's name, type, permitted values (`∈ {{...}}`) and
 default. Values are coerced to the declared type, so `[frag(early_tests=false)]`
@@ -40,10 +37,9 @@ is a real boolean `False`, not the truthy string `"false"`.
 
 {banner}
 
-Scope `global` = written at file level, attaches to the **next** function.
-Scope `function-body` = a pragma written inside a function body.
+Attributes are written at file level. One for a function attaches to the **next** function.
 
-Stage-specific attributes raise a build error naming the valid stages if used
+An attribute with a stage raises a build error naming that stage if used
 elsewhere. Arguments are coerced to the declared type, and values outside
 `∈ {{...}}` are rejected with the legal set listed.
 
@@ -57,16 +53,13 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 - `[include(m)]` and `[export]` work as a pair — `[include]` in the consumer,
   `[export]` on each helper function in the provider. Global-scope declarations
   (buffers, constants, `#define`) cross module boundaries with `[include]` alone.
-- Bare marker attributes like `[triangles]` are shorthand for the equivalent
-  stage-settings form (`[geom(in='triangles')]`). Both write the same slot, so
-  the last one wins rather than conflicting.
-- `[glsl(...)]` (alias `[resourceblock(...)]`) takes raw GLSL. Its text is never
+- `[glsl(...)]` takes raw GLSL. Its text is never
   split into attribute arguments, so `layout(rgba16f, binding=0) uniform image2D x;`
   and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
   conflict-check against the stage's generated layout, so you cannot silently
   emit two contradictory qualifiers.
-- `[link('a')]` is never needed for a function that is called: entry points get the
-  private functions they call, and those that these call.
+- An entry point gets the private functions it calls, and those that these call. One inside an
+  `#if` needs `[export]`.
 """,
 }
 

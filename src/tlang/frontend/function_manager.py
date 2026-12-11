@@ -156,8 +156,6 @@ class FunctionDef:
     exported: bool = False
     conditional: bool = False  # under an #if, so another may share its name
 
-    # the [link]ed functions, which go before this one in its source
-    links: list['FunctionDef'] = field(default_factory=list)
     attrs: list[Attribute] = field(default_factory=list)
     config: list[str] = field(default_factory=list)
     iface_refs: list[InterfaceRef] = field(default_factory=list)

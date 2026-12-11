@@ -49,8 +49,8 @@ class CallGraph:
         stack = [entry]
         while stack:
             caller = stack.pop()
-            for callee in (*caller.links, *self._called_by(caller)):
-                if callee not in caller.links and not callee.exported: self._check(caller, callee)
+            for callee in self._called_by(caller):
+                if not callee.exported: self._check(caller, callee)
                 if callee in found: continue
                 found.add(callee)
                 stack.append(callee)

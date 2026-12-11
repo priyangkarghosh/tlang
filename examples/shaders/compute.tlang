@@ -50,8 +50,6 @@ void tally() {
     uint gid = gl_GlobalInvocationID.x;
     if (gid >= elementCount) return;
 
-    // body pragmas pass through as #pragma directives
-    [unroll]
     for (uint i = 0u; i < 2u; ++i) {
         counts[gid] = add(counts[gid], uint(GAIN));
     }
