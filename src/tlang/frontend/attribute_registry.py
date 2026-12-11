@@ -2,8 +2,7 @@
 # @file          attribute_registry.py
 # @author        Priyangkar Ghosh
 # @created       2026-09-08
-# @description   Declarative registry infrastructure for attributes: one AttrSpec row per
-#                (name, stage) combination.
+# @description   What an attribute may be given and where, and the table of them.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -24,28 +23,20 @@ from tlang.shader_stages import ShaderStage
 
 
 class Scope(Flag):
-    """Where in a .tlang file an attribute may legally appear."""
-    GLOBAL = auto()     # a '[attr(...)]' block attached to the next function, or a project-level directive
+    """Where in a .tlang file an attribute may be written."""
+    GLOBAL = auto()     # on a function, or on the file
     FUNCBODY = auto()   # a pragma written *inside* a function body
     ANY = GLOBAL | FUNCBODY
 
 
-# sentinel distinguishing "no default supplied" (required argument) from a
-# real default value of None/False/0/'' -- all of which are falsy but valid
+# not given, where None is a value
 _MISSING = object()
 
-# sentinel used by a value-marker's `sets` (e.g. `[max_verts(3)]`) to mean
-# "use this attribute's own single bound argument", as opposed to a marker
-# like `[triangles]` whose `sets` value is the fixed literal it always writes
+# in a marker's `sets`, as [max_verts(3)]'s: the argument it was given
 USE_ARG = object()
 
 Direction = Literal['in', 'out']
 
-
-# ---------------------------------------------------------------------------
-# Typed parameter coercion: values are parsed into real bool/int before any handler or emit
-# sees them, so e.g. `early_tests='false'` isn't a truthy string.
-# ---------------------------------------------------------------------------
 
 _BOOL_TRUE = {'true', '1', 'on', 'yes'}
 _BOOL_FALSE = {'false', '0', 'off', 'no'}
@@ -71,12 +62,9 @@ _COERCERS: dict[type, Callable[[str, str, SourceLocation | None], Any]] = {
 
 @dataclass(frozen=True, slots=True)
 class Param:
-    """One argument of an attribute.
+    """An argument of an attribute. `choices` is checked once its alias is resolved.
 
-    `choices` is checked after alias resolution, so `spacing='even'` and `spacing='equal_spacing'`
-    both pass. `direction`/`render` (meaningful only on stage-settings meta rows) say which layout
-    qualifier direction a slot contributes to, and render its value to a `(token, value)` pair,
-    or `None` to suppress the qualifier entirely.
+    `direction` is the layout qualifier it goes in, as `render` writes it, or not if that is None.
     """
     name: str
     type: type
@@ -89,22 +77,18 @@ class Param:
 
 @dataclass(frozen=True, slots=True)
 class AttrSpec:
-    """One user-visible attribute, for one stage (or stage-independent).
-
-    The registry is a list, not a dict keyed on `name`: a name like 'triangles' can legitimately
-    own two rows (one for GEOM, one for TESE), so `[quads][triangles]` resolves correctly per stage.
-    """
+    """An attribute, for some stages. One name may have several rows, as `triangles` does."""
     name: str
     scope: Scope
-    stages: frozenset[ShaderStage] | None = None   # None = valid on any/no stage
+    stages: frozenset[ShaderStage] | None = None   # None: any or none
     params: tuple[Param, ...] = ()
     aliases: tuple[str, ...] = ()
     handler: Callable[['AttrCtx', dict[str, Any]], None] | None = None
-    deferred: bool = False       # must wait until the target function's stage/StageConfig are known
-    literal: str | None = None   # bare pragmas that just emit fixed text (unroll, flatten, ...)
-    sets: tuple[str, Any] | None = None  # (settings-slot, fixed value | USE_ARG) for markers
-    variadic: bool = False       # accepts arbitrary/dynamic kwargs beyond `params` (e.g. [program(vert=..., frag=...)])
-    raw: bool = False            # the whole argument text is opaque (raw GLSL for [glsl]): never split into args/kwargs
+    deferred: bool = False       # runs once the function's stage is known
+    literal: str | None = None   # what it is replaced by, as for unroll
+    sets: tuple[str, Any] | None = None  # a marker's setting, and its value or USE_ARG
+    variadic: bool = False       # takes any keyword, as [program] does
+    raw: bool = False            # its argument is GLSL
     summary: str = ""
     example: str = ""
 
@@ -114,8 +98,8 @@ class LayoutQualifier:
     direction: Direction
     tokens: dict[str, str | None] = field(default_factory=dict)
     origin: str = ''
-    exclusive: bool = False                       # True once a verbatim [glsl] layout line claims this direction
-    _origins: dict[str, str] = field(default_factory=dict)  # per-token origin, for conflict diagnostics
+    exclusive: bool = False                       # a [glsl] layout claimed this direction
+    _origins: dict[str, str] = field(default_factory=dict)  # token -> where it is from
 
 
 @dataclass(slots=True)
@@ -126,12 +110,7 @@ class RawDecl:
 
 @dataclass(slots=True)
 class StageConfig:
-    """Builder for one function's `config`.
-
-    Declarations and layout qualifiers are tracked separately and merged (not appended), so a
-    conflict is raised where it occurs instead of reaching the GLSL compiler as two contradictory
-    lines. `emit()` flattens this into the `list[str]` that `func.config` holds.
-    """
+    """The GLSL above a stage's function: its declarations, and its layouts merged."""
     layouts: dict[str, LayoutQualifier] = field(default_factory=dict)
     decls: list[RawDecl] = field(default_factory=list)
 
@@ -164,8 +143,7 @@ class StageConfig:
         if text.strip(): self.decls.append(RawDecl(text, origin))
 
     def emit(self) -> list[str]:
-        """Render to the flat `list[str]` that `FunctionDef.config` holds.
-        Declarations first, then layout qualifiers, deterministically."""
+        """The lines of `FunctionDef.config`."""
         lines = [d.text for d in self.decls]
         for direction in ('in', 'out'):
             if not (q := self.layouts.get(direction)) or not q.tokens: continue
@@ -176,41 +154,30 @@ class StageConfig:
 
 @dataclass(slots=True)
 class AttrCtx:
-    """What a handler gets instead of re-deriving its contract with
-    isinstance guards. `func`/`stage_config` are only populated once a
-    deferred attribute is being resolved against a known function/stage."""
+    """What a handler is given. `func` and `stage_config` are only for a deferred attribute."""
     shader_name: str
     diagnostics: 'Diagnostics'
     attr: Attribute
-    funcs: Any = None                 # FunctionList | None (typed Any to avoid a hard import cycle)
+    funcs: Any = None                 # a FunctionList: typed Any, as it imports this module
     index: int | None = None
     glob_attachments: list[Attribute] | None = None
     func: Any = None                  # FunctionDef | None
     stage_config: StageConfig | None = None
 
-    # Declaration attributes ([varyings]/[uniforms]/[buffer]) consume the
-    # `struct` following them, so they need the map and the last line the
-    # attribute block itself occupied. Only set for global-scope dispatch.
+    # the lines of the module and the last one the attribute is on, for one that takes what follows
     src_map: Any = None               # dict[int, ShaderSourceLine] | None
     end_index: int | None = None
 
-    # Same-line shorthand support ([buffer]'s single-declarator form): the raw text
-    # following this attribute's own closing ']', when it's the last attribute in a
-    # contiguous run at the start of its line -- '' otherwise (global-scope block-attr
-    # dispatch only; never set for '#name<args>' or function-body attributes).
+    # what follows the attribute on its line, if it is the last one there
     line_tail: str = ''
-    # A handler sets `result` to override the default '//<<ATTR name>>//' marker text
-    # emitted in its place, and `tail_consumed = True` to tell the dispatcher that
-    # `line_tail` was folded into `result` itself and must not also be appended verbatim.
+    # set by the handler: what replaces the attribute, and whether that includes `line_tail`
     result: str | None = None
     tail_consumed: bool = False
 
 
 @dataclass(slots=True)
 class Diagnostics:
-    """Routes an attribute problem to either a hard failure or a logged
-    warning, depending on `strict` -- the same flag `ShaderManager`/`Shader`
-    already expose. Every message carries the offending `SourceLocation`."""
+    """Raises an attribute's problem if `strict`, or logs it."""
     strict: bool = True
 
     def fail(
@@ -221,10 +188,6 @@ class Diagnostics:
         if self.strict: raise err
         logger.error("%s (continuing: strict=False)", err)
 
-
-# ---------------------------------------------------------------------------
-# parameter binding
-# ---------------------------------------------------------------------------
 
 def _label(attr: Attribute) -> str: return f"[{attr.name}]"
 
@@ -247,10 +210,7 @@ def _check_positional(params: tuple[Param, ...], attr: Attribute) -> None:
 def bind_params(
     params: tuple[Param, ...], attr: Attribute, resolve_alias: Callable[[str], str], variadic: bool = False,
 ) -> dict[str, Any]:
-    """Full bind: every param gets a value (its own, or its default).
-
-    `variadic` skips the "unknown kwarg" check, for attributes like [program(...)] whose kwargs
-    are dynamic rather than a fixed, declarable set."""
+    """Every parameter's value. `variadic` allows arguments that aren't a parameter."""
     label, loc = _label(attr), attr.location
     by_name = {p.name: p for p in params}
     bound: dict[str, Any] = {}
@@ -273,8 +233,7 @@ def bind_params(
 def bind_update(
     params: tuple[Param, ...], attr: Attribute, resolve_alias: Callable[[str], str],
 ) -> dict[str, Any]:
-    """Partial bind: only params the attribute actually supplied are returned, for updating a
-    settings dict that already holds defaults for everything else."""
+    """The values of the parameters that were given."""
     label, loc = _label(attr), attr.location
     by_name = {p.name: p for p in params}
     _check_positional(params, attr)
@@ -288,11 +247,6 @@ def bind_update(
             out[p.name] = _coerce_param(p, attr.args[p.positional], resolve_alias, label, loc)
     return out
 
-
-# ---------------------------------------------------------------------------
-# Splits verbatim `layout(...) in|out;` lines (merged/conflict-checked against stage defaults)
-# out of a [glsl] block, from everything else (plain declarations, appended verbatim).
-# ---------------------------------------------------------------------------
 
 _LAYOUT_LINE_RE = re.compile(r'^[ \t]*layout\s*\(([^)]*)\)\s*(in|out)\s*;[ \t]*$', re.MULTILINE)
 
@@ -315,10 +269,6 @@ def parse_glsl_block(raw: str) -> tuple[dict[Direction, dict[str, str | None]], 
     return claims, remainder.strip('\n')
 
 
-# ---------------------------------------------------------------------------
-# the registry itself
-# ---------------------------------------------------------------------------
-
 class AttrRegistry:
     def __init__(self, specs: list[AttrSpec]) -> None:
         self._by_name: dict[str, list[AttrSpec]] = {}
@@ -330,8 +280,7 @@ class AttrRegistry:
                     raise ValueError(f"attribute alias '{alias}' is claimed by both '{existing}' and '{spec.name}'")
                 self._alias_to_name[alias] = spec.name
 
-        # Every row sharing a name must agree on scope/deferred-ness: attach-time dispatch has
-        # to decide "run now or push to fn.attrs" before the stage is known.
+        # whether to defer an attribute is decided before the stage picks its row
         for name, rows in self._by_name.items():
             if len({r.raw for r in rows}) > 1:
                 raise ValueError(f"attribute '{name}' has rows disagreeing on raw-ness")
@@ -351,7 +300,7 @@ class AttrRegistry:
         return self._by_name.get(self.canonical(name), [])
 
     def is_raw(self, name: str) -> bool:
-        """True when `name` (or an alias of it) takes its argument text verbatim, e.g. [glsl]."""
+        """Whether `name` takes its arguments as GLSL."""
         return any(r.raw for r in self.rows(name))
 
     def _suggest(self, name: str) -> str:
@@ -359,9 +308,7 @@ class AttrRegistry:
         return f" Did you mean '{matches[0]}'?" if matches else ""
 
     def resolve_scope(self, raw_name: str, scope: Scope, loc: SourceLocation | None, diagnostics: Diagnostics) -> list[AttrSpec] | None:
-        """Attach-time check (name known + usable in this scope). Returns the
-        matching rows, or `None` if a (non-strict) diagnostic was logged and
-        the caller should just drop the attribute."""
+        """The rows of `name`, or None once it is reported as unknown or misplaced."""
         if not (rows := self.rows(raw_name)):
             diagnostics.fail(f"Unknown attribute '{raw_name}'.{self._suggest(raw_name)}", loc)
             return None
@@ -372,8 +319,7 @@ class AttrRegistry:
         return matching
 
     def resolve_stage(self, raw_name: str, stage: ShaderStage | None, loc: SourceLocation | None, diagnostics: Diagnostics) -> AttrSpec | None:
-        """Resolve-time check (shader_processor): name known + valid for the
-        target function's `stage`. Returns the one matching row, or `None`."""
+        """The row of `name` for `stage`, or None once reported."""
         if not (rows := self.rows(raw_name)):
             diagnostics.fail(f"Unknown attribute '{raw_name}'.{self._suggest(raw_name)}", loc)
             return None
@@ -388,17 +334,13 @@ class AttrRegistry:
         return candidates[0]
 
 
-# ---------------------------------------------------------------------------
-# documentation generation
-# ---------------------------------------------------------------------------
-
 def _cell(text: str) -> str:
-    """Flatten text for a Markdown table cell: no raw newlines, no bare pipes."""
+    """Text for a Markdown table's cell."""
     return re.sub(r'\s*\n\s*', ' ', text).replace('|', r'\|')
 
 
 def generate_docs(registry: AttrRegistry) -> str:
-    """Render the registry to a Markdown reference table."""
+    """The registry as a Markdown table."""
     lines = [
         "| Name | Scope | Stages | Params | Aliases | Summary | Example |",
         "|---|---|---|---|---|---|---|",
