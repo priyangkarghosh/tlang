@@ -17,6 +17,7 @@
 
 import re
 import struct
+import threading
 import time
 
 import pytest
@@ -27,7 +28,7 @@ from tlang.compiler.printf_glsl import (
 from tlang.errors import TlangAttributeError
 from tlang.runtime.printf_log import (
     BUFFER_HANDLE, DATA_FIELD, MAX_PRINTF_ARGS, READY_FIELD, RECORD_WORDS,
-    PrintfStream, PrintfTable, decode_records_numpy, format_record, to_python_format,
+    PrintfLog, PrintfStream, PrintfTable, decode_records_numpy, format_record, to_python_format,
 )
 
 # ---------------------------------------------------------------------------
@@ -422,6 +423,20 @@ def test_clear_waits_for_the_gpu(gl_ctx, slow):
     stdout.clear()
     gl_ctx.finish()
     assert stdout.drain() == []
+
+
+@pytest.mark.gl
+def test_two_threads_polling_get_each_record_once(gl_ctx, debug_shader, monkeypatch):
+    sm, shader = debug_shader
+    shader.get_kernel('cs_printf_single').dispatch(8, OutB=gl_ctx.buffer(reserve=32))
+    gl_ctx.finish()
+
+    fetch, log, polled = PrintfLog._fetch, sm._printf_log, []
+    monkeypatch.setattr(PrintfLog, '_fetch', lambda *a, **kw: (time.sleep(0.05), fetch(*a, **kw))[1])
+    threads = [threading.Thread(target=lambda: polled.extend(log.poll(use_mapping=True))) for _ in range(2)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert len(polled) == 8
 
 
 @pytest.mark.gl

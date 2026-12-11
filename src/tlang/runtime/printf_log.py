@@ -277,7 +277,7 @@ class PrintfLog:
     still works, just not from a context-less thread; see `PrintfStream.stream`.
     """
 
-    __slots__ = ('_ctx', '_capacity', '_table', '_buffer', '_read_cursor')
+    __slots__ = ('_ctx', '_capacity', '_table', '_buffer', '_read_cursor', '_lock')
 
     def __init__(self, ctx: Context, table: PrintfTable, capacity: int = DEFAULT_LOG_CAPACITY) -> None:
         if capacity <= 0:
@@ -287,6 +287,7 @@ class PrintfLog:
         self._table = table
         self._buffer = create_pinned_buffer(ctx, buffer_size_for_capacity(capacity))
         self._read_cursor = 0
+        self._lock = threading.Lock()  # against the streaming thread
         self.clear()
 
     @property
@@ -313,14 +314,10 @@ class PrintfLog:
         stale ready flag from before the clear can never be mistaken for a fresh record."""
         header = struct.pack('<II', 0, 0)
         ready_init = np.arange(self._capacity, dtype='<u4').tobytes()
-        self._wait_for_gpu()
-        if self._buffer.is_pinned:
-            self._buffer.mapping[0:HEADER_BYTES] = header
-            self._buffer.mapping[HEADER_BYTES:HEADER_BYTES + len(ready_init)] = ready_init
-        else:
-            self._buffer.write(header, offset=0)
-            self._buffer.write(ready_init, offset=HEADER_BYTES)
-        self._read_cursor = 0
+        with self._lock:
+            self._wait_for_gpu()
+            self._buffer.write(header + ready_init)
+            self._read_cursor = 0
 
     def _wait_for_gpu(self) -> None:
         self._ctx.memory_barrier()
@@ -356,6 +353,9 @@ class PrintfLog:
             self._buffer.write(packed, offset=offset, sync=False)
 
     def poll(self, *, use_mapping: bool) -> list[tuple[int, tuple]]:
+        with self._lock: return self._poll(use_mapping=use_mapping)
+
+    def _poll(self, *, use_mapping: bool) -> list[tuple[int, tuple]]:
         """One non-blocking scan: decode every record from the current read cursor up to
         the first not-yet-published slot (per `tlang_pf_ready`), free each consumed slot for
         reuse, and return `(callsite_id, values)` pairs in call order. Never blocks and
@@ -401,7 +401,7 @@ class PrintfLog:
         return int(dropped)
 
     def release(self) -> None:
-        self._buffer.release()
+        with self._lock: self._buffer.release()
 
 
 class PrintfStream:
