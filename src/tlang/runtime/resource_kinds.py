@@ -16,6 +16,7 @@ from OpenGL import GL
 from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.double import Double
+from tlang.runtime.texture import Texture as TlangTexture
 
 BUFFER = 'buffer block'
 SAMPLER = 'sampler'
@@ -27,10 +28,10 @@ UNIFORM = 'uniform'
 
 Declaration = tuple[str, str]  # its kind and GLSL type, as ('uniform', 'vec2')
 
-TEXTURE_TYPES = (Texture, Texture3D, TextureArray, TextureCube)
+TEXTURE_TYPES = (Texture, Texture3D, TextureArray, TextureCube, TlangTexture)
 _GL_OBJECT_TYPES = (
-    Buffer, TempHandle, Double, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray, Program,
-    ComputeShader, Query, Scope,
+    Buffer, TempHandle, Double, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray,
+    Program, ComputeShader, Query, Scope,
 )
 
 

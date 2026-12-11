@@ -14,6 +14,8 @@ compiler works internally see [architecture.md](architecture.md).
 - [Texels](#texels)
 - [Declaring resources as structs](#declaring-resources-as-structs)
 - [Dispatching compute](#dispatching-compute)
+- [Textures and buffers](#textures-and-buffers)
+- [Rasterizing](#rasterizing)
 - [Laying out a frame](#laying-out-a-frame)
 - [Templating with constants](#templating-with-constants)
 - [Transient buffers](#transient-buffers)
@@ -135,7 +137,7 @@ kernel = shaders.demo.cs_go        # the kernel cs_go in shaders/demo.tlang
 pipeline = shaders.demo.default    # the pipeline of [program('default', ...)]
 ```
 
-A kernel is dispatched and a pipeline is drawn with `pipeline.render(vao, vertices=3)`. Both bind by name.
+A kernel is dispatched and a pipeline is drawn with `pipeline.rasterize(3, to=texture)`. Both bind by name.
 
 ## Buffers and bindings
 
@@ -180,7 +182,7 @@ struct Particle { vec3 position; float mass; };
 
 ```python
 layout = shaders.layout('particles')
-buf = ctx.buffer(reserve=layout.size(n))     # the bytes that n items take
+buf = tlang.Buffer(layout.size(n))         # the bytes that n items take
 
 data = np.zeros(n, layout.dtype)             # a numpy dtype, with the fields of Particle
 data['position'] = positions
@@ -434,14 +436,66 @@ Use `dispatch_for` unless you are counting work groups: with `[compute(256)]`, `
 A dispatch is followed by a barrier for what the kernel uses, `kernel.default_barrier_bits`: shader
 storage, and images and atomic counters if it has them. `barrier=` takes other bits.
 
+## Textures and buffers
+
+```python
+from tlang import Buffer, Texture
+
+light = Texture((w, h), 'rgba16f', linear=True)     # zeros. GLSL's names for the formats
+art = Texture((w, h), 'srgb8_alpha8', swizzle='BGRA')
+pages = Texture((w, h), 'rgba8', layers=4)          # an array
+
+art.upload(pixels)                                  # doesn't wait for the GPU
+pages.upload(pixels, at=(x, y), size=(16, 16), layer=2)
+art.copy_to(pages, layer=1)
+light.clear(1)
+
+items = Buffer(shaders.layout('items').size(n))     # so many bytes, of zeros
+items = Buffer(array)                               # or what it holds
+items.fit(bytes)                                    # grows it if it's smaller, losing what it held
+late = items.read_late()                            # its bytes from 3 calls ago, or None. doesn't wait
+```
+
+They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` are the moderngl objects.
+
+- `repeat=True` makes a texture tile. `levels=` gives it mip levels, and `light.level(1)` binds one as an image.
+- A `'depth'` texture is for a draw's depth test.
+- `size` has three numbers for a 3D texture.
+- A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
+
+## Rasterizing
+
+```glsl
+[program('sparks', vertex='corner', fragment='glow', shape='triangle_strip', blend='add')]
+```
+
+```python
+k.sparks.rasterize(4, instances=n, to=light, clear=True, _time=t)     # n quads
+k.sparks.rasterize_indirect(counts, 16, to=light)                     # with the counts at byte 16
+k.opaque.rasterize(36, to=[colour, normal, depth])                    # several, and a depth texture
+present.rasterize(3, to=tlang.screen, area=(x, y, w, h))              # part of the window
+```
+
+The vertices have no attributes: the shader makes them from `gl_VertexID`, or reads them from a buffer.
+
+| Setting of `[program(...)]` | |
+|---|---|
+| `shape` | `triangles`, `triangle_strip`, `triangle_fan`, `lines`, `line_strip` or `points` |
+| `blend` | `off`, `over` (colours multiplied by their alpha), `alpha` (those that aren't) or `add` |
+| `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
+
+For vertex attributes, make a vertex array and draw with `pipeline.render(vao, vertices=3)`,
+`render_indirect()` or `transform()`, which are its own with the pipeline's resources bound first. Don't call
+`vao.render()`, which draws with whatever is bound.
+
 ## Laying out a frame
 
-A `Graph` holds a frame's compute passes. Lay them out once, then launch them every frame:
+A `Graph` holds a frame's passes. Lay them out once, then launch them every frame:
 
 ```python
 from tlang import Graph
 
-graph = Graph(ctx)
+graph = Graph()
 graph.bind(_scene=scene, _blurred=blurred)               # for every pass that declares them
 graph.dispatch_for(k.blur, w, h, _out=blurred)
 graph.dispatch_for(k.tonemap, w, h, _out=screen)
@@ -465,7 +519,8 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 | set a uniform every frame | `graph.launch(time=t)` |
 | replace a resource, such as after a resize | `graph.bind(_scene=new)`, or `graph.clear()` and lay it out again |
 | keep last frame's of a texture or buffer | `graph.swap(double)` of a `Double`, whose `now` and `last` the passes use |
-| draw, copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
+| rasterize between passes | `graph.rasterize(pipeline, 3, to=texture)` |
+| copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
 | bind the pipeline of a draw in `graph.call()` | `pipeline.bind(**graph.bindings)` |
 | let passes that use different parts of one resource, reads included, overlap | `with graph.disjoint():` |
 | see the order it found | `print(graph)` |

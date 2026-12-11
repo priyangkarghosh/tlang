@@ -39,18 +39,18 @@ void fs_present() {
 
 ```python
 import moderngl as mgl
-from tlang import ShaderManager
+from tlang import ShaderManager, Texture
 
 ctx = mgl.create_context(require=460, standalone=True)  # or your window's
 shaders = ShaderManager('shaders')
 tonemap, present = shaders.post.tonemap, shaders.post.present
 
-scene = ctx.texture((1280, 720), 4, dtype='f2')
-screen = ctx.texture((1280, 720), 4, dtype='f2')
-triangle = ctx.vertex_array(present.mglo, [])
+scene = Texture((1280, 720), 'rgba16f')
+screen = Texture((1280, 720), 'rgba16f')
+window = Texture((1280, 720), 'rgba8')                  # or tlang.screen
 
 tonemap.dispatch_for(1280, 720, _scene=scene, _screen=screen, exposure=1.5)
-present.render(triangle, mgl.TRIANGLES, vertices=3, _screen=screen)
+present.rasterize(3, to=window, _screen=screen)
 ```
 
 For a frame of many passes, a `Graph` lays them out once. It places the barriers and runs the frame
@@ -59,12 +59,9 @@ with a fraction of the CPU time:
 ```python
 from tlang import Graph
 
-def draw():
-    present.render(triangle, mgl.TRIANGLES, vertices=3, _screen=screen)
-
-frame = Graph(ctx)
+frame = Graph()
 frame.dispatch_for(tonemap, 1280, 720, _scene=scene, _screen=screen)
-frame.call(draw, reads=[screen])
+frame.rasterize(present, 3, to=window, _screen=screen)
 
 frame.launch(exposure=1.5)  # every frame
 ```
@@ -80,6 +77,8 @@ frame.launch(exposure=1.5)  # every frame
 - **Modules.** `[include(other)]` takes in another file, and what you call of it is all you get.
 - **Constants from Python.** `[extern] int SIZE;` is set by `ShaderManager(constants=...)`.
   `[extern(precompile=[...])]` builds a variant for each value.
+- **Textures and drawing.** `Texture(size, 'rgba16f')` is zeros until you fill it, and
+  `pipeline.rasterize(3, to=texture)` draws to it, with the blending the shader asks for.
 - **printf.** `printf("depth %f\n", d)` in a shader prints from Python when built with `debug=True`,
   and costs nothing otherwise.
 - **Errors that point at your source.** The driver's messages name the line of your `.tlang` file.

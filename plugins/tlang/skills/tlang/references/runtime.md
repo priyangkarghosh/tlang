@@ -56,6 +56,7 @@ kernel until it is replaced, whatever other kernels bind.
 |---|---|
 | buffer or uniform block | a buffer, or `(buffer, offset, size)` |
 | sampler | a texture. A sampler array takes a tuple of one per element |
+| sampler that is also written | a texture, or a `Double` |
 | image | a texture, or `(texture, read, write, level, format)` |
 | atomic counter | a buffer, or `(buffer, offset)`, where its binding starts |
 | uniform | the value |
@@ -82,7 +83,7 @@ struct Particle { vec3 position; float mass; };
 
 ```python
 layout = shaders.layout('particles')
-buf = ctx.buffer(reserve=layout.size(n))     # the bytes that n items take
+buf = Buffer(layout.size(n))                # the bytes that n items take
 
 data = np.zeros(n, layout.dtype)             # a numpy dtype, with the fields of Particle
 data['position'] = positions
@@ -114,15 +115,57 @@ has them. Set it if what reads next needs more, such as indirect dispatches.
 
 `kernel.local_size` is the size of its work group.
 
-## Drawing
+## Textures and buffers
 
 ```python
-vao = ctx.vertex_array(pipeline.mglo, [])
-pipeline.render(vao, vertices=3, _scene=texture)
+from tlang import Buffer, Texture
+
+light = Texture((w, h), 'rgba16f', linear=True)     # zeros. GLSL's names for the formats
+art = Texture((w, h), 'srgb8_alpha8', swizzle='BGRA')
+pages = Texture((w, h), 'rgba8', layers=4)          # an array
+
+art.upload(pixels)                                  # doesn't wait for the GPU
+pages.upload(pixels, at=(x, y), size=(16, 16), layer=2)
+art.copy_to(pages, layer=1)
+light.clear(1)
+
+items = Buffer(shaders.layout('items').size(n))     # so many bytes, of zeros
+items = Buffer(array)                               # or what it holds
+items.fit(bytes)                                    # grows it if it's smaller, losing what it held
+late = items.read_late()                            # its bytes from 3 calls ago, or None. doesn't wait
 ```
 
-`render()`, `render_indirect()` and `transform()` are the vertex array's own, with the pipeline's
-resources bound first. Don't call `vao.render()`, which draws with whatever is bound.
+They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` are the moderngl objects.
+
+- `repeat=True` makes a texture tile. `levels=` gives it mip levels, and `light.level(1)` binds one as an image.
+- A `'depth'` texture is for a draw's depth test.
+- `size` has three numbers for a 3D texture.
+- A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
+
+## Rasterizing
+
+```glsl
+[program('sparks', vertex='corner', fragment='glow', shape='triangle_strip', blend='add')]
+```
+
+```python
+k.sparks.rasterize(4, instances=n, to=light, clear=True, _time=t)     # n quads
+k.sparks.rasterize_indirect(counts, 16, to=light)                     # with the counts at byte 16
+k.opaque.rasterize(36, to=[colour, normal, depth])                    # several, and a depth texture
+present.rasterize(3, to=tlang.screen, area=(x, y, w, h))              # part of the window
+```
+
+The vertices have no attributes: the shader makes them from `gl_VertexID`, or reads them from a buffer.
+
+| Setting of `[program(...)]` | |
+|---|---|
+| `shape` | `triangles`, `triangle_strip`, `triangle_fan`, `lines`, `line_strip` or `points` |
+| `blend` | `off`, `over` (colours multiplied by their alpha), `alpha` (those that aren't) or `add` |
+| `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
+
+For vertex attributes, make a vertex array and draw with `pipeline.render(vao, vertices=3)`,
+`render_indirect()` or `transform()`, which are its own with the pipeline's resources bound first. Don't call
+`vao.render()`, which draws with whatever is bound.
 
 ## Graph
 
@@ -131,7 +174,7 @@ For a frame of many passes. It is laid out once, and launched every frame:
 ```python
 from tlang import Graph
 
-graph = Graph(ctx)
+graph = Graph()
 graph.bind(_scene=scene, _blurred=blurred)        # for every pass that declares them
 graph.dispatch_for(k.blur, w, h, _out=blurred)    # the kernel, then as the kernel's own
 graph.dispatch_for(k.tonemap, w, h, _out=screen)
@@ -149,7 +192,9 @@ depend on each other. A launch replays GL calls that were worked out once, so it
   was bound to elsewhere doesn't count.
 - A kernel may be in it several times. Each dispatch must give the same uniforms.
 - `graph.swap(double)` swaps a `Double` before every launch, for this frame's and last's. See below.
-- `graph.call(function, reads=[...], writes=[...])` runs a function, such as a draw or a copy. Without
+- `graph.rasterize(pipeline, 3, to=texture)` and `graph.rasterize_indirect(pipeline, counts, to=texture)` add
+  a pipeline's.
+- `graph.call(function, reads=[...], writes=[...])` runs a function, such as a copy. Without
   `reads`, nothing overlaps it. In it, `pipeline.bind(**graph.bindings)` binds what the graph has.
 - `with graph.disjoint():` lets passes overlap that use different parts of one resource. tlang can't
   check that they do.
@@ -162,9 +207,9 @@ depend on each other. A launch replays GL calls that were worked out once, so it
 Two of a texture or buffer, which take turns: `now` is the newest, and `last` the one before it.
 
 ```python
-from tlang import Double
+from tlang import Double, Texture
 
-light = Double(lambda: ctx.texture(size, 4, dtype='f2'))     # makes both
+light = Double(lambda: Texture(size, 'rgba16f'))     # makes both
 
 # across frames: the graph swaps it before every launch
 graph.swap(light)
@@ -176,6 +221,8 @@ for step in steps:
     graph.dispatch_for(k.jump, w, h, _seeds=seeds.last, _outSeeds=seeds.now, _step=step)
 ```
 
+- Where one name is both read and written, bind the `Double` itself: `_seeds=seeds` reads `last` and writes
+  `now`.
 - After a launch, `light.now` is what it wrote. Nothing in the graph needs laying out again.
 - It may hold anything `make` returns, such as a tuple of textures. `for texture in light` is both of them.
 

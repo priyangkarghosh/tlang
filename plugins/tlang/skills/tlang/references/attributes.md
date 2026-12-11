@@ -19,7 +19,7 @@ Arguments are coerced to the declared type, and values outside
 | `in` | name: str | Gives the next function, a stage, the members of a varyings struct as inputs. | `[in(VertexOut)]` |
 | `include` | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
 | `out` | name: str | Gives the next function, a stage, the members of a varyings struct as outputs. | `[out(VertexOut)]` |
-| `program` | name: str | Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval. | `[program('default', vertex='vs_main', fragment='fs_main')]` |
+| `program` | name: str | Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval. shape, blend and depth are how it draws. | `[program('glow', vertex='vs_main', fragment='fs_main', blend='add')]` |
 | `tess_control` | vertices: int = 0 | Makes the next function a tessellation control stage. | `[tess_control(vertices=3)]` |
 | `tess_eval` | in: str ∈ {triangles,quads,isolines} = 'triangles'; spacing: str ∈ {equal_spacing,fractional_even_spacing,fractional_odd_spacing} = 'equal_spacing'; order: str ∈ {cw,ccw} = 'ccw'; point_mode: bool = False | Makes the next function a tessellation evaluation stage. | `[tess_eval(in='quads', spacing='fractional_odd_spacing')]` |
 | `varyings` | locations: bool = True | Declares a flat varying interface from the following struct; a stage takes it with [in(...)] or [out(...)]. | `[varyings]`<br>`struct VertexOut { vec3 color; vec2 uv; };` |

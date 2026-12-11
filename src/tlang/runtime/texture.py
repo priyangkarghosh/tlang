@@ -1,0 +1,206 @@
+# -------------------------------------------------------------
+# @file          texture.py
+# @description   Texture: one by GLSL's name for its format, filled without waiting for the GPU.
+# @license       MIT
+# -------------------------------------------------------------
+
+import ctypes
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, NamedTuple
+
+import moderngl as mgl
+import numpy as np
+from OpenGL import GL
+
+from tlang.errors import TlangError
+from tlang.runtime import gl_raw
+from tlang.runtime.draw_targets import forget_target
+from tlang.runtime.pinned_buffer import create_pinned_buffer
+
+UPLOADS = 3  # how many of a texture's the GPU may be behind
+
+Size = tuple[int, int] | tuple[int, int, int]
+
+
+class _Format(NamedTuple):
+    components: int
+    dtype: str  # moderngl's name for a component's type
+    internal: int | None = None  # GL's name for it, where moderngl has none
+
+
+def _formats() -> dict[str, _Format]:
+    types = {'8': 'f1', '8_snorm': 'ni1', '16': 'nu2', '16_snorm': 'ni2', '16f': 'f2', '32f': 'f4',
+             '8i': 'i1', '8ui': 'u1', '16i': 'i2', '16ui': 'u2', '32i': 'i4', '32ui': 'u4'}
+    named = {f'{channels}{bits}': _Format(len(channels), dtype)
+             for channels in ('r', 'rg', 'rgba') for bits, dtype in types.items()}
+    return named | {
+        'srgb8_alpha8': _Format(4, 'f1', GL.GL_SRGB8_ALPHA8),
+        'r11f_g11f_b10f': _Format(3, 'f2', GL.GL_R11F_G11F_B10F),
+        'rgb10_a2': _Format(4, 'f1', GL.GL_RGB10_A2),
+        'depth': _Format(1, 'f4'),
+    }
+
+
+FORMATS = _formats()
+
+
+class Texture:
+    """A 2D texture, or a 3D one if `size` has three numbers. It starts as zeros.
+
+    `layers` makes it an array of 2D ones, and `levels` is how many mip levels it has. Past its
+    edge is its edge, or itself again if it's `repeat`.
+
+    Example:
+        light = Texture((width, height), 'rgba16f', linear=True)
+        shaders.blur.across.dispatch_for(width, height, _light=light)
+    """
+
+    def __init__(
+        self, size: Size, format: str = 'rgba8', *, layers: int = 0, levels: int = 1,
+        linear: bool = False, repeat: bool = False, swizzle: str = 'RGBA',
+    ) -> None:
+        """`format` is GLSL's name for it, or 'srgb8_alpha8' or 'depth'."""
+        if (found := FORMATS.get(format)) is None:
+            raise TlangError(f"no texture format '{format}'. There are {', '.join(FORMATS)}")
+        if found.internal is not None and (layers or len(size) == 3):
+            raise TlangError(f"only a plain 2D texture can be '{format}'")
+        self._size, self._format, self._layers = tuple(size), format, layers
+        self._gl = _make(size, found, layers, format == 'depth')
+        self._uploads = _Uploads()
+
+        near, far = (mgl.LINEAR, mgl.LINEAR_MIPMAP_LINEAR) if linear else \
+            (mgl.NEAREST, mgl.NEAREST_MIPMAP_NEAREST)
+        if levels > 1: self._gl.build_mipmaps(max_level=levels - 1)
+        self._gl.filter = (far if levels > 1 else near), near
+        for axis in 'xyz'[:len(size)]: setattr(self._gl, f'repeat_{axis}', repeat)
+        if swizzle != 'RGBA': self._gl.swizzle = swizzle
+        self._levels = levels
+        self.clear()
+
+    @property
+    def gl(self) -> Any:
+        """The moderngl texture."""
+        return self._gl
+
+    @property
+    def mglo(self) -> Any: return self._gl.mglo
+
+    @property
+    def glo(self) -> int: return self._gl.glo
+
+    @property
+    def size(self) -> Size:
+        """Its size, without its layers."""
+        return self._size
+
+    @property
+    def format(self) -> str: return self._format
+
+    @property
+    def layers(self) -> int:
+        """How many layers it has. 0 if it's not an array."""
+        return self._layers
+
+    def level(self, n: int) -> tuple['Texture', bool, bool, int]:
+        """A mip level, to bind as an image."""
+        return self, True, True, n
+
+    def upload(self, pixels: Any, *, at: tuple[int, int] = (0, 0),
+               size: tuple[int, int] | None = None, layer: int = 0) -> None:
+        """Writes pixels at `at`, `size` of them. Waits for the GPU if it's frames behind."""
+        rect = *at, *(size or self._size[:2])
+        if len(self._size) == 3: area = None
+        else: area = (*at, layer, *rect[2:], 1) if self._layers else rect
+        with self._uploads.holding(self._gl.ctx, pixels) as held:
+            self._gl.write(held, viewport=area)
+
+    def read(self) -> bytes:
+        """Its pixels, once the GPU has finished with it."""
+        return self._gl.read()
+
+    def copy_to(self, texture: 'Texture', *, corner: tuple[int, int] = (0, 0),
+                size: tuple[int, int] | None = None, layer: int = 0) -> None:
+        """Copies `size` pixels at `corner` to the corner of `texture`, or of its `layer`."""
+        size = size or self._size[:2]
+        gl_raw.call(GL.glCopyImageSubData, self.glo, GL.GL_TEXTURE_2D, 0, *corner, 0, texture.glo,
+                    GL.GL_TEXTURE_2D_ARRAY if texture.layers else GL.GL_TEXTURE_2D, 0, 0, 0, layer,
+                    *size, 1)
+
+    def clear(self, value: float = 0) -> None:
+        """Sets every channel to `value`."""
+        if self._format == 'depth':
+            layout, kind, array = GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, ctypes.c_float
+        elif self._format.endswith('ui'):
+            layout, kind, array = GL.GL_RGBA_INTEGER, GL.GL_UNSIGNED_INT, ctypes.c_uint
+        elif self._format.endswith('i'):
+            layout, kind, array = GL.GL_RGBA_INTEGER, GL.GL_INT, ctypes.c_int
+        else: layout, kind, array = GL.GL_RGBA, GL.GL_FLOAT, ctypes.c_float
+        for level in range(self._levels):
+            gl_raw.call(GL.glClearTexImage, self.glo, level, layout, kind, (array * 4)(*[value] * 4))
+
+    def release(self) -> None:
+        forget_target(self)
+        self._uploads.release()
+        self._gl.release()
+
+    # what binds one calls these
+    def use(self, unit: int) -> None: self._gl.use(unit)
+
+    def bind_to_image(self, unit: int, read: bool = True, write: bool = True, level: int = 0,
+                      format: int = 0) -> None:
+        self._gl.bind_to_image(unit, read, write, level, format)
+
+    def __repr__(self) -> str:
+        of = f' of {self._layers}' if self._layers else ''
+        return f"<Texture {self._format} {'x'.join(map(str, self._size))}{of}>"
+
+
+def _make(size: Size, format: _Format, layers: int, depth: bool) -> Any:
+    ctx, (components, dtype, internal) = mgl.get_context(), format
+    if depth:
+        texture = ctx.depth_texture(size)
+        texture.compare_func = ''  # sampled as it is, not compared
+        return texture
+    if layers: return ctx.texture_array((*size, layers), components, dtype=dtype)
+    if len(size) == 3: return ctx.texture3d(size, components, dtype=dtype)
+    return ctx.texture(size, components, dtype=dtype, internal_format=internal)
+
+
+class _Uploads:
+    """Buffers that uploads to a texture take turns in, so that none waits for the last."""
+
+    def __init__(self) -> None:
+        self._held: list[tuple[Any, mgl.Buffer]] = []  # each pinned, and as moderngl's
+        self._next = 0
+
+    @contextmanager
+    def holding(self, ctx: mgl.Context, pixels: Any) -> Iterator[mgl.Buffer]:
+        """A buffer with `pixels` in it."""
+        data = np.ascontiguousarray(pixels if isinstance(pixels, np.ndarray)
+                                    else np.frombuffer(pixels, np.uint8))
+        pinned, buffer = self._turn(ctx, data.nbytes)
+        pinned.write(data)
+        yield buffer
+        pinned.fence()
+
+    def _turn(self, ctx: mgl.Context, size: int) -> tuple[Any, mgl.Buffer]:
+        # the oldest, if there are enough and it's large enough
+        if len(self._held) == UPLOADS and self._held[self._next][0].size >= size:
+            due = self._held[self._next]
+        else:
+            pinned = create_pinned_buffer(ctx, size, read=False)
+            due = pinned, ctx.external_buffer(pinned.glo, pinned.size)
+            if len(self._held) < UPLOADS: self._held.append(due)
+            else:
+                self._held[self._next][0].release()
+                self._held[self._next] = due
+        self._next = (self._next + 1) % UPLOADS
+        return due
+
+    def release(self) -> None:
+        for pinned, _ in self._held: pinned.release()
+        self._held, self._next = [], 0
+
+
+__all__ = ['FORMATS', 'Texture']

@@ -15,11 +15,18 @@ import moderngl as mgl
 from OpenGL import GL
 
 from tlang.errors import TlangError
+from tlang.runtime.artifact import Artifact
+from tlang.runtime.draw_targets import screen, targets_of
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import TEXTURE_TYPES
 
-INDIRECT_BYTES = 12  # three uints
+INDIRECT_BYTES = 16  # three uints, or a draw's four
+_REFERENCED = (
+    GL.GL_REFERENCED_BY_COMPUTE_SHADER, GL.GL_REFERENCED_BY_VERTEX_SHADER,
+    GL.GL_REFERENCED_BY_FRAGMENT_SHADER, GL.GL_REFERENCED_BY_GEOMETRY_SHADER,
+    GL.GL_REFERENCED_BY_TESS_CONTROL_SHADER, GL.GL_REFERENCED_BY_TESS_EVALUATION_SHADER,
+)
 
 Resource = tuple[str, int]  # 'texture' or 'buffer', then its GL name
 
@@ -62,6 +69,7 @@ def _resource(value: Any) -> Resource:
 
 def resources_of(value: Any) -> list[Resource]:
     """The resources in a texture, buffer or framebuffer, which is those it draws into."""
+    if value is screen: return [('screen', 0)]
     if isinstance(value, mgl.Framebuffer):
         drawn = [*(value.color_attachments or ()), value.depth_attachment]
         return [_resource(r) for r in drawn if r is not None] or [_resource(value)]
@@ -108,29 +116,20 @@ class Call(Pass):
 
 
 @dataclass(eq=False)
-class Dispatch(Pass):
-    """A kernel's run."""
-    kernel: Kernel = None  # type: ignore[assignment]
-    groups: tuple[int, int, int] | None = None
-    indirect: tuple[Any, int] | None = None
+class Shaded(Pass):
+    """A kernel's run or a pipeline's."""
+    artifact: Artifact = None  # type: ignore[assignment]
     bindings: dict[str, Any] = field(default_factory=dict)  # its own
-    # everything its kernel uses
+    indirect: tuple[Any, int] | None = None
+    # everything it uses
     buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
     textures: dict[int, Any] = field(default_factory=dict)  # per unit
     images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
     uniforms: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def width(self) -> tuple[int, float]:
-        # narrow passes first: a wide one fills the GPU and holds up the next
-        if self.groups is None: return 1, 0
-        threads = 1
-        for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
-        return 2, threads
-
     def find_accesses(self) -> list[Access]:
         """What it reads and writes, once it has its resources."""
-        usage, out = _usage(self.kernel), []
+        usage, out = _usage(self.artifact), []
         for name, (buffer, offset, size, _) in self.buffers.items():
             end = offset + size if size >= 0 else inf
             for lo, hi, write in usage.blocks.get(name, ()):
@@ -149,27 +148,59 @@ class Dispatch(Pass):
         return out
 
 
-class _Usage:
-    """What a kernel reads and writes."""
+@dataclass(eq=False)
+class Dispatch(Shaded):
+    """A kernel's run."""
+    groups: tuple[int, int, int] | None = None
 
-    def __init__(self, kernel: Kernel) -> None:
-        writes, images = kernel._scan_writes()
-        self.images = {kernel._image_names.get(name, name) for name in images}
+    @property
+    def kernel(self) -> Kernel:
+        return self.artifact  # type: ignore[return-value]
+
+    @property
+    def width(self) -> tuple[int, float]:
+        # narrow passes first: a wide one fills the GPU and holds up the next
+        if self.groups is None: return 1, 0
+        threads = 1
+        for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
+        return 2, threads
+
+
+@dataclass(eq=False)
+class Draw(Shaded):
+    """A pipeline's run."""
+    draw: Callable[..., None] = lambda: None
+    size: tuple[Any, ...] = ()  # what `draw` takes first
+    to: Any = None
+    options: dict[str, Any] = field(default_factory=dict)
+
+    def find_accesses(self) -> list[Access]:
+        drawn = [r for target in targets_of(self.to) for r in resources_of(target)]
+        return super().find_accesses() + [
+            Access(r, 0, inf, True, mgl.FRAMEBUFFER_BARRIER_BIT) for r in drawn]
+
+
+class _Usage:
+    """What a kernel or pipeline reads and writes."""
+
+    def __init__(self, artifact: Artifact) -> None:
+        writes, images = artifact._scan_writes()
+        self.images = {artifact._image_names.get(name, name) for name in images}
         # per block, the byte ranges used and whether each may be written
         self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
-        handles = {binding: handle for handle, binding in kernel.bindings.items()}
+        handles = {binding: handle for handle, binding in artifact.bindings.items()}
 
-        blocks = {b.index: b for b in map(kernel.mglo.__getitem__, kernel.mglo)
+        blocks = {b.index: b for b in map(artifact.mglo.__getitem__, artifact.mglo)
                   if isinstance(b, mgl.StorageBlock)}
         # per block, each member's first byte and whether it is used
         members: dict[int, dict[str, list[int]]] = {index: {} for index in blocks}
         variables = program_resources(
-            kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
-            GL.GL_REFERENCED_BY_COMPUTE_SHADER)
-        for name, index, offset, used in variables:
+            artifact.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
+            *_REFERENCED)
+        for name, index, offset, *stages in variables:
             member = name.removeprefix(blocks[index].name + '.').split('.')[0].split('[')[0]
             held = members[index].setdefault(member, [offset, 0])
-            held[0], held[1] = min(held[0], offset), held[1] | used
+            held[0], held[1] = min(held[0], offset), held[1] | any(stages)
         for index, held in members.items():
             if (handle := handles.get(blocks[index].binding)) is None: continue
             starts = sorted(lo for lo, _ in held.values())
@@ -181,6 +212,6 @@ class _Usage:
             ]
 
 
-def _usage(kernel: Kernel) -> _Usage:
-    if kernel._usage is None: kernel._usage = _Usage(kernel)
-    return kernel._usage
+def _usage(artifact: Artifact) -> _Usage:
+    if artifact._usage is None: artifact._usage = _Usage(artifact)
+    return artifact._usage

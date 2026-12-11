@@ -170,10 +170,10 @@ class Shader:
         )
         artifact._image_names = {name: handle(name) for name in bindings.images if handle(name) != name}
         artifact._defaults = frozenset().union(*map(_uniform_defaults, sources.values()))
-        if plan.is_kernel:
-            artifact._scan_writes = partial(scan_writes, sources[ShaderStage.COMP])
-            self._kernels[plan.name] = artifact
+        artifact._scan_writes = partial(scan_writes, *sources.values())
+        if plan.is_kernel: self._kernels[plan.name] = artifact
         else:
+            artifact._state = plan.state
             self._pipelines[plan.name] = artifact
         self._attach_printf_log(artifact)
 

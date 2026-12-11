@@ -19,6 +19,7 @@ from tlang.frontend.attribute import Attribute
 from tlang.frontend.attribute_handlers import REGISTRY
 from tlang.frontend.attribute_manager import AttributeManager
 from tlang.frontend.attribute_registry import Diagnostics, FuncCtx, StageConfig, bind_params
+from tlang.draw_state import DRAW_CHOICES, DrawState
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.frontend.function_manager import FunctionDef, FunctionManager, InterfaceRef
 from tlang.frontend.interface_registry import (
@@ -43,6 +44,7 @@ class PipelineDef:
     name: str
     stages: dict[ShaderStage, FunctionDef]
     location: SourceLocation | None = None
+    state: DrawState = DrawState()
 
 
 # a compute shader is a kernel, not part of a program
@@ -216,10 +218,18 @@ class ShaderProcessor:
 
         ok = True
         stages: dict[ShaderStage, FunctionDef] = {}
+        state: dict[str, str] = {}
         for token, entry_name in attr.kwargs.items():
-            if token not in (valid := sorted(s.value for s in _RASTER_STAGES)):
+            if (choices := DRAW_CHOICES.get(token)) is not None:
+                state[token] = entry_name
+                if entry_name in choices: continue
+                suggestion = _did_you_mean(entry_name, choices)
+                problems.append(f"{loc}: Program '{name}': {token} is {' or '.join(choices)}, not '{entry_name}'.{suggestion}")
+                ok = False
+                continue
+            if token not in (valid := sorted([*(s.value for s in _RASTER_STAGES), *DRAW_CHOICES])):
                 suggestion = _did_you_mean(token, valid)
-                problems.append(f"{loc}: Program '{name}': unknown stage '{token}' (valid: {', '.join(valid)}).{suggestion}")
+                problems.append(f"{loc}: Program '{name}': unknown stage or setting '{token}' (valid: {', '.join(valid)}).{suggestion}")
                 ok = False
                 continue
             stage = ShaderStage(token)
@@ -260,7 +270,7 @@ class ShaderProcessor:
 
         if not ok: return
         referenced.update(fn.name for fn in stages.values())
-        self.programs[name] = PipelineDef(name, stages, loc)
+        self.programs[name] = PipelineDef(name, stages, loc, DrawState(**state))
 
     def _warn_orphan_stage_functions(self, referenced: set[str]) -> None:
         """Warns of a raster stage that no program uses."""

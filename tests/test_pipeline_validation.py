@@ -71,7 +71,7 @@ def test_program_comp_kwarg_rejected_as_dispatched_not_linked():
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
-    assert "unknown stage 'compute'" in msg
+    assert "unknown stage or setting 'compute'" in msg
 
 
 def test_program_tesc_without_tese_rejected():

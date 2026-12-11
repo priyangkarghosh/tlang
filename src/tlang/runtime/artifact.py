@@ -8,7 +8,7 @@
 import ctypes
 import difflib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -101,6 +101,7 @@ class Artifact:
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
         '_mortal', '_death_seen', '_sourced', '_declarations', '_plan',
         '_defaults', '_complete', '_doubles', '_image_names',
+        '_scan_writes', '_usage',
     )
 
     # for error messages
@@ -153,6 +154,11 @@ class Artifact:
         self._image_names: Mapping[str, str] = {}  # an image's name in the GLSL -> in Python
         self._defaults: frozenset[str] = frozenset()  # the uniforms that need no value
         self._complete = False  # whether everything it uses was bound
+
+        # for a Graph: finds what its GLSL writes, then keeps what it reads and writes
+        self._scan_writes: Callable[[], tuple[dict[str, dict[str, bool]], set[str]]] = \
+            lambda: ({}, set())
+        self._usage: Any = None
 
         # found on first use
         self._declarations: dict[str, Declaration] | None = None
@@ -474,8 +480,8 @@ class Artifact:
         for name, (kind, _) in self.resource_declarations.items():
             if kind == COUNTER or (kind == UNIFORM and not self._needs_value(name)): continue
             bound = {BUFFER: self._ssbo_bindings, SAMPLER: self._texture_bindings,
-                     TARGET: self._texture_bindings, IMAGE: self._image_bindings, UNIFORM_BLOCK: self._ubo_bindings,
-                     UNIFORM: self._uniform_cache}[kind]
+                     TARGET: self._texture_bindings, IMAGE: self._image_bindings,
+                     UNIFORM_BLOCK: self._ubo_bindings, UNIFORM: self._uniform_cache}[kind]
             if name not in bound: missing.append(name)
         self._complete = not missing
 

@@ -6,28 +6,69 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import ctypes
 from typing import Any
 
 from moderngl import Buffer, VertexArray
+from OpenGL import GL
 
+from tlang.draw_state import DrawState
+from tlang.runtime import gl_raw
 from tlang.runtime.artifact import Artifact
+from tlang.runtime.draw_targets import SHAPES, Colour, Rect, drawing
 
 
 class Pipeline(Artifact):
     """The linked stages of a `[program(...)]`. Get one from the `ShaderManager`, by name.
 
     Example:
-        screen = shaders.screen
-        vao = ctx.vertex_array(screen.mglo, [])
-        screen.render(vao, vertices=3, _image=texture, exposure=1.5)
-
-    Draw with `render()`, as `vao.render()` draws with whatever is bound.
+        shaders.present.rasterize(3, to=tlang.screen, _image=texture, exposure=1.5)
     """
-    __slots__ = ()
+    __slots__ = ('_state', '_empty')
 
     _KIND = 'Pipeline'
     _RAN = 'rendered'
     _RUNNING = 'rendering'
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._state = DrawState()
+        self._empty: VertexArray | None = None  # a vertex array of no buffers
+
+    def rasterize(
+        self, vertices: int, /, *, to: Any, instances: int = 1, clear: bool | Colour = False,
+        area: Rect | None = None, **bindings: Any,
+    ) -> None:
+        """Binds `bindings`, then draws this many vertices, which the shader makes.
+
+        `to` is a `Texture`, several, or `tlang.screen`. `clear` empties it first, or fills it with
+        a colour. `area` is the (x, y, width, height) drawn to, all of it by default.
+        """
+        vao = self._prepared(bindings)
+        with drawing(to, self._state, clear, area):
+            vao.render(SHAPES[self._state.shape], vertices, 0, instances)
+
+    def rasterize_indirect(
+        self, buffer: Any, offset: int = 0, /, *, to: Any, clear: bool | Colour = False,
+        area: Rect | None = None, **bindings: Any,
+    ) -> None:
+        """Like `rasterize()`, with the counts at `offset` bytes in `buffer`.
+
+        They are four uints: vertices, instances, first vertex and first instance.
+        """
+        vao = self._prepared(bindings)
+        with drawing(to, self._state, clear, area):
+            # moderngl draws with index counts
+            GL.glUseProgram(self.glo)
+            GL.glBindVertexArray(vao.glo)
+            GL.glBindBuffer(GL.GL_DRAW_INDIRECT_BUFFER, buffer.glo)
+            gl_raw.call(GL.glDrawArraysIndirect, SHAPES[self._state.shape],
+                        ctypes.c_void_p(offset))
+
+    def _prepared(self, bindings: dict[str, Any]) -> VertexArray:
+        self._prepare(bindings)
+        if self._empty is None: self._empty = self._ctx.vertex_array(self._mglo, [])
+        return self._empty
 
     def render(
         self, vao: VertexArray, mode: int | None = None, vertices: int = -1, first: int = 0,

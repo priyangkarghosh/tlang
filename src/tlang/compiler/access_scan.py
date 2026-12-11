@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          access_scan.py
-# @description   Which buffer members and images a compute kernel may write. The driver can't say, so
+# @description   Which buffer members and images a kernel or program may write. The driver can't say, so
 #                this scans the GLSL.
 # @license       MIT
 # -------------------------------------------------------------
@@ -126,7 +126,17 @@ def _written_images(source: _Source) -> set[str]:
     return found
 
 
-def scan_writes(src: str) -> tuple[dict[str, dict[str, bool]], set[str]]:
-    """Per buffer block, whether each member may be written. Then the images that may be."""
-    source = _Source(src)
-    return _written_members(source), _written_images(source)
+def scan_writes(*sources: str) -> tuple[dict[str, dict[str, bool]], set[str]]:
+    """Per buffer block, whether each member may be written. Then the images that may be.
+
+    `sources` are the GLSL of each stage.
+    """
+    members: dict[str, dict[str, bool]] = {}
+    images: set[str] = set()
+    for source in map(_Source, sources):
+        for block, written in _written_members(source).items():
+            held = members.setdefault(block, {})
+            for member, is_written in written.items():
+                held[member] = held.get(member, False) or is_written
+        images |= _written_images(source)
+    return members, images

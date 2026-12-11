@@ -22,6 +22,7 @@ from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_call
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
 from tlang.compiler.texel_access import rewrite_texels
+from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.frontend.function_manager import FunctionDef
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind
@@ -54,6 +55,7 @@ class ArtifactPlan:
     sources: dict[ShaderStage, str]
     entries: dict[ShaderStage, str]  # the function that each stage is
     bindings: Bindings
+    state: DrawState = DrawState()
 
     @property
     def is_kernel(self) -> bool:
@@ -122,13 +124,13 @@ class Planner:
             try: sources[func.name] = self._source(func)
             except TlangError as e: failed(f"'{func.name}' failed to build", e)
 
-        to_link = [(f.name, {f.stage: f.name}) for f in stages if f.stage == ShaderStage.COMP]
-        to_link += [(name, {stage: f.name for stage, f in program.stages.items()})
+        to_link = [(f.name, {f.stage: f.name}, DrawState()) for f in stages if f.stage == ShaderStage.COMP]
+        to_link += [(name, {stage: f.name for stage, f in program.stages.items()}, program.state)
                     for name, program in self._process.programs.items()]
 
         artifacts: list[ArtifactPlan] = []
         unbound: set[str] = set()  # the stages whose bindings couldn't be chosen
-        for name, entries in to_link:
+        for name, entries, state in to_link:
             if not sources.keys() >= set(entries.values()): continue
             try:
                 # all stages of a program at once, so that they share bindings
@@ -136,7 +138,7 @@ class Planner:
             except TlangError as e:
                 unbound.update(entries.values())
                 failed(f"'{name}' failed to build", e)
-            else: artifacts.append(ArtifactPlan(name, bound, entries, bindings))
+            else: artifacts.append(ArtifactPlan(name, bound, entries, bindings, state))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         module = describe_module(self._process, externs)

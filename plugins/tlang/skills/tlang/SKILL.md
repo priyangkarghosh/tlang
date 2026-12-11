@@ -30,7 +30,7 @@ kernel = shaders.demo.cs_go        # the kernel cs_go in shaders/demo.tlang
 pipeline = shaders.demo.default    # the pipeline of [program('default', ...)]
 
 kernel.dispatch_for(width, height, Particles=buf, _scene=texture, time=t)   # binds by name, and runs
-pipeline.render(vao, vertices=3, _scene=texture)
+pipeline.rasterize(3, to=tlang.screen, _scene=texture)
 ```
 
 A module's name is its path under the folder: `shaders/fx/blur.tlang` is `fx.blur` in `[include(fx.blur)]`,
@@ -144,7 +144,9 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
   for another (indirect dispatches need `COMMAND_BARRIER_BIT`), or `False` for none.
 - **Prefer `kernel.dispatch_for(n)`** to `dispatch(groups)`. It counts threads, so nothing has to know the
   kernel's `[compute(...)]`.
-- **Draw with `pipeline.render(vao)`**, not `vao.render()`, which draws with whatever is bound.
+- **Draw with `pipeline.rasterize(3, to=texture)`**, and set blending in `[program(..., blend='add')]`. With vertex
+  attributes, `pipeline.render(vao)`, not `vao.render()`, which draws with whatever is bound.
+- **Make textures with `tlang.Texture(size, 'rgba16f')`** and buffers with `tlang.Buffer(size)`.
 - **For a frame of many passes, use a `Graph`**: no barriers to place, and little CPU time. See
   `references/runtime.md`.
 - **A helper function needs no attribute.** Its file and every file that `[include]`s it can call it, and an

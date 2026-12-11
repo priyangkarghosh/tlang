@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Added
+- `Texture` and `Buffer`: zeros when made, by GLSL's format names, with uploads and reads that don't wait for the
+  GPU. A `Buffer` may grow without being bound again.
+- `pipeline.rasterize()` and `graph.rasterize()` draw to textures or `tlang.screen`, with the shape, blending and depth test
+  set in `[program(...)]`.
 - `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
 - `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one, of 1 to 4 channels. So a

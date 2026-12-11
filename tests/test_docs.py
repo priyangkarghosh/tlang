@@ -85,10 +85,9 @@ def test_the_readme_example_runs(gl_ctx, tmp_path, monkeypatch):
         (tmp_path / 'shaders' / name).write_text(block, encoding='utf-8')
 
     monkeypatch.setattr(moderngl, 'create_context', lambda **_: gl_ctx)
-    target = gl_ctx.framebuffer([gl_ctx.texture((8, 8), 4)])
-    target.use()
 
     # shader folders are found from the file that names them
     code = '\n'.join(re.findall(r'```python\n(.*?)```', text, re.S))
-    exec(compile(code, str(tmp_path / 'main.py'), 'exec'), {})
-    assert target.read(components=4) != bytes(8 * 8 * 4)
+    made: dict = {}
+    exec(compile(code, str(tmp_path / 'main.py'), 'exec'), made)
+    assert any(made['window'].read())

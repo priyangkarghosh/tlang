@@ -1,0 +1,281 @@
+# -------------------------------------------------------------
+# @file          test_draw.py
+# @description   Textures, buffers that grow, and drawing to them, alone and in a Graph.
+# -------------------------------------------------------------
+
+import numpy as np
+import pytest
+
+import tlang
+from tlang import Buffer, Double, Graph, Texture
+from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
+from tlang.runtime import draw_targets
+from tlang.runtime.texture import FORMATS
+
+pytestmark = pytest.mark.gl
+
+SHADER = """
+uniform vec4 _colour = vec4(1.0);
+uniform float _depth = 0.0;
+uniform sampler2D _tex;
+[buffer] float items[];
+[buffer] uint counts[];
+
+[vertex]
+void corner() {
+    vec2 at = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    gl_Position = vec4(at, _depth + 0.25 * float(gl_InstanceID), 1.0);
+}
+
+[fragment] [glsl(out vec4 colour;)]
+void flat_() { colour = _colour; }
+
+[fragment] [glsl(out vec4 colour;)]
+void listed() { colour = vec4(items[0]); }
+
+[fragment] [glsl(out vec4 colour;)]
+void sampled() { colour = _tex[ivec2(0)]; }
+
+[program('plain', vertex='corner', fragment='flat_', shape='triangle_strip')]
+[program('added', vertex='corner', fragment='flat_', shape='triangle_strip', blend='add')]
+[program('nearest', vertex='corner', fragment='flat_', shape='triangle_strip', depth='less')]
+[program('from_list', vertex='corner', fragment='listed', shape='triangle_strip')]
+[program('from_tex', vertex='corner', fragment='sampled', shape='triangle_strip')]
+
+[compute(1)]
+void fill() { items[0] = _colour.r; }
+
+[compute(1)]
+void count() { counts[0] = 4u; counts[1] = 1u; counts[2] = 0u; counts[3] = 0u; }
+
+[compute(1)]
+void peek() { items[1] = _tex[ivec2(0)].r; }
+
+[compute(8, 8)]
+void store() { _tex[ivec2(gl_GlobalInvocationID.xy)] = _colour; }
+"""
+
+
+@pytest.fixture
+def k(make_shader_dir, build_manager):
+    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core').main
+
+
+def light(**kwargs) -> Texture:
+    return Texture((8, 8), 'rgba32f', **kwargs)
+
+
+def pixels(t: Texture) -> np.ndarray:
+    return np.frombuffer(t.read(), np.float32).reshape(-1, 8, 8, 4)
+
+
+def floats(b: Buffer) -> list[float]:
+    return np.frombuffer(b.read(), np.float32).tolist()
+
+
+@pytest.mark.parametrize('format', FORMATS)
+def test_every_format_starts_as_zeros(gl_ctx, format):
+    t = Texture((4, 4), format)
+    assert not any(t.read())
+    t.clear(1)
+    assert any(t.read())
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+@pytest.mark.parametrize('kind', [dict(size=(4, 4)), dict(size=(4, 4), layers=3), dict(size=(4, 4, 4)),
+                                  dict(size=(4, 4), levels=3), dict(size=(4, 4), layers=2, levels=2)])
+def test_every_kind(gl_ctx, kind):
+    t = Texture(**kind, format='rgba16f', linear=True)
+    assert not any(t.read())
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+def test_an_unknown_format_is_refused(gl_ctx):
+    with pytest.raises(TlangError, match="no texture format 'rgba16x'"): Texture((4, 4), 'rgba16x')
+    with pytest.raises(TlangError, match='only a plain 2D'): Texture((4, 4), 'srgb8_alpha8', layers=2)
+
+
+def test_uploads_follow_one_another(gl_ctx):
+    t = light()
+    for n in range(8):
+        t.upload(np.full((8, 8, 4), n, np.float32))
+        assert (pixels(t) == n).all()
+    t.upload(np.full((2, 3, 4), 99, np.float32), at=(1, 2), size=(3, 2))
+    assert (pixels(t)[0, 2:4, 1:4] == 99).all() and (pixels(t) == 99).sum() == 24
+
+
+def test_an_upload_takes_any_layout_of_memory(gl_ctx):
+    t, values = light(), np.arange(2048, dtype=np.float32).reshape(8, 16, 16)
+    t.upload(values[:, ::2, ::4].copy(order='F'))
+    assert (pixels(t)[0] == values[:, ::2, ::4]).all()
+
+
+def test_layers_are_written_and_copied_to(gl_ctx):
+    a, t = light(layers=3), light()
+    a.upload(np.full((8, 8, 4), 5, np.float32), layer=1)
+    t.clear(7)
+    t.copy_to(a, corner=(2, 2), size=(4, 4), layer=2)
+    p = pixels(a)
+    assert (p[0] == 0).all() and (p[1] == 5).all()
+    assert (p[2, :4, :4] == 7).all() and (p[2] == 7).sum() == 64
+
+
+def test_a_texture_binds_as_moderngls_do(k):
+    t, b = light(), Buffer(8)
+    k.store.dispatch_for(8, 8, _tex=t, _colour=(3, 0, 0, 0))
+    k.peek.dispatch(_tex=t, items=b)
+    assert floats(b) == [0, 3]
+
+
+def test_a_buffer_that_grew_is_bound_again(k):
+    b = Buffer(8)
+    k.fill.dispatch(items=b, _colour=(2, 0, 0, 0))
+    assert floats(b)[0] == 2
+    assert not b.fit(8)
+    assert b.fit(100) and b.size == 128
+    assert not any(b.read())
+    k.fill.dispatch()
+    assert floats(b)[0] == 2
+
+
+def test_a_graph_sees_that_a_buffer_grew(k):
+    b, g = Buffer(8), Graph()
+    g.dispatch(k.fill, items=b)
+    for size in (8, 64, 4096):
+        b.fit(size)
+        b.clear()
+        g.launch(_colour=(size, 0, 0, 0))
+        assert floats(b)[0] == size
+
+
+def test_late_reads_come_in_order(gl_ctx):
+    b, seen = Buffer(4), []
+    for n in range(8):
+        b.write(np.uint32(n).tobytes())
+        seen.append(b.read_late())
+    assert seen[:3] == [None] * 3
+    assert [int.from_bytes(s, 'little') for s in seen[3:]] == [0, 1, 2, 3, 4]
+
+
+def test_drawing_to_a_texture(k):
+    t = light()
+    k.plain.rasterize(4, to=t, _colour=(1, 2, 3, 4))
+    assert (pixels(t) == [1, 2, 3, 4]).all()
+    k.added.rasterize(4, to=t, _colour=(1, 1, 1, 1), instances=2)
+    assert (pixels(t) == [3, 4, 5, 6]).all()
+    k.added.rasterize(4, to=t, _colour=(1, 1, 1, 1), clear=True)
+    assert (pixels(t) == 1).all()
+    k.added.rasterize(4, to=t, _colour=(1, 1, 1, 1), clear=(5, 5, 5, 5), area=(0, 0, 4, 8))
+    assert (pixels(t)[0, :, :4] == 6).all() and (pixels(t)[0, :, 4:] == 5).all()
+
+
+def test_blending_ends_with_its_draw(k):
+    t = light()
+    k.added.rasterize(4, to=t)
+    k.plain.rasterize(4, to=t)
+    assert (pixels(t) == 1).all()
+
+
+def test_the_depth_test(k):
+    t, depth = light(), Texture((8, 8), 'depth')
+    k.nearest.rasterize(4, to=[t, depth], clear=True, _depth=0.0, _colour=(1, 1, 1, 1))
+    k.nearest.rasterize(4, to=[t, depth], _depth=0.5, _colour=(2, 2, 2, 2))
+    assert (pixels(t) == 1).all()
+    k.nearest.rasterize(4, to=[t, depth], _depth=-0.5, _colour=(3, 3, 3, 3))
+    assert (pixels(t) == 3).all()
+
+
+def test_an_array_is_drawn_to(k):
+    t = light(layers=2)
+    k.plain.rasterize(4, to=t)
+    assert (pixels(t)[0] == 1).all()
+
+
+def test_an_indirect_draw_after_one_at_an_offset(k):
+    t, b = light(), Buffer(32)
+    b.write(np.array([0, 0, 0, 0, 4, 1, 0, 0], np.uint32))
+    k.plain.rasterize_indirect(b, 0, to=t)
+    assert (pixels(t) == 0).all()
+    k.plain.rasterize_indirect(b, 16, to=t)
+    assert (pixels(t) == 1).all()
+
+
+def test_a_draw_in_a_graph_waits_for_what_it_reads(k):
+    t, seen, items, counts, g = light(), Buffer(8), Buffer(8), Buffer(16), Graph()
+    g.dispatch(k.fill, items=items)
+    g.dispatch(k.count, counts=counts)
+    g.rasterize_indirect(k.from_list, counts, to=t, clear=True, items=items)
+    g.dispatch(k.peek, _tex=t, items=seen)
+    for n in (1, 2, 3):
+        g.launch(_colour=(n, 0, 0, 0))
+        assert floats(seen)[1] == n
+    assert [row.split()[1:] for row in str(g).splitlines()] == \
+        [['fill', 'count'], ['from_list'], ['peek']]
+
+
+def test_a_draws_uniforms_in_a_graph(k):
+    s, t, g = light(), light(), Graph()
+    g.rasterize(k.plain, 4, to=s, _colour=(1, 1, 1, 1))
+    g.rasterize(k.plain, 4, to=t, _colour=(2, 2, 2, 2))
+    g.launch()
+    assert (pixels(s) == 1).all() and (pixels(t) == 2).all()
+    h = Graph()
+    h.rasterize(k.plain, 4, to=s)
+    for n in (3, 4):
+        h.launch(_colour=(n,) * 4)
+        assert (pixels(s) == n).all()
+
+
+def test_a_double_drawn_to_in_a_graph(k):
+    d, g = Double(light), Graph()
+    g.swap(d)
+    g.rasterize(k.from_tex, 4, to=d.now, _tex=d.last)
+    g.dispatch_for(k.store, 8, 8, _tex=d.last, _colour=(9, 9, 9, 9))
+    for _ in range(3):
+        g.launch()
+        assert (pixels(d.last) == 9).all()
+
+
+def test_a_released_target_is_forgotten(gl_ctx, k):
+    t = light()
+    k.plain.rasterize(4, to=t)
+    t.release()
+    assert not any(t in targets for targets in draw_targets._framebuffers)
+    g, t = Graph(), light()
+    g.rasterize(k.plain, 4, to=t)
+    g.launch()
+    t.release()
+    with pytest.raises(TlangBindingError, match='released'): g.launch()
+
+
+def test_it_may_follow_a_released_framebuffer(gl_ctx, k):
+    other, t = gl_ctx.framebuffer([gl_ctx.texture((4, 4), 4)]), light()
+    other.use()
+    other.release()
+    k.plain.rasterize(4, to=t)
+    assert (pixels(t) == 1).all()
+
+
+def test_the_framebuffer_before_it_is_used_again(gl_ctx, k):
+    other = gl_ctx.framebuffer([gl_ctx.texture((4, 4), 4)])
+    other.use()
+    k.plain.rasterize(4, to=light())
+    assert gl_ctx.fbo is other and gl_ctx.viewport == (0, 0, 4, 4)
+
+
+def test_what_cant_be_drawn_to_is_refused(gl_ctx, k):
+    with pytest.raises(TlangError, match='Textures or the screen'): k.plain.rasterize(4, to=Buffer(4))
+    with pytest.raises(TlangError, match='Textures or the screen'):
+        k.plain.rasterize(4, to=gl_ctx.texture((4, 4), 4))
+
+
+@pytest.mark.parametrize('setting, says', [("blend='ad'", "not 'ad'. Did you mean 'add'"),
+                                           ("depth='near'", "not 'near'"), ("cull='back'", "'cull'")])
+def test_a_wrong_setting_is_refused(build_manager, make_shader_dir, setting, says):
+    text = SHADER.replace("blend='add'", setting)
+    with pytest.raises(TlangAttributeError, match=says):
+        build_manager(make_shader_dir({'m.tlang': text}), version='460 core')
+
+
+def test_the_screen_prints():
+    assert repr(tlang.screen) == '<the screen>'

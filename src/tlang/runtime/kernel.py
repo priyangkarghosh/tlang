@@ -7,7 +7,6 @@
 # -------------------------------------------------------------
 
 import ctypes
-from collections.abc import Callable
 from typing import Any
 
 from moderngl import (
@@ -49,7 +48,7 @@ class Kernel(Artifact):
 
     Resources stay bound to it until they are replaced, whatever other kernels bind.
     """
-    __slots__ = ('_scan_writes', '_usage', '_local_size', '_barrier_bits')
+    __slots__ = ('_local_size', '_barrier_bits')
 
     _KIND = 'Kernel'
     _RAN = 'dispatched'
@@ -58,10 +57,6 @@ class Kernel(Artifact):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-
-        # for a Graph: finds what its GLSL writes, then keeps what it reads and writes
-        self._scan_writes: Callable[[], tuple[dict[str, set[str]], set[str]]] = lambda: ({}, set())
-        self._usage: Any = None
 
         self._local_size: tuple[int, int, int] | None = None
         bits = SHADER_STORAGE_BARRIER_BIT

@@ -16,14 +16,17 @@ import numpy as np
 from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
-from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
+from tlang.runtime.artifact import IMAGE_DEFAULTS, Artifact, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
+from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
+from tlang.runtime.draw_targets import Colour, Rect, targets_of
 from tlang.runtime.graph_ops import Op, SharedOps, gl_function, texture_runs
 from tlang.runtime.graph_passes import (
-    Access, Call, Dispatch, Pass, Resource, forget_views, resources_of,
+    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, resources_of,
 )
 from tlang.runtime.kernel import Kernel, invalidate_bindings
+from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
     BUFFER, IMAGE, SAMPLER, TARGET, UNIFORM, fits_declared, mismatch_error,
@@ -76,7 +79,7 @@ class Graph:
     """A frame's passes, added once and launched every frame.
 
     Example:
-        graph = Graph(ctx)
+        graph = Graph()
         graph.bind(_scene=scene, _blurred=blurred)
         graph.dispatch_for(blur, w, h, _out=blurred)
         graph.dispatch_for(tonemap, w, h, _out=screen)
@@ -87,8 +90,8 @@ class Graph:
     graph makes the next launch slow, so pass per-frame uniforms to `launch()`.
     """
 
-    def __init__(self, ctx: mgl.Context) -> None:
-        self.ctx = ctx
+    def __init__(self, ctx: mgl.Context | None = None) -> None:
+        self.ctx = ctx or mgl.get_context()
         self.clear()
 
     def clear(self) -> None:
@@ -107,8 +110,8 @@ class Graph:
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer used
-        self._sized: list[mgl.Buffer] = []
-        self._sizes: list[int] = []
+        self._sized: list[Buffer | mgl.Buffer] = []
+        self._sizes: list[tuple[int, int]] = []
         self._changed()
 
     def _changed(self) -> None:
@@ -156,14 +159,35 @@ class Graph:
         if options := options - kernel.resource_declarations.keys():
             raise TlangError(
                 f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='")
-        kernel._check_names(bindings)
-        if kernel.atomic_counters or kernel.uniform_blocks:
+        self._add_shaded(Dispatch(kernel.name, artifact=kernel, bindings=bindings, **size))
+
+    def rasterize(
+        self, pipeline: Pipeline, vertices: int, /, *, to: Any, instances: int = 1,
+        clear: bool | Colour = False, area: Rect | None = None, **bindings: Any,
+    ) -> None:
+        """Adds a `pipeline.rasterize()`."""
+        self._add_shaded(Draw(
+            pipeline.name, artifact=pipeline, bindings=bindings, draw=pipeline.rasterize,
+            size=(vertices,), to=to, options=dict(instances=instances, clear=clear, area=area)))
+
+    def rasterize_indirect(
+        self, pipeline: Pipeline, buffer: Any, offset: int = 0, /, *, to: Any,
+        clear: bool | Colour = False, area: Rect | None = None, **bindings: Any,
+    ) -> None:
+        """Adds a `pipeline.rasterize_indirect()`."""
+        self._add_shaded(Draw(
+            pipeline.name, artifact=pipeline, bindings=bindings, draw=pipeline.rasterize_indirect,
+            indirect=(buffer, offset), to=to, options=dict(clear=clear, area=area)))
+
+    def _add_shaded(self, p: Shaded) -> None:
+        p.artifact._check_names(p.bindings)
+        if p.artifact.atomic_counters or p.artifact.uniform_blocks:
             raise TlangError(
-                f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
-                f"don't support: dispatch it in graph.call()")
-        bindings = {n: _kept(v) for n, v in bindings.items()}
-        node = Dispatch(kernel.name, part=self._part, kernel=kernel, bindings=bindings, **size)
-        self._passes.append(node)
+                f"'{p.name}' has an atomic counter or a uniform block, which graphs don't "
+                f"support: run it in graph.call()")
+        p.bindings, p.part = {n: _kept(v) for n, v in p.bindings.items()}, self._part
+        if isinstance(p, Draw) and isinstance(p.to, (Double, list)): p.to = _kept(p.to)
+        self._passes.append(p)
         self._changed()
 
     def swap(self, double: Double) -> None:
@@ -216,9 +240,9 @@ class Graph:
         self._passes.append(node)
         self._changed()
 
-    def _resolve(self, p: Dispatch) -> None:
-        # looks up everything the pass's kernel uses
-        k, source = p.kernel, p.kernel.buffer_source or {}
+    def _resolve(self, p: Shaded) -> None:
+        # looks up everything the pass uses
+        k, source = p.artifact, p.artifact.buffer_source or {}
         p.buffers, p.textures, p.images, p.uniforms = {}, {}, {}, {}
         for name, declared in k.resource_declarations.items():
             kind = declared[0]
@@ -229,16 +253,16 @@ class Graph:
             elif kind == UNIFORM: continue
             else:
                 raise TlangBindingError(
-                    f"kernel '{k.name}' needs the {kind} '{name}', which neither its dispatch in "
-                    f"the graph nor graph.bind() gives", SourceLocation(module=k.name))
+                    f"{k._KIND.lower()} '{k.name}' needs the {kind} '{name}', which neither its pass "
+                    f"in the graph nor graph.bind() gives", SourceLocation(module=k.name))
 
             if not fits_declared(declared, value):
-                raise mismatch_error('Kernel', k.name, name, declared, value)
+                raise mismatch_error(k._KIND, k.name, name, declared, value)
             read, value = read_and_written(value)
             first, *rest = value if isinstance(value, tuple) else (value,)
             if hasattr(first, 'alive'):
                 raise TlangBindingError(
-                    f"kernel '{k.name}': a graph can't hold the temp buffer given as '{name}', "
+                    f"'{k.name}': a graph can't hold the temp buffer given as '{name}', "
                     f"which will be another's by the next launch", SourceLocation(module=k.name))
             if kind == BUFFER:
                 offset, size = (*rest, *(0, -1)[len(rest):])
@@ -254,12 +278,15 @@ class Graph:
         p.resources = [r for r, *_ in (*p.images.values(), *p.buffers.values())]
         p.resources += p.textures.values()
         if p.indirect is not None: p.resources.append(p.indirect[0])
+        if isinstance(p, Draw):
+            if isinstance(p.to, Double): p.to = p.to.now
+            p.resources += targets_of(p.to)
 
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
         forget_views()
         for p in self._passes:
-            if isinstance(p, Dispatch):
+            if isinstance(p, Shaded):
                 self._resolve(p)
                 p.accesses = p.find_accesses()
 
@@ -301,10 +328,11 @@ class Graph:
         self._names = names
         dispatches = [p for p in self._passes if isinstance(p, Dispatch)]
         used = {id(p.kernel): p.kernel for p in dispatches}.values()
+        shaded = [p for p in self._passes if isinstance(p, Shaded)]
         for name in names:
-            kinds = {k._plan[name][0] for k in used if name in k._plan}
+            kinds = {p.artifact._plan[name][0] for p in shaded if name in p.artifact._plan}
             if not kinds:
-                for k in used: k._check_names({name: None})
+                for p in shaded: p.artifact._check_names({name: None})
             if others := kinds - {UNIFORM}:
                 raise TlangBindingError(
                     f"launch() takes uniforms, and '{name}' is a {others.pop()}: bind() another, "
@@ -314,14 +342,15 @@ class Graph:
             for name in names
         }
 
-        for p in dispatches:
-            for name, (kind, _) in p.kernel.resource_declarations.items():
+        for p in shaded:
+            k = p.artifact
+            for name, (kind, _) in k.resource_declarations.items():
                 if kind != UNIFORM or name in names or name in p.uniforms: continue
-                if not p.kernel._needs_value(name): continue
+                if not k._needs_value(name): continue
                 raise TlangBindingError(
-                    f"kernel '{p.kernel.name}' needs the uniform '{name}', which neither its "
-                    f"dispatch in the graph, graph.bind() nor launch() gives",
-                    SourceLocation(module=p.kernel.name))
+                    f"{k._KIND.lower()} '{k.name}' needs the uniform '{name}', which neither its "
+                    f"pass in the graph, graph.bind() nor launch() gives",
+                    SourceLocation(module=k.name))
 
         # a uniform one pass leaves out would keep another's value
         for k in used:
@@ -346,10 +375,10 @@ class Graph:
         self._writes = -1
 
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
-        for p in dispatches: held |= {id(r): r for r in p.resources}
+        for p in shaded: held |= {id(r): r for r in p.resources}
         self._held = list(held.values())
-        self._sized = [r for r in self._held if isinstance(r, mgl.Buffer)]
-        self._sizes = [buffer.size for buffer in self._sized]
+        self._sized = [r for r in self._held if isinstance(r, (Buffer, mgl.Buffer))]
+        self._sizes = [(buffer.glo, buffer.size) for buffer in self._sized]
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
@@ -376,17 +405,18 @@ class Graph:
                 for p in passes:
                     bits |= END_BARRIER_BITS if isinstance(p, Call) and p.everything else 0
                     for a in p.accesses: bits |= a.bits
-                if any(isinstance(p, Call) for p in self._epochs[epoch - 1]):
+                if any(isinstance(p, (Call, Draw)) for p in self._epochs[epoch - 1]):
                     bits |= END_BARRIER_BITS
             for p in passes:
                 ops: list[Op] = []
                 if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
                 bits = 0
                 plan.append((p, ops))
-                if isinstance(p, Call):
+                if isinstance(p, (Call, Draw)):
+                    run = p.run if isinstance(p, Call) else self._drawer(p, swapped)
                     held = [(kernel_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
-                    ops.append((self._run, (p.run, behind(), held)))
+                    ops.append((self._run, (run, behind(), held)))
                     bound.clear()
                     continue
 
@@ -429,6 +459,20 @@ class Graph:
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
 
+    def _drawer(self, p: Draw, swapped: Mapping[int, Any]) -> Callable[[], None]:
+        # what runs a draw, in a launch with these swapped
+        k = p.artifact
+        given = {n: v for n, v in (self._bindings | p.bindings).items() if n in k._plan}
+        given = {n: _swapped_in(v, swapped) if swapped else v for n, v in given.items()}
+        launched = [n for n in self._names if k._plan.get(n, ('',))[0] == UNIFORM]
+        to = _swapped_in(p.to, swapped)
+        if p.indirect is None: size = p.size
+        else: size = swapped.get(id(p.indirect[0]), p.indirect[0]), p.indirect[1]
+
+        def run() -> None:
+            p.draw(*size, to=to, **p.options, **given | {n: self._values[n] for n in launched})
+        return run
+
     def _cache(self, uniforms: list[tuple[Kernel, str, Any]]) -> None:
         for k, name, value in uniforms: k._uniform_cache[name] = value
 
@@ -460,8 +504,8 @@ class Graph:
                     f'{held!r} is in the graph and was released: clear() the graph and lay it out '
                     f'again, or bind() another')
 
-        # orphan() can resize a buffer in place
-        if [b.size for b in self._sized] != self._sizes: self._build(self._names)
+        # orphan() and fit() resize a buffer in place
+        if [(b.glo, b.size) for b in self._sized] != self._sizes: self._build(self._names)
 
         # something else set uniforms since the last launch
         if self._writes != uniform_writes[0]:
