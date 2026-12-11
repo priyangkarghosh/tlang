@@ -717,3 +717,46 @@ def test_random_graphs_do_what_dispatching_in_turn_does(gl_ctx, k, buf, seed):
             me, mine, theirs = passes[i], {passes[i][2]}, {dst}
             reads = lambda x: {x[1]} if x[0] == 'mix3' else set()
             if mine & theirs or mine & reads((name, src)) or theirs & reads(me): assert q.epoch < p.epoch
+
+
+@pytest.mark.parametrize('seed', range(12))
+def test_random_graphs_of_textures_calls_and_swaps(gl_ctx, k, buf, tex, seed):
+    rng = random.Random(seed)
+    passes = []  # kernel, what it reads, what it writes, its amount, whether a call runs it
+    for _ in range(25):
+        name = rng.choice(['mix3', 'bump', 'store', 'sampled'])
+        src, dst = rng.sample(range(4), 2)
+        passes.append((name, src, dst, rng.randrange(4), rng.random() < 0.25))
+
+    def made():
+        bufs, texs = [buf(v) for v in range(4)], [tex() for _ in range(4)]
+        for t in texs: t.write(bytes(256))
+        return bufs, texs
+
+    def given(name, src, dst, amount, bufs, texs):
+        if name == 'store': return (8, 8), dict(_out=texs[dst], amount=amount)
+        if name == 'sampled': return (8, 8), dict(_tex=texs[src], dst=bufs[dst])
+        return (N,), dict(dst=bufs[dst], amount=amount) | (dict(src=bufs[src]) if name == 'mix3' else {})
+
+    (bufs, texs), g = made(), Graph(gl_ctx)
+    g.swap(bufs[0], bufs[1])
+    g.swap(texs[0], texs[1])
+    for name, src, dst, amount, called in passes:
+        kernel, (size, args) = getattr(k, name), given(name, src, dst, amount, bufs, texs)
+        if not called:
+            g.dispatch_for(kernel, *size, **args)
+            continue
+        uses = [v for v in args.values() if not isinstance(v, int)]
+        run = lambda kernel=kernel, size=size, args=args: kernel.dispatch_for(
+            *size, **{n: g.current(v) for n, v in args.items()})
+        g.call(run, reads=uses, writes=uses)
+
+    turn_bufs, turn_texs = made()
+    for _ in range(4):
+        for name, src, dst, amount, _ in passes:
+            size, args = given(name, src, dst, amount, turn_bufs, turn_texs)
+            getattr(k, name).dispatch_for(*size, **args)
+        g.launch()
+        assert [held(g.current(b)) for b in bufs] == [held(b) for b in turn_bufs]
+        assert [g.current(t).read() for t in texs] == [t.read() for t in turn_texs]
+        turn_bufs[:2], turn_texs[:2] = turn_bufs[1::-1], turn_texs[1::-1]
