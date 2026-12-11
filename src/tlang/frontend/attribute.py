@@ -2,7 +2,7 @@
 # @file          attribute.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-14
-# @description   Attribute dataclass
+# @description   An attribute as written: its name and arguments.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -17,5 +17,4 @@ class Attribute:
     raw_args: str
     args: list[str]
     kwargs: dict[str, str]
-    # Where in the .tlang source this was written; set by AttributeManager.
     location: SourceLocation | None = None

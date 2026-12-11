@@ -2,9 +2,8 @@
 # @file          interface_registry.py
 # @author        Priyangkar Ghosh
 # @created       2026-09-08
-# @description   Parses `[varyings]`/`[uniforms]`/`[buffer]` struct
-#                declarations, measures GLSL location spans, and
-#                emits the equivalent flat GLSL. GL-free: pure text.
+# @description   Parses `[varyings]`, `[uniforms]`, `[buffer]` and `[extern]` declarations and
+#                writes their GLSL.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -14,8 +13,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 import difflib
+import math
 import regex as re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
@@ -29,43 +29,32 @@ class InterfaceKind(str, Enum):
     VARYINGS = 'varyings'
     UNIFORMS = 'uniforms'
     BUFFER = 'buffer'
-    EXTERN = 'extern'   # not an interface block -- see ExternConst below. Shares this enum
-                         # only so `parse_declarator_at` can serve both with one label scheme.
+    EXTERN = 'extern'  # a constant, not a block, but parsed as the rest are
 
 
 @dataclass(frozen=True, slots=True)
 class InterfaceMember:
     type_name: str
     name: str
-    array: str = ''                    # '' | '[]' | '[16]', exactly as written
+    array: str = ''  # as written: '[16]'
     qualifiers: tuple[str, ...] = ()
-    line: int = 0                      # 1-based source line the declarator sits on
-    layout: str = ''                   # a uniform member's own 'layout(...)' arguments (an image's format,
-                                        # a binding), '' when absent
-    default: str = ''                  # raw '= <expr>' text, unparsed -- '' when absent.
-                                        # Only ever populated when the caller opted in via
-                                        # `allow_default=True` (see parse_declarator_at); every
-                                        # other caller rejects a declarator carrying one.
+    line: int = 0
+    layout: str = ''  # the arguments of its own `layout(...)`, as an image's format
+    default: str = ''  # the text after '=', which only [extern] has
 
 
 @dataclass(frozen=True, slots=True)
 class InterfaceDecl:
-    name: str                          # the HANDLE -- what Python binds by (kernel.bindings,
-                                        # bind(), BufferPool lookups, Shader.declared_blocks)
+    name: str  # what Python binds it by
     kind: InterfaceKind
     members: tuple[InterfaceMember, ...]
     module: str
-    line: int                          # 1-based line of the `struct` keyword
-    layout: str = ''                   # 'std430' | 'std140' | ''
-    locations: bool = True             # False => emit without layout(location=N)
-    block: bool = False                # uniforms only: True => UBO block form
-    emit_name: str = ''                # the GLSL block identifier actually emitted, when it
-                                        # differs from `name` (the [buffer] single-declarator
-                                        # shorthand only -- see `_synthesize_block_name`).
-                                        # '' means "same as `name`"; use `emitted_name` below.
-    source_member: str = ''            # set only by the [buffer] single-declarator shorthand:
-                                        # the member `name` was derived (or overridden) from,
-                                        # so a duplicate-handle diagnostic can name it
+    line: int
+    layout: str = ''  # 'std430', 'std140' or ''
+    locations: bool = True  # whether varyings get a `layout(location=N)`
+    block: bool = False  # whether uniforms are a block
+    emit_name: str = ''  # the block's name in the GLSL, if not `name`
+    source_member: str = ''  # the member `[buffer] vec2 name[];` is named by
 
     @property
     def location(self) -> SourceLocation:
@@ -73,17 +62,12 @@ class InterfaceDecl:
 
     @property
     def emitted_name(self) -> str:
-        """The identifier actually written into the generated GLSL for this block --
-        `name` itself, except for the [buffer] single-declarator shorthand, which emits a
-        synthesised name distinct from the handle (see `_synthesize_block_name`)."""
+        """The block's name in the GLSL."""
         return self.emit_name or self.name
 
     @property
     def signature(self) -> str:
-        """Canonical comparable text -- member order and content, whitespace-normalised.
-
-        tlang has no type system: matching compares this text, not resolved types.
-        """
+        """The members as text, to compare two declarations by."""
         parts = []
         for m in self.members:
             raw = f"{'layout(' + m.layout + ') ' if m.layout else ''}{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}"
@@ -91,49 +75,23 @@ class InterfaceDecl:
         return '; '.join(parts)
 
 
-# ---------------------------------------------------------------------------
-# [extern]: a host-supplied constant, resolved from `ShaderManager(constants={...})` and
-# emitted as a GLSL `const`. Never enters `InterfaceTable`/`resolved_interfaces` -- unlike
-# varyings/uniforms/buffer, there is no cross-module signature to compare: each module just
-# states what it needs, independently, against the one project-wide `constants` mapping.
-# ---------------------------------------------------------------------------
-
 EXTERN_TYPES = frozenset({'int', 'uint', 'float', 'bool'})
 
 
 @dataclass
 class ExternConst:
-    """One `[extern] TYPE NAME [= default];` declaration. Mutable: attach time (attribute
-    processing) fills in everything up to `default_value`; `ShaderProcessor.resolve_externs`
-    fills in `value`/`literal`/`resolved` once `constants={...}` is known.
-
-    `precompile` backs `[extern(precompile=[...])]` (see the module docstring below the
-    plain-`[extern]` section): its presence alone is what makes this constant a variant axis,
-    and it has NO default/plain artifact at all -- `constants={...}` never resolves it, and
-    `resolve_externs` never emits a `uniform` (or anything else) for it. Instead `ShaderManager`
-    builds one fully independent `const`-specialised `Shader` per listed value, all at
-    ordinary build time -- nothing about it is on-demand or lazy. `Shader.get_kernel(name,
-    THIS_NAME=value)` returns one of those precompiled variants; calling `get_kernel` without a
-    value for this constant at all, or with a `value` not in `precompile`, is a build-time-
-    shaped error (see `Shader.get_kernel`) -- selecting one is mandatory, not optional.
-    """
+    """An `[extern]` constant. `resolve_externs` sets `value`, `literal` and `resolved`."""
     name: str
-    type_name: str      # one of EXTERN_TYPES
+    type_name: str  # one of EXTERN_TYPES
     module: str
     line: int
     has_default: bool = False
-    default_value: Any = None   # parsed Python value of the declared default, if any
-    trailing: str = ''          # same-line form only: raw text after the ';' to preserve
-
-    # [extern(precompile=[...])] -- non-empty makes this a variant axis with NO default
-    # artifact: ShaderManager builds one const-specialised Shader per value, all at ordinary
-    # build time (see ShaderManager._build_precompiled_variants); selecting a value is
-    # mandatory for every kernel in a module declaring one.
-    precompile: tuple[Any, ...] = ()
-
+    default_value: Any = None
+    trailing: str = ''  # what follows the ';' on the attribute's line
+    precompile: tuple[Any, ...] = ()  # the values to build a variant for
     resolved: bool = False
-    value: Any = None            # the Python value actually used (constants[name], else the default)
-    literal: str = ''            # the GLSL literal text emitted for `value`
+    value: Any = None
+    literal: str = ''  # `value` in GLSL
 
     @property
     def location(self) -> SourceLocation:
@@ -141,12 +99,7 @@ class ExternConst:
 
 
 def check_extern_value(type_name: str, value: Any) -> str | None:
-    """`None` if `value` is an acceptable Python value for an `[extern]` constant declared
-    `type_name`, else a short description of what's required -- for a "wrong type" message.
-
-    `bool` is a subclass of `int` in Python, so it's checked first in every branch: a `bool`
-    must never silently pass as a valid `int`/`uint`/`float` value.
-    """
+    """What `value` should have been for a `type_name`, or None if it fits."""
     is_bool = isinstance(value, bool)
     if type_name == 'bool':
         return None if is_bool else f"a bool, got {type(value).__name__} ({value!r})"
@@ -159,15 +112,13 @@ def check_extern_value(type_name: str, value: Any) -> str | None:
         if isinstance(value, int): return f"a non-negative int (uint), got {value!r}"
         return f"a non-negative int (uint), got {type(value).__name__} ({value!r})"
     if type_name == 'float':
-        # a Python int widens harmlessly into a float constant
+        if isinstance(value, float) and not math.isfinite(value): return f"a finite float, got {value!r}"
         return None if isinstance(value, (int, float)) else f"a float (int also accepted), got {type(value).__name__} ({value!r})"
     raise AssertionError(f"unreachable: unknown [extern] type {type_name!r}")
 
 
 def extern_literal(type_name: str, value: Any) -> str:
-    """`value` (already validated by `check_extern_value`) -> the GLSL literal `tlang` emits
-    for it. `float` always carries a decimal point or exponent (Python's `repr` guarantees
-    this for any finite float), so it can never read as an int literal in a float context."""
+    """`value` in GLSL. A float's `repr` always reads as a float."""
     if type_name == 'bool': return 'true' if value else 'false'
     if type_name == 'uint': return f'{int(value)}u'
     if type_name == 'int': return str(int(value))
@@ -176,11 +127,7 @@ def extern_literal(type_name: str, value: Any) -> str:
 
 
 def parse_extern_default(type_name: str, raw: str) -> Any:
-    """Declared `= <expr>` text -> a Python value of the right Python type for `type_name`.
-    Raises plain `ValueError` (the caller attaches location/attribute context) -- this never
-    touches `constants={...}`, so a malformed default is a syntax problem, not a "missing/
-    wrong type" one.
-    """
+    """The value of a default written as `raw`. Raises ValueError if it isn't a `type_name`."""
     text = raw.strip()
     if type_name == 'bool':
         low = text.lower()
@@ -189,7 +136,7 @@ def parse_extern_default(type_name: str, raw: str) -> Any:
         raise ValueError(f"'{text}' is not a valid bool default (use true/false)")
     if type_name in ('int', 'uint'):
         try:
-            n = int(text)
+            n = int(text.rstrip('uU'), 8 if re.fullmatch(r'0[0-7]+[uU]?', text) else 0)
         except ValueError:
             raise ValueError(f"'{text}' is not a valid {type_name} default") from None
         if type_name == 'uint' and n < 0:
@@ -197,24 +144,14 @@ def parse_extern_default(type_name: str, raw: str) -> Any:
         return n
     if type_name == 'float':
         try:
-            return float(text.rstrip('fF'))  # tolerate a GLSL-style float suffix, e.g. '0.5f'
+            return float(text.rstrip('fF'))  # as in 0.5f
         except ValueError:
             raise ValueError(f"'{text}' is not a valid float default") from None
     raise AssertionError(f"unreachable: unknown [extern] type {type_name!r}")
 
 
 def parse_extern_precompile_list(type_name: str, raw: str) -> tuple[Any, ...]:
-    """`raw` is the bracketed list text from `[extern(precompile=[...])]`, e.g. `'[1, 2, 4]'`
-    -- each token is parsed exactly like a declared `= default` (`parse_extern_default`), so
-    the list is validated against `type_name` the same way, at attach time. Raises plain
-    `ValueError` on a malformed token; the caller attaches location/attribute context, same
-    convention as `parse_extern_default`.
-
-    Every value here gets its own fully compiled `Shader` variant, built eagerly at
-    `ShaderManager` build time (see `ShaderManager._build_precompiled_variants`) -- there is
-    no on-demand compile, so a value NOT in this list is a `Shader.get_kernel` error, not a
-    fallback.
-    """
+    """The values of `[extern(precompile=[...])]`. Raises as `parse_extern_default` does."""
     text = raw.strip()
     if text.startswith('[') and text.endswith(']'):
         text = text[1:-1]
@@ -224,27 +161,19 @@ def parse_extern_precompile_list(type_name: str, raw: str) -> tuple[Any, ...]:
     return tuple(parse_extern_default(type_name, t) for t in tokens)
 
 
-# ---------------------------------------------------------------------------
-# struct parsing
-# ---------------------------------------------------------------------------
-
 _BARE_STRUCT_RE = re.compile(r'\bstruct\b')
 _STRUCT_HEADER_RE = re.compile(r'\bstruct\s+(\w+)\s*\{')
 _TAIL_RE = re.compile(r'\s*;')
-_DECLARATOR_RE = re.compile(r'^\s*(\w+)\s*(\[[^\]]*\])?\s*(?:=\s*(.+))?$')
+_DECLARATOR_RE = re.compile(r'^\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)(?:=\s*(.+))?$')
 
-# qualifiers recognised on an interface member; anything else in the leading
-# word run is treated as (part of) the type, not a qualifier
 _QUALIFIER_WORDS = frozenset({
     'flat', 'noperspective', 'smooth', 'centroid', 'sample', 'patch',
     'highp', 'mediump', 'lowp', 'readonly', 'writeonly', 'coherent',
     'volatile', 'restrict', 'precise', 'invariant',
 })
 
-# GLSL memory qualifiers: legal only on a buffer (SSBO) block member.
 _MEMORY_QUALIFIER_WORDS = frozenset({'readonly', 'writeonly', 'coherent', 'volatile', 'restrict'})
 
-# GLSL interpolation/auxiliary qualifiers: legal only on a varying (in/out) member.
 _INTERPOLATION_QUALIFIER_WORDS = frozenset({'flat', 'noperspective', 'smooth', 'centroid', 'sample', 'patch'})
 
 
@@ -256,14 +185,12 @@ def _is_image(type_name: str) -> bool:
 
 
 def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMember, module: str) -> None:
-    """Raise if `word` (already confirmed a recognised qualifier) is meaningless GLSL on
-    an interface of this `kind`. `EXTERN` is exempt -- it never becomes a block, so no GLSL
-    memory/interpolation placement rule applies to it."""
+    """Raises if GLSL doesn't take the qualifier `word` on this kind of member."""
     if kind is InterfaceKind.EXTERN:
         return
     loc = SourceLocation(module, member.line)
     if word in _MEMORY_QUALIFIER_WORDS and kind is InterfaceKind.UNIFORMS and _is_image(member.type_name):
-        return   # GLSL takes memory qualifiers on an image uniform (readonly, writeonly, coherent, ...)
+        return
     if word in _MEMORY_QUALIFIER_WORDS and kind is not InterfaceKind.BUFFER:
         raise TlangAttributeError(
             f"[{kind.value}] member '{member.name}': memory qualifier '{word}' is only legal "
@@ -279,7 +206,7 @@ def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMembe
 
 
 def _match_brace(text: str, open_pos: int) -> int | None:
-    """Index of the '}' matching the '{' at `open_pos`, or None if unbalanced."""
+    """Where the brace at `open_pos` closes, or None."""
     depth = 0
     for i in range(open_pos, len(text)):
         if text[i] == '{': depth += 1
@@ -290,8 +217,7 @@ def _match_brace(text: str, open_pos: int) -> int | None:
 
 
 def _split_top_level(body: str) -> list[tuple[int, int]]:
-    """Spans of each statement, split on top-level ';' only so a nested `{}` -- a
-    struct member list -- never splits."""
+    """Where each statement of `body` starts and ends."""
     spans, depth, start = [], 0, 0
     for i, c in enumerate(body):
         if c == '{': depth += 1
@@ -310,18 +236,7 @@ def _parse_member_statement(
     masked_stmt: str, stmt_offset: int, src: str, module: str, struct_name: str, kind: InterfaceKind,
     *, allow_default: bool = False,
 ) -> list[InterfaceMember]:
-    """One struct body statement -> one or more members.
-
-    Runs on masked text so an embedded comment cannot be read as part of the
-    declaration; names are sliced from `src` at the same offsets.
-
-    `allow_default`, when False (every caller except `[extern]`), rejects a declarator
-    carrying a '= <expr>' the same way an unparseable declarator always has -- a struct
-    member or a `[buffer]` shorthand has nowhere in GLSL to put a default, so silently
-    dropping one would be a worse outcome than the syntax error it already was.
-
-    `kind` gates which recognised qualifiers are legal here -- see `_check_qualifier_kind`.
-    """
+    """The members a statement declares. `allow_default` takes the `= value` of `[extern]`."""
     consumed = 0
     layout = ''
     if (lm := re.match(r'\s*layout\s*\(([^)]*)\)', masked_stmt)):
@@ -340,7 +255,7 @@ def _parse_member_statement(
         qualifiers.append(word)
         consumed += qm.end()
 
-    if not (type_m := re.match(r'\s*(\w+)', masked_stmt[consumed:])):
+    if not (type_m := re.match(r'\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)', masked_stmt[consumed:])):
         line = _line_at(src, stmt_offset)
         raise TlangSyntaxError(
             f"struct '{struct_name}': malformed member declaration '{masked_stmt.strip()}'",
@@ -356,7 +271,7 @@ def _parse_member_statement(
     pos = 0
     for part in decl_list.split(','):
         part_offset = decl_list_offset + pos
-        pos += len(part) + 1  # +1 accounts for the comma `split` consumed
+        pos += len(part) + 1  # the comma
 
         if not (dm := _DECLARATOR_RE.match(part)) or (dm.group(3) and not allow_default):
             line = _line_at(src, part_offset)
@@ -369,7 +284,7 @@ def _parse_member_statement(
         member = InterfaceMember(
             type_name=type_name,
             name=src[name_offset:name_offset + len(dm.group(1))],
-            array=dm.group(2) or '',
+            array=dm.group(2).strip() + type_m.group(2).strip(),  # `T[2] x[3]` is `T x[3][2]`
             qualifiers=tuple(qualifiers),
             line=_line_at(src, name_offset),
             layout=layout,
@@ -384,11 +299,7 @@ def _parse_member_statement(
 def parse_struct_at(
     src: str, start_offset: int, module: str, kind: InterfaceKind, **opts: Any,
 ) -> tuple[InterfaceDecl, int] | None:
-    """Locate `struct Name { ... };` at/after `start_offset`.
-
-    Returns `None` only when no `struct` follows at all; a malformed one raises
-    `TlangSyntaxError`. `opts` supplies `layout`/`locations`/`block`.
-    """
+    """The struct at `start_offset` and where it ends, or None if there is none."""
     mask = mask_comments_and_strings(src)
 
     if not (bare := _BARE_STRUCT_RE.search(mask, start_offset)):
@@ -433,16 +344,7 @@ def parse_struct_at(
 
 
 def _synthesize_block_name(member_name: str) -> str:
-    """Deterministic GLSL block identifier for the [buffer] single-declarator shorthand,
-    e.g. `ptcPositions` -> `ptcPositions__blk`.
-
-    GLSL requires a block's own name to differ from its member's, so the shorthand can't
-    just emit `buffer ptcPositions { vec2 ptcPositions[]; }` -- that shadows the member and
-    fails to compile (verified: "undefined variable"). This name is purely a GLSL-legality
-    artifact: nothing in Python ever binds by it (see `InterfaceDecl.name`, the handle).
-    Deriving it from the member name keeps builds reproducible and driver errors greppable,
-    and the `__` marker makes it unmistakably tlang-synthesised rather than user-written.
-    """
+    """A block name for a `[buffer]` member: GLSL fails on a block named as its member."""
     return f'{member_name}__blk'
 
 
@@ -459,27 +361,9 @@ def parse_declarator_at(
     src: str, start_offset: int, module: str, kind: InterfaceKind,
     *, block_name: str | None = None, allow_default: bool = False, **opts: Any,
 ) -> tuple[InterfaceDecl, int] | None:
-    """Locate a single `Type name[...];` (or, with `allow_default=True`, `Type name = expr;`)
-    member statement at/after `start_offset`.
+    """The `[buffer]` or `[extern]` member at `start_offset` and where it ends, or None.
 
-    Two callers share this: the `[buffer]` single-declarator shorthand, which desugars e.g.
-    `[buffer] vec2 ptcPositions[];` to a block whose HANDLE (what Python binds by) is
-    `ptcPositions` -- the member's own name -- and whose emitted GLSL block name is a
-    synthesised one, distinct from the member so the block never shadows it (see
-    `_synthesize_block_name`); and `[extern]`, which never becomes a block at all -- its
-    caller reads `.members[0]` straight off the returned `InterfaceDecl` and discards the
-    rest (see `ExternConst`). Messages below are generic across every `kind` except where a
-    `[buffer]`-specific fix (a block, `name=...`) is actually being suggested.
-
-    `block_name`, when given, overrides the handle (`[buffer(name='ElementCount')]`
-    makes `ElementCount` what Python binds by); otherwise the handle is the
-    member's own name, unchanged. Either way the emitted block name is always
-    synthesised from the member -- `name=...` no longer needs to defeat a
-    capitalisation collision, since there is no longer a capitalisation step.
-
-    Returns `None` only when no statement-terminating ';' follows at all,
-    mirroring `parse_struct_at`'s "nothing here" contract; a malformed or
-    multi-declarator statement raises.
+    `block_name` is the name Python binds it by, instead of the member's.
     """
     mask = mask_comments_and_strings(src)
     if (end := _find_top_level_semicolon(mask, start_offset)) is None:
@@ -534,10 +418,6 @@ def parse_declarator_at(
     return decl, end + 1
 
 
-# ---------------------------------------------------------------------------
-# location spans -- a lookup table over GLSL's builtin types, not a type system
-# ---------------------------------------------------------------------------
-
 _SINGLE_LOCATION_TYPES = frozenset({
     'bool', 'float', 'int', 'uint',
     'vec2', 'vec3', 'vec4', 'ivec2', 'ivec3', 'ivec4',
@@ -547,7 +427,7 @@ _SINGLE_LOCATION_TYPES = frozenset({
 _DOUBLE_LOCATION_TYPES = frozenset({'dvec3', 'dvec4'})
 _MAT_RE = re.compile(r'^mat(\d)(?:x(\d))?$')
 _DMAT_RE = re.compile(r'^dmat(\d)(?:x(\d))?$')
-_SIZED_ARRAY_RE = re.compile(r'^\[(\d+)\]$')
+_SIZED_ARRAY_RE = re.compile(r'(?:\[(\d+)\])+')
 
 
 def _base_span(type_name: str) -> int | None:
@@ -562,22 +442,14 @@ def _base_span(type_name: str) -> int | None:
 
 
 def location_span(type_name: str, array: str) -> int | None:
-    """Number of `layout(location=)` slots this member consumes, or `None`
-    if it can't be measured (unsized array, unknown/user type, ...)."""
+    """How many locations a member takes, or None if that can't be told."""
     if (base := _base_span(type_name)) is None: return None
     if not array: return base
-    if array == '[]': return None
-    if not (m := _SIZED_ARRAY_RE.match(array)): return None
-    return base * int(m.group(1))
+    if not (m := _SIZED_ARRAY_RE.fullmatch(array)): return None
+    return base * math.prod(map(int, m.captures(1)))
 
 
-# ---------------------------------------------------------------------------
-# emission
-# ---------------------------------------------------------------------------
-
-# per-vertex interfaces are arrayed (one array slot per adjacent vertex) on
-# exactly these (stage, direction) pairs -- emitting the non-arrayed form
-# there is GLSL that fails to compile, not merely a stylistic mismatch
+# where GLSL has a per-vertex interface be an array
 _ARRAYED_IN = frozenset({ShaderStage.GEOM, ShaderStage.TESC, ShaderStage.TESE})
 _ARRAYED_OUT = frozenset({ShaderStage.TESC})
 
@@ -589,11 +461,7 @@ def is_arrayed(stage: ShaderStage, direction: str) -> bool:
 
 
 def member_locations(decl: InterfaceDecl, base_location: int = 0) -> dict[str, int]:
-    """Member name -> assigned location, mirroring what `emit_glsl` writes.
-
-    Empty when the interface opts out of locations or a member has no
-    measurable span.
-    """
+    """The location `emit_glsl` gives each member, or none if one can't be told."""
     if not decl.locations: return {}
     out, loc = {}, base_location
     for m in decl.members:
@@ -661,8 +529,7 @@ def emit_glsl(
     decl: InterfaceDecl, *, direction: str | None = None, base_location: int = 0,
     arrayed: bool = False,
 ) -> list[str]:
-    """Render `decl` to flat GLSL lines. `direction` and `arrayed` only
-    apply to `VARYINGS`; both are ignored for the other kinds."""
+    """The declaration's GLSL. `direction` and `arrayed` are for varyings."""
     if decl.kind is InterfaceKind.VARYINGS:
         if direction not in ('in', 'out'):
             raise TlangAttributeError(
@@ -675,12 +542,8 @@ def emit_glsl(
     return _emit_block(decl, 'buffer')  # InterfaceKind.BUFFER
 
 
-# ---------------------------------------------------------------------------
-# the table
-# ---------------------------------------------------------------------------
-
 class InterfaceTable:
-    """Name -> InterfaceDecl, with duplicate detection and did-you-mean resolution."""
+    """A module's interfaces by name."""
 
     def __init__(self) -> None:
         self._decls: dict[str, InterfaceDecl] = {}
@@ -688,9 +551,6 @@ class InterfaceTable:
     def add(self, decl: InterfaceDecl) -> None:
         if (existing := self._decls.get(decl.name)) is not None:
             def hint(d: InterfaceDecl) -> str:
-                # this handle is a [buffer] shorthand's member name (or its name='...'
-                # override), not a block declaration the author can grep the emitted
-                # GLSL for -- name the member so the duplicate is easy to find
                 return f" (the [buffer] shorthand handle for member '{d.source_member}')" if d.source_member else ''
             raise TlangAttributeError(
                 f"interface '{decl.name}' is declared twice in this module "
@@ -700,7 +560,7 @@ class InterfaceTable:
         self._decls[decl.name] = decl
 
     def merged_with(self, other: 'InterfaceTable') -> 'InterfaceTable':
-        """Union of both tables; a module's own declarations shadow included ones."""
+        """Both tables' interfaces. This one's come first."""
         merged = InterfaceTable()
         merged._decls.update(other._decls)
         merged._decls.update(self._decls)

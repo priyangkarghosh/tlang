@@ -2,8 +2,7 @@
 # @file          errors.py
 # @author        Priyangkar Ghosh
 # @created       2026-09-07
-# @description   Diagnostic types carrying source location, so
-#                errors point at the .tlang line that caused them
+# @description   tlang's errors, each with the .tlang line that caused it.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -14,7 +13,7 @@ from dataclasses import dataclass
 
 @dataclass(slots=True, frozen=True)
 class SourceLocation:
-    """Points at a line in an original .tlang file (1-based)."""
+    """A line of a .tlang file, counted from 1."""
     module: str | None = None
     line: int | None = None
 
@@ -25,11 +24,7 @@ class SourceLocation:
 
 
 class TlangError(Exception):
-    """Base class for every error raised by tlang.
-
-    Carries an optional source location so messages can point back at the
-    .tlang line responsible instead of at preprocessor internals.
-    """
+    """Base class of every tlang error. Its message starts with its location, if it has one."""
 
     def __init__(self, message: str, location: SourceLocation | None = None) -> None:
         self.message = message
@@ -42,11 +37,11 @@ class TlangError(Exception):
 
 
 class TlangSyntaxError(TlangError):
-    """Malformed attribute, unbalanced brackets, or an unterminated function body."""
+    """A malformed attribute, unbalanced brackets, or a function with no end."""
 
 
 class TlangAttributeError(TlangError):
-    """An attribute is unknown, misapplied, or given bad arguments."""
+    """An unknown or misplaced attribute, or one with bad arguments."""
 
 
 class TlangDependencyError(TlangError):
@@ -54,15 +49,11 @@ class TlangDependencyError(TlangError):
 
 
 class TlangBindingError(TlangError):
-    """SSBO binding points conflict or are exhausted."""
+    """Bindings that conflict or run out, or a resource that can't be bound."""
 
 
 class TlangCompileError(TlangError):
-    """A generated GLSL stage failed to compile.
-
-    ``source`` holds the exact GLSL handed to the driver so that the #line
-    directives in it can be matched against the driver's message.
-    """
+    """A stage that failed to compile. `source` is the GLSL the driver was given."""
 
     def __init__(
         self,
@@ -80,13 +71,13 @@ class TlangCompileError(TlangError):
 
 
 class TlangLinkError(TlangError):
-    """A [program(...)] could not be linked into a GL program."""
+    """A `[program(...)]` that failed to link."""
 
 
 class TlangBuildError(TlangError):
-    """Raised once by `ShaderManager(strict=True)` when more than one module in the tree
-    failed to build. `failures` maps each failed module name to the errors it hit; a tree
-    with only one failing module re-raises that module's original error instead of this one.
+    """Several modules that failed to build. `failures` is each one's errors, by module.
+
+    A single failing module raises its own error instead.
     """
 
     def __init__(self, message: str, failures: dict[str, list[Exception]] | None = None) -> None:

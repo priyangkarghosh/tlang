@@ -2,8 +2,7 @@
 # @file          binding_registry.py
 # @author        Priyangkar Ghosh
 # @created       2025-07-13
-# @description   Scans generated GLSL and assigns every binding an artifact needs: SSBO and
-#                uniform blocks, texture and image units, and atomic counters.
+# @description   Gives each block, sampler, image and atomic counter of an artifact its binding.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -26,8 +25,7 @@ from tlang.shader_stages import ShaderStage
 
 logger = logging.getLogger(__name__)
 
-# Caps how many distinct storage blocks one stage may declare. This, not the
-# much larger binding-index ceiling, is what gates linking.
+# how many blocks a stage may declare, which run out long before bindings do
 STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.COMP: 'GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS',
     ShaderStage.VERT: 'GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS',
@@ -37,7 +35,6 @@ STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.TESE: 'GL_MAX_TESS_EVALUATION_SHADER_STORAGE_BLOCKS',
 }
 
-# Same, for uniform blocks -- a separate GL pool, typically ~14 per stage.
 UNIFORM_STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.COMP: 'GL_MAX_COMPUTE_UNIFORM_BLOCKS',
     ShaderStage.VERT: 'GL_MAX_VERTEX_UNIFORM_BLOCKS',
@@ -47,9 +44,7 @@ UNIFORM_STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.TESE: 'GL_MAX_TESS_EVALUATION_UNIFORM_BLOCKS',
 }
 
-# Same, for atomic counter BUFFERS (not counters themselves -- GL packs many counters into
-# one buffer binding, so this is the cap on distinct *bindings* a stage may reference, exactly
-# like the SSBO/UBO limits above are caps on distinct *blocks*).
+# counter buffers, each of which holds many counters
 ATOMIC_COUNTER_STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.COMP: 'GL_MAX_COMPUTE_ATOMIC_COUNTER_BUFFERS',
     ShaderStage.VERT: 'GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS',
@@ -59,49 +54,37 @@ ATOMIC_COUNTER_STAGE_LIMIT_KEY: dict[ShaderStage, str] = {
     ShaderStage.TESE: 'GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS',
 }
 
-# Per-stage limit map by block keyword, so `_stage_limit` serves all three pools.
 STAGE_LIMIT_KEYS: dict[str, dict[ShaderStage, str]] = {
     'buffer': STAGE_LIMIT_KEY,
     'uniform': UNIFORM_STAGE_LIMIT_KEY,
     'counter': ATOMIC_COUNTER_STAGE_LIMIT_KEY,
 }
 
-# Context-wide binding-index ceiling per pool; the two are distinct namespaces.
+# how many bindings there are of each kind
 MAX_POOL_KEY: dict[str, str] = {
     'buffer': 'GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS',
     'uniform': 'GL_MAX_UNIFORM_BUFFER_BINDINGS',
-    # texture and image units are their own separate pools too. moderngl's `ctx.info` table
-    # (5.12) has GL_MAX_TEXTURE_IMAGE_UNITS but omits GL_MAX_IMAGE_UNITS and
-    # GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, so `context_limit` queries those two from GL itself.
+    # ctx.info lacks the last two, so context_limit asks GL
     'texture': 'GL_MAX_TEXTURE_IMAGE_UNITS',
     'image': 'GL_MAX_IMAGE_UNITS',
     'counter': 'GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS',
 }
 
-# Short noun used in diagnostics for each pool, e.g. "SSBO block" / "uniform block".
+# what errors call each kind
 BLOCK_NOUN: dict[str, str] = {
     'buffer': 'SSBO', 'uniform': 'uniform', 'texture': 'sampler', 'image': 'image',
     'counter': 'atomic counter',
 }
 
-# Conservative guess used only when the driver reports no per-stage limit.
-# `_stage_limit` logs whenever it applies, so it is never silent.
+# when the driver doesn't say
 FALLBACK_STAGE_LIMIT = 8
-
-# Fallback binding-index ceiling for either pool. Pins beyond it are rejected.
 FALLBACK_MAX_BINDINGS = 8
 
-# Memory qualifiers allowed between `layout(...)` and the block keyword. Each
-# consumes its own trailing whitespace so consecutive qualifiers stay separated.
 BUFFER_QUALIFIER = r"(?:readonly|writeonly|coherent|volatile|restrict)"
 
 
 def _block_layout_pattern(keyword: str) -> re.Pattern:
-    """Layout-block regex for `keyword`, capturing (layout args, qualifiers, name).
-
-    Callers read `match.end() - 1` as the opening '{', so the pattern must keep
-    ending in that literal brace.
-    """
+    """A block up to its '{', with the layout's arguments, the qualifiers and the name."""
     return re.compile(
         rf"layout\s*\(\s*([^)]*?)\s*\)\s*((?:{BUFFER_QUALIFIER}\s+)*){keyword}\s+(\w+)\s*{{",
         re.MULTILINE,
@@ -114,24 +97,12 @@ BLOCK_PATTERN: dict[str, re.Pattern] = {
 
 BINDING_PATTERN = re.compile(r"\bbinding\s*=\s*(\d+)\b")
 
-# -----------------------------------------------------------------
-# sampler / image uniform discovery -- same "scan, not new syntax" deal as the block pattern
-# above: raw GLSL (`uniform sampler2D tex;`, `layout(rgba8, binding = N) uniform image2D img;`)
-# keeps working exactly as today. Unlike buffer/uniform blocks, GL reflects both sampler and
-# image uniforms as a plain `Uniform` with a writable `.value` that IS the unit index, so this
-# pool is never patched into the GLSL text -- see `assign_opaque_units`, which assigns purely
-# through post-link reflection instead of `_patch_bindings`.
-# -----------------------------------------------------------------
-
 _OPAQUE_DIMS = ('1D', '2D', '3D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DMS', '2DMSArray', 'Buffer', '2DRect')
 
 _SHADOW_DIMS = ('1D', '2D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DRect')
 
 
 def _type_alternation(*names: str) -> str:
-    # Longest-first is only a minor efficiency nicety here, not a correctness requirement: the
-    # pattern below demands a `\s+` boundary right after the type name, so e.g. "sampler2D"
-    # can never falsely consume the front of "sampler2DArray" and stop there.
     return '|'.join(sorted(set(names), key=len, reverse=True))
 
 
@@ -143,81 +114,47 @@ IMAGE_TYPE_ALT = _type_alternation(
     *(f'{prefix}image{dim}' for prefix in ('', 'i', 'u') for dim in _OPAQUE_DIMS),
 )
 
-# kind -> alternation of every GLSL opaque type name that pool covers.
 OPAQUE_TYPE_ALT: dict[str, str] = {'texture': SAMPLER_TYPE_ALT, 'image': IMAGE_TYPE_ALT}
 
 
 def _opaque_uniform_pattern(type_alt: str) -> re.Pattern:
-    """Declaration regex for one opaque-uniform pool, capturing (layout args, type, name).
-
-    `layout(...)` is optional (most declarations have none -- every sampler/image defaults to
-    unit 0 until this module assigns one). Memory qualifiers (`readonly`, `coherent`, ...) may
-    appear on either side of `uniform` -- GLSL accepts both orderings for images -- so both are
-    matched, harmlessly permissive for samplers (which never carry one). No block braces here,
-    unlike `_block_layout_pattern`: these are plain statement declarations.
-    """
+    """A declaration of one of the types, with its type and name."""
     return re.compile(
         rf"\buniform\s+(?:{BUFFER_QUALIFIER}\s+)*({type_alt})\s+(\w+)\s*(?:\[[^\]]*\])?\s*;",
         re.MULTILINE,
     )
 
 
-# An optional `layout(...)` (plus any memory qualifiers) sitting immediately before a
-# declaration. Applied only at the few offsets `OPAQUE_PATTERN` already matched, never
-# scanned across the whole unit: as an unanchored prefix it made the engine retry a
-# nondeterministic optional group at every character, costing 54 ms per findall.
+# what may come before one. A pattern for both took 60 times as long
 OPAQUE_PREFIX_PATTERN = re.compile(
     rf"layout\s*\(\s*([^)]*)\s*\)\s*(?:{BUFFER_QUALIFIER}\s+)*$"
 )
-
 
 OPAQUE_PATTERN: dict[str, re.Pattern] = {
     kind: _opaque_uniform_pattern(type_alt) for kind, type_alt in OPAQUE_TYPE_ALT.items()
 }
 
-# -----------------------------------------------------------------
-# atomic_uint discovery -- same "scan, not new syntax" deal, but a THIRD shape from either pool
-# above. Two counters can share one binding at different byte offsets
-# (`layout(binding=0, offset=0) uniform atomic_uint a;` / `(binding=0, offset=4) ... b;`), so
-# allocation here is 2-D (binding, offset), not 1-D. And unlike samplers/images, an atomic
-# counter is COMPLETELY INVISIBLE to moderngl reflection (`program.get('name')` is always
-# `None`, verified against a live GL 4.6 context) -- there is no `.value` to assign post-link,
-# so an unpinned declaration's binding/offset MUST be patched into the GLSL text, the same way
-# `_patch_bindings` does for SSBO/UBO blocks. Anchored on the required `\buniform` literal
-# exactly like `OPAQUE_PATTERN`, for the same reason: an unanchored optional `layout(...)`
-# prefix folded into the main scan made a 13-module build go from 0.5s to 32.5s.
-# -----------------------------------------------------------------
-
+# a counter has a binding and an offset, which go in the GLSL as moderngl doesn't reflect it
 ATOMIC_COUNTER_PATTERN = re.compile(
     r"\buniform\s+atomic_uint\s+(\w+)\s*(?:\[[^\]]*\])?\s*;",
     re.MULTILINE,
 )
 
-# `offset = M` inside a matched `layout(...)` argument string -- the atomic-counter-specific
-# counterpart of `BINDING_PATTERN`.
 OFFSET_PATTERN = re.compile(r"\boffset\s*=\s*(\d+)\b")
 
 
-# Per-context results of direct GL limit queries: key -> value (None = GL reports nothing).
-# Weak-keyed, so an entry is dropped with its context.
+# None where GL doesn't say
 _resolved_limits: 'weakref.WeakKeyDictionary[Any, dict[str, int | None]]' = weakref.WeakKeyDictionary()
-# Per-context keys whose fallback has been logged: a missing limit warns once per context.
 _warned_fallbacks: 'weakref.WeakKeyDictionary[Any, set[str]]' = weakref.WeakKeyDictionary()
 
 
 def context_limit(ctx: Any, key: str) -> int | None:
-    """The context's value for GL limit `key`, or `None` when it reports none.
-
-    `ctx.info` (moderngl's table) is read first. It lacks some limits a GL 4.6 driver reports
-    (GL_MAX_IMAGE_UNITS, GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, several per-stage counts), so
-    for a real `moderngl.Context` a missing key is queried from GL directly, once per context.
-    Duck-typed stand-ins (tests' fakes) are answered from `.info` alone.
-    """
+    """A limit of the context, or None if neither moderngl nor GL says."""
     if (value := ctx.info.get(key)) is not None: return int(value)
     if not isinstance(ctx, Context): return None
     try:
         cache = _resolved_limits.setdefault(ctx, {})
-    except TypeError:  # pragma: no cover -- an un-weakref-able context; just don't cache
+    except TypeError:  # no weakref
         cache = {}
     if key not in cache: cache[key] = gl_raw.get_integer(key)
     return cache[key]
@@ -234,8 +171,7 @@ def _warn_fallback_once(ctx: Any, key: str, message: str, *args: Any) -> None:
 
 
 def context_limits(ctx: Context) -> dict[str, Any]:
-    """Every limit the allocators read, plus the driver's identity strings: the
-    context-dependent inputs of a build, for the build cache's key."""
+    """All of the context that a build reads, for the cache's key."""
     limit_keys = set(MAX_POOL_KEY.values())
     for per_stage in STAGE_LIMIT_KEYS.values(): limit_keys.update(per_stage.values())
     info = ctx.info
@@ -247,11 +183,7 @@ def context_limits(ctx: Context) -> dict[str, Any]:
 class BindingRegistry():
     @staticmethod
     def compute_usage(modules: dict[str, str]) -> dict[str, int]:
-        """How many distinct modules declare each SSBO block name, project-wide.
-
-        Computed once, pre-DCE, so a block gets the same preferred binding in
-        every artifact that uses it.
-        """
+        """How many modules declare each buffer."""
         usage: dict[str, int] = defaultdict(int)
         for name, src in modules.items():
             seen: set[str] = set()
@@ -264,16 +196,16 @@ class BindingRegistry():
 
     @staticmethod
     def preference_rank(usage: dict[str, int]) -> dict[str, int]:
-        """Block name -> rank, most cross-module-popular first, ties broken
-        lexicographically. Every artifact consults this same map, which is what
-        keeps a shared block on the same binding across artifacts.
+        """The buffers from the most to the least used.
+
+        All artifacts share it, so that a buffer has the same binding in each.
         """
         ordered = sorted(usage, key=lambda b: (-usage[b], b))
         return {b: i for i, b in enumerate(ordered)}
 
     @staticmethod
     def _stage_limit(ctx: Context, stage: ShaderStage, keyword: str = 'buffer') -> tuple[int, str]:
-        """The max number of distinct `keyword` blocks `stage` may declare at once."""
+        """How many blocks a stage may declare, and what says so."""
         key = STAGE_LIMIT_KEYS[keyword][stage]
         if (val := context_limit(ctx, key)) is not None:
             return val, key
@@ -288,7 +220,7 @@ class BindingRegistry():
 
     @staticmethod
     def _max_pool(ctx: Context, keyword: str) -> tuple[int, str]:
-        """Binding-index ceiling for `keyword`'s pool."""
+        """How many bindings there are, and what says so."""
         key = MAX_POOL_KEY[keyword]
         if (val := context_limit(ctx, key)) is not None:
             return val, key
@@ -304,18 +236,11 @@ class BindingRegistry():
         ctx: Context, artifact: str, stage_sources: dict[ShaderStage, str],
         pref_rank: dict[str, int], keyword: str,
     ) -> dict[str, int]:
-        """Assign bindings for every live `keyword` block across `stage_sources`, from one pool.
-
-        Explicit `layout(binding = N)` pins are honoured first and never moved; the rest are
-        auto-assigned (SSBO blocks: to a rank-derived index shared by every artifact, see
-        below). Raises `TlangBindingError` for the same conditions `allocate_artifact`
-        documents, scoped to this one pool.
-        """
+        """The binding of each block of one kind. Those that `binding = N` gives stay."""
         pattern = BLOCK_PATTERN[keyword]
         noun = BLOCK_NOUN[keyword]
         max_pool, pool_source = BindingRegistry._max_pool(ctx, keyword)
 
-        # per-stage live block lists (for the budget check below) + explicit pins
         per_stage_blocks: dict[ShaderStage, set[str]] = {}
         explicit: dict[str, int] = {}
         for stage, src in stage_sources.items():
@@ -342,8 +267,7 @@ class BindingRegistry():
                     )
             per_stage_blocks[stage] = names
 
-        # Two different blocks pinned to the same index would silently alias onto one GL
-        # binding point, so refuse it outright rather than ship it.
+        # GL lets two blocks share a binding, and reads the wrong one
         owner_of: dict[int, str] = {}
         for block, bind in explicit.items():
             if (owner := owner_of.get(bind)) is not None and owner != block:
@@ -354,17 +278,12 @@ class BindingRegistry():
                 )
             owner_of[bind] = block
 
-        # Auto-assign every live, unpinned block in `pref_rank` order.
         live = {b for names in per_stage_blocks.values() for b in names}
         canon: dict[str, int] = dict(explicit)
         reserved = set(explicit.values())
         remaining = sorted((b for b in live if b not in canon), key=lambda b: (pref_rank.get(b, len(pref_rank)), b))
 
-        # SSBO blocks take a context-wide index derived from their rank, so one name sits on one
-        # index in every artifact and the binding shadow hits across kernels. Ranks below the
-        # binding-index ceiling use the rank itself; the colder names beyond it share the top
-        # indices, counting down, so they displace only the coldest ranked names. A name whose
-        # index an explicit pin or another live block holds falls back to the lowest free one.
+        # one binding in every artifact, so that kernels rarely rebind; the rarest share the top
         if keyword == 'buffer':
             for block in remaining:
                 rank = pref_rank.get(block)
@@ -388,8 +307,6 @@ class BindingRegistry():
             reserved.add(slot)
             slot += 1
 
-        # The limit that actually gates linking is the number of distinct blocks live in one
-        # stage, not the (much larger) binding-index ceiling checked above.
         for stage, names in per_stage_blocks.items():
             if not names: continue
             limit, limit_source = BindingRegistry._stage_limit(ctx, stage, keyword)
@@ -406,15 +323,7 @@ class BindingRegistry():
     def _allocate_opaque_canon(
         ctx: Context, artifact: str, stage_sources: dict[ShaderStage, str], kind: str,
     ) -> dict[str, int]:
-        """Assign units for every live sampler/image uniform across `stage_sources`, from one
-        pool ('texture' or 'image').
-
-        Mirrors `_allocate_canon`'s pin/conflict/exhaustion policy exactly, minus the per-stage
-        count check: GLSL has no per-stage cap on the number of sampler/image *declarations*
-        analogous to `GL_MAX_*_SHADER_STORAGE_BLOCKS` -- the driver's own per-stage texture/image
-        unit limits gate actual *usage*, not declaration count, and are enforced by the linker
-        itself, so there is nothing extra worth checking here.
-        """
+        """The unit of each sampler, or of each image. Those that `binding = N` gives stay."""
         pattern = OPAQUE_PATTERN[kind]
         noun = BLOCK_NOUN[kind]
         max_pool, pool_source = BindingRegistry._max_pool(ctx, kind)
@@ -445,8 +354,6 @@ class BindingRegistry():
                         SourceLocation(artifact),
                     )
 
-        # Two different samplers/images pinned to the same unit would silently alias, exactly
-        # the hazard this whole feature exists to close -- refuse it outright.
         owner_of: dict[int, str] = {}
         for name, unit in explicit.items():
             if (owner := owner_of.get(unit)) is not None and owner != name:
@@ -457,8 +364,6 @@ class BindingRegistry():
                 )
             owner_of[unit] = name
 
-        # Auto-assign every live, unpinned name to the lowest free unit, deterministically
-        # (alphabetically -- there is no cross-module preference ranking for this pool).
         canon: dict[str, int] = dict(explicit)
         reserved = set(explicit.values())
         remaining = sorted(n for n in live if n not in canon)
@@ -482,15 +387,7 @@ class BindingRegistry():
     def allocate_opaque_units(
         ctx: Context, artifact: str, stage_sources: dict[ShaderStage, str],
     ) -> tuple[dict[str, int], dict[str, int]]:
-        """Assign texture and image units for every sampler/image uniform declared across
-        `stage_sources` -- the sampler/image counterpart of `allocate_artifact`.
-
-        Texture units and image units are two independent GL pools (not merged, exactly like
-        the SSBO/UBO split `allocate_artifact` already keeps), so each gets its own call into
-        `_allocate_opaque_canon`. Nothing here is patched into the GLSL text -- see
-        `assign_opaque_units`, called once the artifact has actually linked. Raises
-        `TlangBindingError` on a pin conflict, a pin past the unit ceiling, or an exhausted pool.
-        """
+        """The units of an artifact's samplers and of its images. Raises if there aren't enough."""
         texture_canon = BindingRegistry._allocate_opaque_canon(ctx, artifact, stage_sources, 'texture')
         image_canon = BindingRegistry._allocate_opaque_canon(ctx, artifact, stage_sources, 'image')
         return texture_canon, image_canon
@@ -499,24 +396,9 @@ class BindingRegistry():
     def assign_opaque_units(
         linked: ComputeShader | Program, texture_canon: dict[str, int | tuple[int, ...]], image_canon: dict[str, int],
     ) -> None:
-        """Push each canon's unit into the linked artifact's reflected uniform, post-link.
+        """Sets the units in the linked program, and drops the uniforms it doesn't use.
 
-        Sampler and image uniforms both reflect as a plain `moderngl.Uniform` (not a distinct
-        type the way storage/uniform blocks do) whose value IS the texture/image unit -- verified:
-        three separate sampler/image uniforms with no explicit binding all reported `value = 0`,
-        i.e. silently colliding. Setting the unit here is what this whole mechanism exists to
-        automate instead.
-
-        GL strips an inactive (declared but never referenced) uniform from reflection entirely.
-        Such a name is PRUNED from its canon here, so what survives means "opaque uniforms this
-        artifact actually uses" rather than "names the text declared". The distinction is the
-        one `remove_dead_functions` draws for blocks: a set that over-approximates makes an
-        unbound-at-dispatch check fire on artifacts that never had a bug, which trains people
-        to suppress it. The driver's own reflection is authoritative here, so the narrow set
-        is free.
-
-        A sampler array takes a unit per element: its canon's, then the lowest free ones, so its entry becomes
-        a tuple. Only the linked program knows how long it is.
+        An array gets a unit per element: only the program knows how many.
         """
         for canon in (texture_canon, image_canon):
             reflected = {n: u for n in list(canon) if isinstance(u := linked.get(n, None), Uniform)}
@@ -537,8 +419,7 @@ class BindingRegistry():
                 taken.update(free)
 
             for name, held in canon.items():
-                # not through moderngl: its `Uniform.value` ignores the image types it doesn't know
-                # (integer images, image arrays), which then all stay at unit 0
+                # moderngl's `value` ignores integer images and image arrays, leaving them at unit 0
                 units = held if isinstance(held, tuple) else (held,)
                 values = (ctypes.c_int * len(units))(*units)
                 gl_raw.call(glProgramUniform1iv, linked.glo, reflected[name].location, len(units), values)
@@ -547,18 +428,7 @@ class BindingRegistry():
     def _allocate_counter_canon(
         ctx: Context, artifact: str, stage_sources: dict[ShaderStage, str],
     ) -> dict[str, tuple[int, int]]:
-        """Assign (binding, offset) for every live `atomic_uint` counter across `stage_sources`.
-
-        Mirrors `_allocate_canon`'s pin/conflict/exhaustion policy, adapted to a 2-D pool: GL is
-        designed to pack many counters into one buffer binding at successive 4-byte offsets, so
-        unpinned counters of one artifact are packed into a SINGLE binding rather than spending
-        one binding per counter (that would exhaust the 8-per-stage counter-buffer budget after
-        just 8 counters, for no reason -- GL doesn't require it). Explicit `binding=`/`offset=`
-        pins are honoured first and never moved. Raises `TlangBindingError` for a pin conflict
-        (two counters at the same (binding, offset)), a pin past the binding-index ceiling, an
-        exhausted pool, or a stage referencing more distinct counter-buffer bindings than the
-        driver allows.
-        """
+        """The binding and offset of each counter. Those without a `binding = N` share one."""
         noun = BLOCK_NOUN['counter']
         max_pool, pool_source = BindingRegistry._max_pool(ctx, 'counter')
 
@@ -595,9 +465,6 @@ class BindingRegistry():
                     )
             per_stage_names[stage] = names_here
 
-        # Two different counters pinned to the same (binding, offset) would silently alias
-        # onto one 4-byte slot of GL's atomic counter buffer -- refuse it outright. Sharing a
-        # BINDING at different offsets is the idiomatic, intended form and is not checked here.
         owner_of: dict[tuple[int, int], str] = {}
         for name, pos in explicit.items():
             if (owner := owner_of.get(pos)) is not None and owner != name:
@@ -608,8 +475,6 @@ class BindingRegistry():
                 )
             owner_of[pos] = name
 
-        # Pack every live, unpinned counter into ONE binding (the lowest not already claimed
-        # by a pin), at successive 4-byte offsets not already claimed by a pin at that binding.
         canon: dict[str, tuple[int, int]] = dict(explicit)
         reserved_bindings = {b for b, _o in explicit.values()}
         remaining = sorted(n for n in live if n not in canon)
@@ -631,9 +496,6 @@ class BindingRegistry():
                 used_offsets.add(next_offset)
                 next_offset += 4
 
-        # The limit that actually gates linking is the number of distinct counter-buffer
-        # BINDINGS live in one stage (analogous to the SSBO/UBO per-stage block-count check),
-        # not the number of counter names -- many names can share one binding for free.
         for stage, names in per_stage_names.items():
             if not names: continue
             bindings_used = {canon[n][0] for n in names}
@@ -652,15 +514,9 @@ class BindingRegistry():
     def allocate_atomic_counters(
         ctx: Context, artifact: str, stage_sources: dict[ShaderStage, str],
     ) -> tuple[dict[ShaderStage, str], dict[str, tuple[int, int]]]:
-        """Assign and patch (binding, offset) for every `atomic_uint` counter declared across
-        `stage_sources` -- the atomic-counter counterpart of `allocate_artifact`.
+        """The sources with their counters' bindings filled in, and the bindings by name.
 
-        Unlike SSBO/UBO blocks or sampler/image uniforms, an unpinned atomic counter has no
-        legal declaration at all on this driver (`atomic counter 'x' declaration requires the
-        layout qualifier` -- a real, verified compile error, not a style preference), so every
-        live counter this function returns a canon entry for is ALSO patched into the returned
-        source text, even ones that already had an explicit pin (patching is a no-op for those
-        -- see `_patch_counter_bindings`). Returns `(patched_stage_sources, counter_canon)`.
+        The driver rejects a counter that has none.
         """
         canon = BindingRegistry._allocate_counter_canon(ctx, artifact, stage_sources)
         patched = {stage: BindingRegistry._patch_counter_bindings(src, canon) for stage, src in stage_sources.items()}
@@ -668,20 +524,7 @@ class BindingRegistry():
 
     @staticmethod
     def active_atomic_counter_bindings(linked: ComputeShader | Program) -> set[int]:
-        """Every GL binding index actually active on `linked`'s `GL_ATOMIC_COUNTER_BUFFER`
-        program-interface resources, queried through raw pyOpenGL post-link.
-
-        Atomic counters are invisible to moderngl's own reflection entirely (verified: a linked
-        program with `layout(binding=0) uniform atomic_uint x;`, actually used by `main`,
-        reflects no member named 'x' at all), so this raw query is the only way to learn which
-        of tlang's textually-discovered counters the driver actually kept active -- exactly the
-        role `assign_opaque_units`'s reflection check plays for samplers/images, adapted to a
-        driver interface that has no notion of "this uniform's value". The granularity is per
-        BINDING (a whole atomic counter buffer), not per counter name -- GL has no active-
-        resource concept finer than that, which is also the right granularity here: two counters
-        packed into one binding are bound or not bound together regardless of which of them
-        `main` happens to touch.
-        """
+        """The bindings of the counter buffers the program uses, which moderngl doesn't reflect."""
         prog = linked.glo
         count = gl_raw.call(glGetProgramInterfaceiv, prog, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES)
         props = (ctypes.c_uint * 1)(GL_BUFFER_BINDING)
@@ -694,27 +537,18 @@ class BindingRegistry():
 
     @staticmethod
     def _patch_counter_bindings(src: str, canon: dict[str, tuple[int, int]]) -> str:
-        """Inject `layout(binding = N, offset = M)` before every `atomic_uint` declarator in
-        `src` that doesn't already pin its own binding, using `canon`.
-
-        Unlike `_patch_bindings`, an `atomic_uint` declaration has no `layout(...)` required to
-        begin with, so one may need to be manufactured whole cloth rather than merely amended.
-        Scans `ATOMIC_COUNTER_PATTERN` once (anchored on the required `uniform` literal, cheap);
-        only at each already-matched offset does it check -- via `OPAQUE_PREFIX_PATTERN`, never
-        across the whole file -- whether a `layout(...)` already precedes it. This is the same
-        two-step shape discovery already uses, for the same performance reason.
-        """
+        """`src` with the counters' bindings filled in."""
         if not canon: return src
 
         out: list[str] = []
         cursor = 0
         for match in ATOMIC_COUNTER_PATTERN.finditer(src):
             name = match.group(1)
-            if name not in canon: continue  # not live per the masked scan -- leave untouched
+            if name not in canon: continue  # it's in a comment
 
             prefix = OPAQUE_PREFIX_PATTERN.search(src, 0, match.start())
             if prefix and BINDING_PATTERN.search(prefix.group(1)):
-                continue  # already pins its own binding -- leave untouched
+                continue
 
             binding, offset = canon[name]
             if prefix:
@@ -732,18 +566,17 @@ class BindingRegistry():
 
     @staticmethod
     def _patch_bindings(src: str, keyword: str, canon: dict[str, int]) -> str:
-        """Inject `binding = N` into every `keyword` declarator in `src`
-        that doesn't already pin one explicitly, using `canon`."""
+        """`src` with the blocks' bindings filled in."""
         pattern = BLOCK_PATTERN[keyword]
 
         def replacer(match: re.Match) -> str:
             layout_args, qualifier, block_name = match.group(1), match.group(2), match.group(3)
-            # Allocation scans masked source, this scans raw, so a declaration inside a
-            # comment reaches here with no binding assigned. Leave it exactly as written.
+            # it's in a comment
             if block_name not in canon: return match.group(0)
             if BINDING_PATTERN.search(layout_args): return match.group(0)
             new_args = f"binding = {canon[block_name]}, {layout_args}".strip().strip(',')
-            return f"layout({new_args}) {qualifier}{keyword} {block_name} {{"
+            newlines = '\n' * (match.group().count('\n') - qualifier.count('\n'))
+            return f"layout({new_args}) {qualifier}{keyword} {block_name} {{{newlines}"
 
         return pattern.sub(replacer, src)
 
@@ -751,15 +584,9 @@ class BindingRegistry():
     def allocate_artifact(
         ctx: Context, artifact: str, stage_sources: dict[ShaderStage, str], pref_rank: dict[str, int],
     ) -> tuple[dict[ShaderStage, str], dict[str, int], dict[str, int]]:
-        """Assign bindings for one artifact: a compute entry point, or every stage of one
-        `[program(...)]` together, so a shared block keeps one binding.
+        """The sources with their blocks' bindings filled in, the buffers' and the uniform blocks'.
 
-        `stage_sources` must already be DCE'd. SSBO and uniform blocks are separate GL
-        namespaces, so each gets its own pool; returns `(patched_stage_sources, ssbo_canon,
-        uniform_canon)` since `Kernel.bind_ssbo` consumes only the SSBO one.
-
-        Raises `TlangBindingError` on a pin conflict, a pin past the index ceiling, a stage
-        over its per-kind block limit, or an exhausted pool.
+        `stage_sources` is a kernel's one stage or all of a program's, without dead code.
         """
         ssbo_canon = BindingRegistry._allocate_canon(ctx, artifact, stage_sources, pref_rank, 'buffer')
         uniform_canon = BindingRegistry._allocate_canon(ctx, artifact, stage_sources, pref_rank, 'uniform')
@@ -777,12 +604,7 @@ class BindingRegistry():
         linked: ComputeShader | Program, canon: dict[str, int], artifact: str,
         uniform_canon: dict[str, int] | None = None,
     ) -> None:
-        """Reflect the linked program's blocks and assert they match the canons.
-
-        GL silently accepts two blocks aliased onto one binding and just returns
-        wrong data, so this turns any gap in the textual scan into a build failure.
-        Blocks the driver eliminated are skipped.
-        """
+        """Raises if the linked program has a block at another binding."""
         for kind_canon, block_type in ((canon, StorageBlock), (uniform_canon or {}, UniformBlock)):
             for name, expected in kind_canon.items():
                 block = linked.get(name, None)

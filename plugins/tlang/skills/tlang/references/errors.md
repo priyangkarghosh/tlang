@@ -74,6 +74,17 @@ commas and *balanced* parentheses. Attribute parsing is also time-bounded, so no
 can hang the preprocessor; exceeding the bound raises `TlangSyntaxError` naming the
 attribute rather than spinning.
 
+**An attribute with no closing bracket, or with no function after it** (a prototype isn't one):
+```
+demo:1: '[shader('compute')' has no closing ']'
+demo:1: [shader]: no function follows it
+```
+
+**An argument an attribute doesn't take:**
+```
+demo:1: [shader]: unexpected argument 'b' (expected: stage)
+```
+
 ## `[varyings]`/`[uses(...)]` errors
 
 **Typo in `[uses(...)]` — reported twice: once at the attribute, once at the
@@ -118,12 +129,6 @@ ambiguous — works the same whether the declarator is on its own line or shares
 ```
 demo:1: [buffer]: shorthand declares 2 members (vec2 a[], vec2 b[]) -- a buffer block has exactly one name, so multiple declarators here are ambiguous; give each its own block, or use the struct form: '[buffer(...)]
 struct Name { ... };'
-```
-
-**A struct sharing the attribute's own line** — rejected for every declaration attribute,
-not just `[buffer]`, so a same-line struct never gets silently mis-scanned:
-```
-demo:1: [buffer]: the struct must be on its own line after this attribute, not on the same line as [buffer] (found 'struct X { vec3 a; };')
 ```
 
 **Duplicate block name where one side was derived by the shorthand** — names both the
@@ -498,7 +503,7 @@ a: Circular dependency detected at 'a'
 
 **Missing `[include]` target:**
 ```
-a: Missing dependency: 'nope'
+a:1: Missing dependency: 'lib.nosie'. Did you mean 'lib.noise'?
 ```
 
 **An `[include]`d module failed to build** — the including module can't build either, and

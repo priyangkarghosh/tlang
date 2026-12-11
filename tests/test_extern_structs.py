@@ -114,3 +114,29 @@ def test_inline_replaces_member_reads_only():
     assert 'float x = 2.0 - 1e-05;' in out
     assert 'other.cfg.n + cfgx.n' in out
     assert out.count('\n') == src.count('\n')
+
+
+SHADOWED = '''struct Ray { float a; float b; };
+const Ray ray = Ray(1.0, 2.0);
+float first() { const Ray local = Ray(3.0, 4.0); return local.a; }
+float second(Ray ray) { return ray.a; }
+float third() { Ray other, ray; return ray.a; }
+float fourth(Ray local) { return local.a; }
+float fifth() { f(ray); return ray.a; }
+'''
+
+
+def test_inline_leaves_a_name_a_function_declares_again():
+    from tlang.compiler.extern_structs import inline_extern_structs
+    lines = inline_extern_structs(SHADOWED).split('\n')
+    assert 'return local.a;' in lines[2]
+    assert 'return ray.a;' in lines[3]
+    assert 'return ray.a;' in lines[4]
+    assert 'return local.a;' in lines[5]
+    assert 'return 1.0;' in lines[6]
+
+
+def test_inline_leaves_a_literal_its_member_converts():
+    from tlang.compiler.extern_structs import inline_extern_structs
+    src = 'struct S { float f; };\nconst S s = S(1);\nfloat x = s.f / 2;\n'
+    assert inline_extern_structs(src) == src
