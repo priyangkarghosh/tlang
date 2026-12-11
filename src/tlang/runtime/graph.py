@@ -596,6 +596,15 @@ class Graph:
         self._launches += 1
         return due
 
+    @contextmanager
+    def _launching(self, values: Mapping[str, Any]) -> Iterator[int]:
+        due = self._ready(values)
+        try: yield due
+        except BaseException:
+            self._writes = -1  # the uniforms are midway
+            raise
+        finally: self._done()
+
     def _done(self) -> None:
         kernels.invalidate_bindings(self.ctx)
         kernels.bump_texture_table_generation()
@@ -603,13 +612,8 @@ class Graph:
 
     def launch(self, **values: Any) -> None:
         """Runs the passes with these uniforms."""
-        due = self._ready(values)
-        try:
+        with self._launching(values) as due:
             for fn, args in self._ops[due]: fn(*args)
-        except BaseException:
-            self._writes = -1  # the uniforms are midway
-            raise
-        finally: self._done()
 
     def profile(self, **values: Any) -> list[tuple[str, float]]:
         """Launches one pass at a time, and returns each one's name and GPU ms.
@@ -617,14 +621,13 @@ class Graph:
         Waits for the GPU.
         """
         queries = []
-        due = self._ready(values)
-        for p, ops in self._plans[due]:
-            query = self.ctx.query(time=True)
-            with query:
-                for fn, args in ops: fn(*args)
-                self.ctx.memory_barrier()
-            queries.append((p.name, query))
-        self._done()
+        with self._launching(values) as due:
+            for p, ops in self._plans[due]:
+                query = self.ctx.query(time=True)
+                with query:
+                    for fn, args in ops: fn(*args)
+                    self.ctx.memory_barrier()
+                queries.append((p.name, query))
         return [(name, query.elapsed / 1e6) for name, query in queries]
 
     def __str__(self) -> str:

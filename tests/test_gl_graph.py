@@ -321,17 +321,21 @@ def test_a_call_and_the_graph_set_a_kernels_uniforms_apart(gl_ctx, k, buf, insid
         assert (held(b)[0], held(d)[0], held(c)[0]) == ((4, inside, 4) if each_launch else (1, inside, 2))
 
 
-def test_a_call_that_failed_leaves_the_uniforms_in_step(gl_ctx, k, buf):
+@pytest.mark.parametrize('run', ['launch', 'profile'])
+def test_a_call_that_failed_leaves_the_uniforms_in_step(gl_ctx, k, buf, run):
     a, b, c, d, g, fail = buf(), buf(), buf(), buf(), Graph(gl_ctx), [True]
+    g.dispatch_for(k.mix3, N, src=a, dst=d, amount=2)
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.call(lambda: 1 / (not fail[0]))
     g.dispatch_for(k.mix3, N, src=a, dst=c, amount=2)
-    with pytest.raises(ZeroDivisionError): g.launch()
-    k.mix3.dispatch_for(N, src=a, dst=d, amount=2)
-    assert held(d)[0] == 2
+    with pytest.raises(ZeroDivisionError): getattr(g, run)()
+    assert held(b)[0] == 1
+    if run == 'launch':
+        k.mix3.dispatch_for(N, src=a, dst=d, amount=2)
+        assert held(d)[0] == 2
     fail[0] = False
     g.launch()
-    assert (held(b)[0], held(c)[0]) == (1, 2)
+    assert (held(d)[0], held(b)[0], held(c)[0]) == (2, 1, 2)
 
 
 def test_profile_runs_it_and_names_every_pass(gl_ctx, k, buf):
