@@ -140,7 +140,7 @@ class AttributeManager:
 
         # one in a comment or a macro isn't an attribute
         lines = [src_map[index].data for index in sorted(src_map)]
-        masked = mask_directives(mask_comments_and_strings(''.join(lines) + '\n;', mask_strings=False))
+        masked = mask_directives(mask_comments_and_strings(''.join(lines) + '\n\n;', mask_strings=False))
         if masked[-1] != ';':
             opens = max(index for index in src_map if '/*' in src_map[index].data)
             diagnostics.fail("a '/*' here never ends", SourceLocation(shader_name, opens), TlangSyntaxError)
