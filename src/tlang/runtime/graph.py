@@ -405,7 +405,7 @@ class Graph:
                          if name not in names]
         swaps = ({}, self._swapped()) if self._swaps else ({},)
         made = _Made()
-        self._plans = [self._emit(swapped, changing, last, made) for swapped in swaps]
+        self._plans = [self._emit(swapped, changing, last, kernel_of, made) for swapped in swaps]
         self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
         self._writes = -1
 
@@ -417,15 +417,23 @@ class Graph:
         self._held = list(held.values())
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
-              last: Mapping[tuple[int, str], Any], made: '_Made') -> list[tuple[_Pass, list[Op]]]:
+              last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
+              made: '_Made') -> list[tuple[_Pass, list[Op]]]:
         bound: dict[Any, Any] = {}  # what is bound so far
-        values = dict(last)
+        values, cached = dict(last), dict(last)  # per uniform: in the program, in the kernel's cache
         plan: list[tuple[_Pass, list[Op]]] = []
 
         def put(slot: Any, value: Any, fn: str, *args: Any) -> None:
             if bound.get(slot) == value: return
             bound[slot] = value
             ops.append((_gl(fn), args))
+
+        def behind() -> list[tuple[Kernel, str, Any]]:
+            # what the kernels' caches have missed
+            missed = [(kernel_of[k], n, values[k, n]) for k, n in changing
+                      if not Kernel._values_equal(values[k, n], cached[k, n])]
+            cached.update(values)
+            return missed
 
         for epoch, passes in enumerate(self._epochs):
             bits = 0
@@ -441,7 +449,9 @@ class Graph:
                 bits = 0
                 plan.append((p, ops))
                 if isinstance(p, _Call):
-                    ops.append((p.run, ()))
+                    held = [(kernel_of[k], n, v) for (k, n), v in values.items()
+                            if n not in self._names]
+                    ops.append((self._run, (p.run, behind(), held)))
                     bound.clear()
                     continue
 
@@ -481,7 +491,28 @@ class Graph:
                     put('indirect', buffer.glo, 'glBindBuffer', target, buffer.glo)
                     ops.append((_gl('glDispatchComputeIndirect'), (offset,)))
         plan[-1][1].append((_gl('glMemoryBarrier'), (END_BARRIER_BITS,)))
+        if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
+
+    def _cache(self, uniforms: list[tuple[Kernel, str, Any]]) -> None:
+        for k, name, value in uniforms: k._uniform_cache[name] = value
+
+    def _run(self, run: Callable[[], None], missed: list[tuple[Kernel, str, Any]],
+             held: list[tuple[Kernel, str, Any]]) -> None:
+        # a call may use the graph's kernels, so each gets the state it expects
+        self._cache(missed)
+        self._done()
+        writes = kernels.uniform_writes[0]
+        run()
+
+        if kernels.uniform_writes[0] == writes: return
+        for k, name, value in held: k.set_uniform(name, value)
+        self._set_launched()
+        self._writes = kernels.uniform_writes[0]
+
+    def _set_launched(self) -> None:
+        for name, targets in self._uniforms.items():
+            for k, _ in targets: k.set_uniform(name, self._values[name])
 
     def _ready(self, values: Mapping[str, Any]) -> int:
         # rebuilds if needed, sets the uniforms, returns the plan to run
@@ -497,9 +528,8 @@ class Graph:
         # something else set uniforms since the last launch
         if self._writes != kernels.uniform_writes[0]:
             for k, name, value in self._settled: k.set_uniform(name, value)
-            for name, targets in self._uniforms.items():
-                for k, _ in targets: k.set_uniform(name, values[name])
             self._values = dict(values)
+            self._set_launched()
             kernels.uniform_writes[0] += 1
             self._writes = kernels.uniform_writes[0]
         for name, value in values.items():
@@ -523,6 +553,9 @@ class Graph:
         due = self._ready(values)
         try:
             for fn, args in self._ops[due]: fn(*args)
+        except BaseException:
+            self._writes = -1  # the uniforms are midway
+            raise
         finally: self._done()
 
     def profile(self, **values: Any) -> list[tuple[str, float]]:
