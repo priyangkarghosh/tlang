@@ -12,18 +12,18 @@ from tlang.compiler.dead_code import INSTANCE_TAIL_PATTERN
 from tlang.compiler.glsl_scan import mask, match_brace, split_top_level, statement_field_names
 
 _ASSIGN = re.compile(r'\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)')
-_STEP_BEFORE = re.compile(r'(?:\+\+|--)\s*$')
+_WORD = re.compile(r'\s*[A-Za-z_]')
 _CALLEE = re.compile(r'([A-Za-z_]\w*)\s*$')
 _MEMBER = re.compile(r'\s*\.\s*\w+')
 _INDEX = re.compile(r'\s*(?P<ix>\[(?:[^\[\]]|(?&ix))*\])')
-_GROUP = re.compile(r'(?<![\w\s])\s*\(\s*$')  # a bracket that calls nothing
 _CLOSE = re.compile(r'\s*\)')
 _READONLY = re.compile(r'\breadonly\b')
 _IMAGE_READS = frozenset({'imageLoad', 'imageSize'})
 
 _DEFINE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)((?:\\\r?\n|.)*)', re.M)
 _OUT = re.compile(r'\b(?:out|inout)\b')
-_OUT_FUNC = re.compile(r'\b(\w+)\s*\(([^()]*\b(?:out|inout)\b[^()]*)\)')
+_PARAMS = re.compile(r'\b(\w+)\s*(?P<args>\((?:[^()]|(?&args))*\))')
+_COMMA = re.compile(r'(?P<args>\((?:[^()]|(?&args))*\))|,')
 # GLSL's own functions that write an argument
 _BUILTIN_OUTS = {
     'modf': {1}, 'frexp': {1}, 'uaddCarry': {2}, 'usubBorrow': {2}, 'umulExtended': {2, 3},
@@ -41,24 +41,33 @@ class _Source:
         self.macro_text = ' '.join(m.group(2) for m in defines)
 
         self.outs = {name: set(args) for name, args in _BUILTIN_OUTS.items()}
-        for m in _OUT_FUNC.finditer(self.text):
-            for i, param in enumerate(m.group(2).split(',')):
-                if _OUT.search(param): self.outs.setdefault(m.group(1), set()).add(i)
+        for m in _PARAMS.finditer(self.text):
+            params = m.group('args')[1:-1]
+            for out in _OUT.finditer(params):
+                i = sum(c.group() == ',' for c in _COMMA.finditer(params, 0, out.start()))
+                self.outs.setdefault(m.group(1), set()).add(i)
 
     def in_macro(self, name: str) -> bool:
-        return bool(re.search(rf'\b{name}\b', self.macro_text))
+        # `##` can make any name
+        return '##' in self.macro_text or bool(re.search(rf'\b{name}\b', self.macro_text))
 
     def is_write(self, start: int, end: int) -> bool:
         """Whether the code may write the variable named at `start` to `end`."""
         text = self.text
         while True:
             while m := _INDEX.match(text, end) or _MEMBER.match(text, end): end = m.end()
-            if _ASSIGN.match(text, end) or _STEP_BEFORE.search(text, max(0, start - 8), start): return True
+            start = _skip_back(text, start)
+            if _ASSIGN.match(text, end) or text.endswith(('++', '--'), 0, start): return True
+
+            # a macro can be the `=` or the `++`
+            word = _CALLEE.search(text, max(0, start - 80), start)
+            if _WORD.match(text, end) or word and word.group(1) in self.macros: return True
 
             # `(data[i]).x = 1.0`
-            before, after = _GROUP.search(text, max(0, start - 80), start), _CLOSE.match(text, end)
-            if not before or not after: break
-            start, end = before.start(), after.end()
+            close = _CLOSE.match(text, end)
+            if not close or text[start - 1] != '(': break
+            if _CALLEE.search(text, max(0, start - 80), start - 1): break
+            start, end = start - 1, close.end()
 
         if (call := _call_around(text, start)) is None: return False
         callee, arg = call
@@ -66,6 +75,11 @@ class _Source:
             return True
         # a macro for `out` hides which arguments are
         return bool(_OUT.search(self.macro_text))
+
+
+def _skip_back(text: str, pos: int) -> int:
+    while pos and text[pos - 1].isspace(): pos -= 1
+    return pos
 
 
 def _call_around(text: str, pos: int) -> tuple[str, int] | None:

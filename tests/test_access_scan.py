@@ -25,7 +25,8 @@ def images(head: str, body: str) -> set[str]:
     'data[f(g[i], 2)] = 1u;', 'data[data2[i]].x = 1.0;', 'data [ i ] . xy = v;',
     'atomicAdd(data[i], 1u);', 'x = atomicMax(data[i], 4u);', 'atomicCompSwap(data[g(i, 2)], 0u, 1u);',
     'data[i]\n    = 1u;', '(data[i]) = 1u;', '((data[i]).p).x = 1.0;', 'uaddCarry(a, b, data[i]);',
-    'umulExtended(a, b, hi, (data[i]));',
+    'umulExtended(a, b, hi, (data[i]));', 'x = frexp(v, data[i]);', 'x = modf(v, data[i]);',
+    '(' + ' ' * 100 + 'data[i]) = 1u;', '++' + ' ' * 20 + 'data[i];',
 ])
 def test_writes(body):
     assert 'data' in writes(body)
@@ -58,6 +59,9 @@ def test_out_arguments_are_writes():
     assert 'data' in writes('fill(1, (data[i]), x);', before=fill)
     assert 'data' in writes('fill(1, x, data[g(i, 2)]);', before=fill)
     assert 'data' not in writes('fill(data[i], x, y);', before=fill)
+    sized = 'void fill(int n[N(2, 3)], out uint v[N(2, 3)], int m) {}\n'
+    assert 'data' in writes('fill(x, data, y);', before=sized)
+    assert 'data' not in writes('fill(x, y, data[i]);', before=sized)
 
 
 def test_a_macro_that_names_it_is_a_write():
@@ -67,9 +71,17 @@ def test_a_macro_that_names_it_is_a_write():
 @pytest.mark.parametrize('define', [
     '#define PUT(b, i) b[i] = 1u\n', '#define PUT(b, i) \\\n    b[i] = 1u\n', '#define PUT(b, i) atomicAdd(b[i], 1u)\n',
     '#define OUT out\nvoid PUT(OUT uint v, int n) { v = 1u; }\n',
+    '#define PUT(dst, v) dst = v\n',
 ])
 def test_a_macro_it_is_given_to_is_a_write(define):
     assert 'data' in writes('PUT(data, 0);', before=define)
+
+
+@pytest.mark.parametrize('define, body', [
+    ('#define IS =', 'data[i] IS 1u;'), ('#define INC ++', 'INC data[i];'), ('#define BUF(n) n##ta', 'BUF(da)[i] = 1u;'),
+])
+def test_a_macro_that_hides_the_write_itself(define, body):
+    assert 'data' in writes(body, before=define + '\n')
 
 
 def test_a_macro_that_names_the_instance_is_a_write():
@@ -101,3 +113,4 @@ def test_an_image_is_read_only_by_its_qualifier_not_its_name():
 def test_a_macro_that_names_an_image_is_a_write():
     head = 'layout(rgba8) uniform image2D a;\n#define PUT(x) imageStore(a, p, x)\n'
     assert images(head, 'x = imageLoad(a, p); PUT(x);') == {'a'}
+    assert images('#define PUT(p, x) imageStore(a, p, x)\n' + head.split('\n')[0] + '\n', 'PUT(p, x);') == {'a'}
