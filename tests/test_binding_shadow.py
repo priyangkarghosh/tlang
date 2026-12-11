@@ -138,22 +138,6 @@ def test_released_buffer_whose_gl_name_is_reused_with_another_size(gl_ctx, shade
     assert _words(second, 1) == (111,)
 
 
-def test_pool_trim_then_new_temp_of_another_size(gl_ctx, shader):
-    a = shader.kernels['cs_a']
-    pool = tlang.BufferPool(gl_ctx)
-    h = pool.alloc_temp(8)
-    a.bind(Shared=h)
-    a.dispatch(1, 1, 1)
-    pool.free_temp(h)
-    pool.trim()
-
-    h2 = pool.alloc_temp(4096)
-    a.bind(Shared=h2)
-    a.dispatch(1, 1, 1)
-    assert _gl_bound(a.bindings['Shared']) == h2.glo
-    assert _words(h2, 1) == (111,)
-
-
 def _gl_bound_size(index) -> int:
     slot = (ctypes.c_int64 * 1)()
     glGetInteger64i_v(GL_SHADER_STORAGE_BUFFER_SIZE, index, slot)
@@ -185,41 +169,6 @@ def test_unchanged_buffer_is_not_rebound_after_the_table_moved(gl_ctx, shader, c
     b.dispatch(1, 1, 1)
     a.dispatch(1, 1, 1)
     assert len(counter) == 1
-
-
-def test_freed_temp_raises_on_every_kernel_holding_it(gl_ctx, shader):
-    a, b = shader.kernels['cs_a'], shader.kernels['cs_b']
-    pool = tlang.BufferPool(gl_ctx)
-    h = pool.alloc_temp(8)
-    a.bind(Shared=h)
-    b.bind(Shared=h)
-    a.dispatch(1, 1, 1)
-    b.dispatch(1, 1, 1)
-
-    pool.free_temp(h)
-    with pytest.raises(TlangBindingError, match='Shared'):
-        a.dispatch(1, 1, 1)
-    with pytest.raises(TlangBindingError, match='Shared'):
-        b.dispatch(1, 1, 1)
-
-    h2 = pool.alloc_temp(8)  # recycles the same GL buffer
-    a.bind(Shared=h2)
-    a.dispatch(1, 1, 1)
-    assert _words(h2, 1) == (111,)
-    with pytest.raises(TlangBindingError, match='Shared'):
-        b.dispatch(1, 1, 1)
-
-
-def test_freed_temp_raises_even_when_the_table_already_holds_it(gl_ctx, shader, counter):
-    a = shader.kernels['cs_a']
-    pool = tlang.BufferPool(gl_ctx)
-    h = pool.alloc_temp(8)
-    a.bind(Shared=h)
-    a.dispatch(1, 1, 1)
-    a.dispatch(1, 1, 1)
-    pool.free_temp(h)
-    with pytest.raises(TlangBindingError, match='freed'):
-        a.dispatch(1, 1, 1)
 
 
 def test_required_block_unbound_still_raises_when_another_kernel_filled_the_index(gl_ctx, shader):
@@ -318,15 +267,14 @@ def rel_kernels(gl_ctx, make_shader_dir):
     return s.kernels['cs_x'], s.kernels['cs_y']
 
 
-def test_pool_release_of_a_bound_buffer_is_seen_by_a_kernel_on_the_fast_path(gl_ctx, rel_kernels):
+def test_release_of_a_bound_buffer_is_seen_by_a_kernel_on_the_fast_path(gl_ctx, rel_kernels):
     kx, _ = rel_kernels
-    pool = tlang.BufferPool(gl_ctx)
-    buf = pool.persistent_buffer('rel_buf', size=16)
+    buf = tlang.Buffer(16)
     kx.bind(RelX=buf)
     kx.dispatch(1, 1, 1)
     kx.dispatch(1, 1, 1)
 
-    pool.clear()
+    buf.release()
     with pytest.raises(Exception):
         kx.dispatch(1, 1, 1)
 

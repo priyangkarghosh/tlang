@@ -24,9 +24,8 @@ from OpenGL.GL import (
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import (
-    BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, death_epoch, is_released, shadow_for,
+    BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, is_released, shadow_for,
 )
-from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.double import Double
 from tlang.runtime.resource_kinds import (
     BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, Declaration,
@@ -44,7 +43,7 @@ _SCALARS = frozenset({int, float, bool})
 uniform_writes = [0]
 
 
-SsboRecord = tuple[Buffer, int, int, int, Buffer]  # ends with its index, and GL's own buffer
+SsboRecord = tuple[Buffer, int, int, int]  # its offset, size and index
 
 
 class BoundBuffer(NamedTuple):
@@ -104,7 +103,7 @@ class Artifact:
         '_texture_bindings', '_image_bindings', '_counter_bindings', '_ubo_bindings',
         '_bound_generation', '_bound_texture_generation', '_bound_image_generation',
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
-        '_mortal', '_death_seen', '_sourced', '_declarations', '_plan',
+        '_sourced', '_declarations', '_plan',
         '_defaults', '_complete', '_doubles', '_image_names',
         '_scan_writes', '_usage',
     )
@@ -150,10 +149,6 @@ class Artifact:
         self._bound_counter_generation = -1
         self._bound_ubo_generation = -1
         self._shadow = shadow_for(ctx)
-
-        # bound buffers that may be freed
-        self._mortal: dict[str, TempHandle] = {}
-        self._death_seen = -1
 
         self._doubles: dict[str, Double] = {}  # those bound
         self._image_names: Mapping[str, str] = {}  # an image's name in the GLSL -> in Python
@@ -232,7 +227,7 @@ class Artifact:
 
     @property
     def buffer_source(self) -> Mapping[str, Buffer] | None:
-        """Where it finds the buffers it isn't given, such as a `BufferPool`."""
+        """Where it finds the buffers it isn't given."""
         return self._buffer_source
 
     @buffer_source.setter
@@ -289,12 +284,6 @@ class Artifact:
         if self._names is not None: self._names.check(given, self)
 
     def _hold(self, name: str, kind: str, value: Any) -> None:
-        resource = value[0] if isinstance(value, tuple) else value
-        if isinstance(resource, TempHandle):
-            self._mortal[name] = resource
-            self._death_seen = -1
-        else: self._mortal.pop(name, None)
-
         if isinstance(value, Double): self._doubles[name] = value
         else: self._doubles.pop(name, None)
 
@@ -334,9 +323,8 @@ class Artifact:
         prev = self._ssbo_bindings.get(name)
         if prev is not None and prev[0] is buffer and prev[1] == offset and prev[2] == size: return
 
-        raw = buffer._buffer if isinstance(buffer, TempHandle) else buffer
-        if offset or size != -1: self._check_range(name, raw, offset, size)
-        self._ssbo_bindings[name] = buffer, offset, size, self._bindings[name], raw
+        if offset or size != -1: self._check_range(name, buffer, offset, size)
+        self._ssbo_bindings[name] = buffer, offset, size, self._bindings[name]
         self._bound_generation = -1
 
     def _check_range(self, name: str, buffer: Any, offset: int, size: int) -> None:
@@ -403,7 +391,6 @@ class Artifact:
     def _assert_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         # checks that everything it uses is bound, and binds again what others replaced
         if not self._complete: self._check_complete(allow_unbound)
-        if self._mortal and self._death_seen != death_epoch[0]: self._check_alive()
         self._assert_ssbo_bindings()
         if self._texture_bindings: self._assert_texture_bindings()
         if self._image_bindings: self._assert_image_bindings()
@@ -419,15 +406,15 @@ class Artifact:
         shadow, slots, wrote = self._shadow, self._shadow.slots, False
         if shadow.gen != BUFFERS.generation: slots.clear()
         try:
-            for buffer, offset, size, index, raw in records:
-                extent = size if size >= 0 else raw.size - offset
+            for buffer, offset, size, index in records:
+                extent = size if size >= 0 else buffer.size - offset
                 held = slots.get(index)
-                if held is not None and held[0] is raw and held[1] == offset \
-                        and held[2] == extent and not is_released(raw): continue
+                if held is not None and held[0] is buffer and held[1] == offset \
+                        and held[2] == extent and not is_released(buffer): continue
                 wrote = True
                 # moderngl 5.8 takes these two by keyword only
                 buffer.bind_to_storage_buffer(index, offset=offset, size=size)
-                slots[index] = raw, offset, extent
+                slots[index] = buffer, offset, extent
         finally:
             if wrote: shadow.gen = BUFFERS.bump()
 
@@ -528,14 +515,5 @@ class Artifact:
     def _check_released(self) -> None:
         for name, value in (self._ssbo_bindings | self._texture_bindings | self._image_bindings
                             | self._counter_bindings | self._ubo_bindings).items():
-            if name in self._mortal: continue
             if not any(map(is_released, value if isinstance(value, tuple) else (value,))): continue
             raise self._error(f"{self._RAN} with '{name}', which was released: bind another")
-
-    def _check_alive(self) -> None:
-        for name, handle in self._mortal.items():
-            if handle.alive: continue
-            raise TlangBindingError(
-                f"{self._KIND} '{self._name}': buffer bound to '{name}' has been freed -- bind it "
-                f"again before {self._RUNNING}", SourceLocation(module=self._name))
-        self._death_seen = death_epoch[0]

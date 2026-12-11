@@ -13,7 +13,7 @@ import struct
 import numpy as np
 import pytest
 
-from tlang import BufferPool
+from tlang import Buffer, PinnedBuffer
 from tlang.errors import TlangBindingError
 
 pytestmark = pytest.mark.gl
@@ -109,11 +109,8 @@ def test_a_buffer_source_value_is_checked_too(kernel, res):
         kernel.bind(src=res['tex'])
 
 
-def test_pool_buffers_fit_buffer_blocks_and_counters(kernel, res, gl_ctx):
-    pool = BufferPool(gl_ctx)
-    with pool.temp(4, zero=True) as out:
-        kernel.bind(**(_valid(res) | {'Out': out, 'hits': pool.alloc_pinned(4)}))
-    pool.clear()
+def test_tlangs_buffers_fit_buffer_blocks_and_counters(kernel, res, gl_ctx):
+    kernel.bind(**(_valid(res) | {'Out': Buffer(4), 'hits': PinnedBuffer(gl_ctx, 4)}))
 
 
 def test_unused_names_are_ignored_whatever_their_value(kernel, res, gl_ctx):

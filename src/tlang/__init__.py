@@ -40,8 +40,7 @@ from .runtime.graph_passes import alias
 from .runtime.pipeline import Pipeline
 from .runtime.buffer import Buffer
 from .runtime.buffer_layout import BufferLayout
-from .runtime.buffer_pool import BufferPool, BufferPoolMetrics, TempHandle, clear_buffer
-from .runtime.pinned_buffer import PinnedBuffer, PinnedBufferFallback, buffer_storage_supported
+from .runtime.pinned_buffer import PinnedBuffer, buffer_storage_supported
 from .runtime.draw_targets import screen
 from .runtime.texture import Texture
 from .runtime.printf_log import PrintfStream
@@ -82,12 +81,7 @@ __all__ = [
     "BufferLayout",
     "Texture",
     "screen",
-    "BufferPool",
-    "BufferPoolMetrics",
-    "TempHandle",
-    "clear_buffer",
     "PinnedBuffer",
-    "PinnedBufferFallback",
     "buffer_storage_supported",
     "PrintfStream",
     "ExternConst",

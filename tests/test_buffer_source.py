@@ -8,7 +8,6 @@ import struct
 import pytest
 
 from tlang.errors import TlangBindingError
-from tlang.runtime.buffer_pool import BufferPool
 
 pytestmark = pytest.mark.gl
 
@@ -41,19 +40,6 @@ def _build(gl_ctx, make_shader_dir, name, src):
     d = make_shader_dir({f'{name}.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
     return sm, sm[name]
-
-
-def test_bind_no_args_resolves_from_pool_source(gl_ctx, make_shader_dir):
-    sm, shader = _build(gl_ctx, make_shader_dir, 'src_pool', SRC)
-    kernel = shader.kernels['cs_needs_one']
-
-    pool = BufferPool(gl_ctx)
-    buf = pool.persistent_buffer('BufOne', size=4)
-
-    kernel.buffer_source = pool
-    kernel.bind()
-    kernel.dispatch(1, 1, 1)
-    assert _read_u32(buf) == 111
 
 
 def test_bind_no_args_resolves_from_plain_dict(gl_ctx, make_shader_dir):
@@ -95,37 +81,15 @@ def test_missing_block_raises_with_did_you_mean(gl_ctx, make_shader_dir):
     assert 'BufOnee' in msg
 
 
-def test_tagged_temp_freed_and_reallocated_between_frames_resolves_via_source(gl_ctx, make_shader_dir):
-    sm, shader = _build(gl_ctx, make_shader_dir, 'src_frames', SRC)
-    kernel = shader.kernels['cs_needs_one']
-
-    pool = BufferPool(gl_ctx)
-    kernel.buffer_source = pool
-
-    # "frame" 1
-    handle1 = pool.alloc_temp(4, tag='BufOne')
-    kernel.bind()
-    kernel.dispatch(1, 1, 1)
-    assert _read_u32(handle1) == 111
-    pool.free_temp(handle1)
-
-    # "frame" 2 -- a brand new handle takes the same tag; bind() must resolve the NEW one.
-    handle2 = pool.alloc_temp(4, tag='BufOne')
-    kernel.bind()
-    kernel.dispatch(1, 1, 1)
-    assert _read_u32(handle2) == 111
-    pool.free_temp(handle2)
-
-
 def test_setting_source_on_shader_manager_reaches_whole_tree(gl_ctx, make_shader_dir):
     sm, shader = _build(gl_ctx, make_shader_dir, 'src_manager', SRC)
     kernel = shader.kernels['cs_needs_one']
 
-    pool = BufferPool(gl_ctx)
-    buf = pool.persistent_buffer('BufOne', size=4)
+    buf = gl_ctx.buffer(reserve=4)
+    buffers = {'BufOne': buf}
 
-    sm.buffer_source = pool
-    assert kernel.buffer_source is pool
+    sm.buffer_source = buffers
+    assert kernel.buffer_source is buffers
 
     kernel.bind()
     kernel.dispatch(1, 1, 1)

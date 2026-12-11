@@ -69,8 +69,7 @@ kernel until it is replaced, whatever other kernels bind.
   kernels declare differently, which one dict can't serve.
 - Don't use binding numbers: they change. `kernel.bound` has what is bound, by name.
 
-`shaders.buffer_source = pool` gives every kernel a `BufferPool`, or a dict, to find the buffers it isn't
-given. It looks again each time the kernel runs.
+`shaders.buffer_source = buffers` gives every kernel a dict to find the buffers it isn't given. It looks again each time the kernel runs.
 
 tlang doesn't see what raw GL binds. Call `tlang.invalidate_bindings()` after it.
 
@@ -250,37 +249,12 @@ shaders.stdout.dropped         # how many were lost
 - Repeated lines are shown once with a count, and `stream()` shows at most 200 a second. See its
   `dedup` and `rate_limit`.
 
-## BufferPool
-
-Reuses scratch buffers.
-
-```python
-from tlang import BufferPool
-
-pool = BufferPool(ctx)
-
-with pool.temp(size, zero=True) as scratch:   # given back at the end
-    kernel.dispatch(groups, Scratch=scratch)
-
-with pool.frame():                            # everything allocated inside is given back
-    a, b = pool.alloc_temp(1024), pool.alloc_temp(4096)
-
-kept = pool.persistent_buffer('globals', size=256)   # by name, and never reused
-```
-
-- **A temp buffer holds what its last user left**, unless it is given `zero=True`.
-  `BufferPool(ctx, debug_poison=True)` fills them with `0xCD` to catch that.
-- Using one after it is freed raises, and so does freeing it twice.
-- `alloc_temp(size, tag='Name')` and persistent buffers are in the pool by name (`pool['Name']`), where
-  `buffer_source` finds them.
-- `pool.metrics()` says how much it holds. `pool.trim()` releases what is idle, and `pool.clear()` all of it.
-
-### Pinned buffers
+## Pinned buffers
 
 Memory that the CPU and GPU share, so reading or writing it needs no copy.
 
 ```python
-buf = pool.alloc_pinned(size, tag='Particles')
+buf = tlang.PinnedBuffer(ctx, size)
 kernel.dispatch(groups, Particles=buf)
 buf.fence()              # after the GL work that uses it
 data = buf.read()        # waits for that work
@@ -288,8 +262,8 @@ data = buf.read()        # waits for that work
 
 - `read()` and `write()` wait for the last `fence()`. With `sync=False` they don't, and neither does
   `buf.mapping`, the memory itself: the GPU may be using it.
-- It can't be resized, and is never reused. Free it with `pool.free_pinned(buf)`.
-- Without `GL_ARB_buffer_storage` (GL 4.4) it is an ordinary buffer, and `buf.is_pinned` is `False`.
+- It can't be resized. `buf.release()` frees it.
+- It needs GL 4.4, or `GL_ARB_buffer_storage`: `tlang.buffer_storage_supported(ctx)` tells.
 
 ## Which tlang is running?
 

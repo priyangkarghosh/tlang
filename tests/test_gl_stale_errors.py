@@ -113,11 +113,10 @@ def test_counter_binds_survive_a_pending_error(gl_ctx, build_manager, make_shade
 
 @pytest.mark.gl
 def test_pinned_buffer_survives_a_pending_error(gl_ctx):
-    from tlang import BufferPool
+    from tlang import PinnedBuffer
 
-    pool = BufferPool(gl_ctx)
     _leave_pending_error(gl_ctx)
-    buf = pool.alloc_pinned(16)
+    buf = PinnedBuffer(gl_ctx, 16)
     _leave_pending_error(gl_ctx)
     buf.bind_to_storage_buffer(0)
     _leave_pending_error(gl_ctx)
@@ -125,7 +124,7 @@ def test_pinned_buffer_survives_a_pending_error(gl_ctx):
     _leave_pending_error(gl_ctx)
     buf.write(b'\x01' * 16)
     _leave_pending_error(gl_ctx)
-    pool.clear()
+    buf.release()
     assert gl_raw.drain_errors() == []
 
 

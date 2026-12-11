@@ -15,7 +15,6 @@ from moderngl import (
 from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError
-from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.double import Double
 from tlang.runtime.texture import Texture as TlangTexture
 
@@ -32,7 +31,7 @@ Declaration = tuple[str, str]  # its kind and GLSL type, as ('uniform', 'vec2')
 TEXTURE_TYPES = (Texture, Texture3D, TextureArray, TextureCube, TlangTexture)
 _TEXTURE_KINDS = (SAMPLER, IMAGE, TARGET)
 _GL_OBJECT_TYPES = (
-    Buffer, TempHandle, Double, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray,
+    Buffer, Double, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray,
     Program, ComputeShader, Query, Scope,
 )
 
@@ -107,7 +106,7 @@ def declarations(
 
 
 def _is_buffer(value: Any) -> bool:
-    return isinstance(value, (Buffer, TempHandle)) or hasattr(type(value), 'bind_to_storage_buffer')
+    return isinstance(value, Buffer) or hasattr(type(value), 'bind_to_storage_buffer')
 
 
 def _is_gl_object(value: Any) -> bool:

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from moderngl import Buffer, Context
 
 from tlang.errors import TlangError
-from tlang.runtime.binding_shadow import death_epoch, forget_buffer
+from tlang.runtime.binding_shadow import forget_buffer
 from tlang.runtime.pinned_buffer import PinnedBuffer, PinnedBufferFallback, create_pinned_buffer
 
 logger = logging.getLogger(__name__)
@@ -67,7 +67,6 @@ class TempHandle:
     def _kill(self) -> Buffer:
         if not self._alive: raise TlangError("Buffer handle already freed (double free)")
         self._alive = False
-        death_epoch[0] += 1
         return self._buffer
 
     @property

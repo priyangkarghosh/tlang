@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - `bind_ssbo`, `bind_texture`, `bind_image`, `bind_ubo`, `bind_counter`, `bind_atomic_counter`, `set_uniform`, their
   plurals, and uniforms set and read with `kernel['name']`. `bind()` takes everything.
+- `BufferPool`, `TempHandle` and `clear_buffer()`. Use `Buffer`, and `PinnedBuffer` for memory the CPU and GPU share.
 - `get_shader`, `get_kernel`, `get_pipeline`, `get_program` and `get_source`.
 - `declared_blocks`, `Shader.programs`, `Shader.buffer_source`, `dispatch_timed`, `elems_per_thread`, and
   `bump_*_table_generation`, whose place `invalidate_bindings()` takes.
@@ -115,8 +116,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `shaders.stdout`: `drain()`, `dropped` and `clear()` wait for the GPU, so `drain()` gives every line of the dispatches
   before it. `printf("100%%")` prints one percent sign, `drain()` and `stream()` don't give a line twice, and `stop()`
   says how many lines the rate limit withheld.
-- `BufferPool`: `alloc_temp()` with a tag already in use doesn't lose a buffer, `free_temp()` leaves another pool's
-  handle alone, and `clear()` works inside `frame()`.
 - `PinnedBuffer.write()` takes any array, such as a numpy one.
 
 ## [1.3.26]

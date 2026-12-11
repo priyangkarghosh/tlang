@@ -147,7 +147,7 @@ def test_binding_one_uniform_block_does_not_vouch_for_the_other(gl_ctx, shader, 
 
 def test_a_buffer_that_fails_to_bind_fails_again(gl_ctx, shader):
     kernel = shader.kernels['cs_pair']
-    pinned = tlang.BufferPool(gl_ctx).alloc_pinned(4, tag='out')
+    pinned = tlang.PinnedBuffer(gl_ctx, 4)
     kernel.bind(pair=(1.0, 2.0), Out=(pinned, 0, 4))
     pinned.release()
     for _ in range(2):
@@ -166,17 +166,8 @@ def test_a_failed_bind_does_not_leave_its_textures_to_others(gl_ctx, shader, out
     assert value(out) == pytest.approx(3.0)
 
 
-def test_a_freed_uniform_block_is_caught(gl_ctx, shader, out):
-    kernel, pool = shader.kernels['cs_first'], tlang.BufferPool(gl_ctx)
-    handle = pool.alloc_temp(16)
-    kernel.dispatch(First=handle, Out=out)
-    pool.free_temp(handle)
-    with pytest.raises(TlangError, match="bound to 'First' has been freed"): kernel.dispatch()
-
-
 def test_indirect_dispatch_from_a_pinned_buffer(gl_ctx, shader, out):
-    pool = tlang.BufferPool(gl_ctx)
-    pinned = pool.alloc_pinned(12, tag='args')
+    pinned = tlang.PinnedBuffer(gl_ctx, 12)
     pinned.write(struct.pack('3I', 1, 1, 1))
     shader.kernels['cs_pair'].dispatch_indirect(pinned, pair=(1.0, 2.0), Out=out)
     assert value(out) == 3.0

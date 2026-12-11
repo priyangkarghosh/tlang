@@ -398,31 +398,6 @@ tlang can't see through a `glTextureView`. If passes write a texture and read a 
 once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
 blocks can't be in a graph. Dispatch those in `graph.call()`.
 
-## Transient buffers
-
-`BufferPool` recycles scratch GPU buffers:
-
-```python
-from tlang import BufferPool
-
-pool = BufferPool(ctx)
-
-with pool.temp(size_bytes, zero=True) as scratch:
-    kernel.dispatch(groups, Scratch=scratch)
-
-with pool.frame():                  # everything allocated inside is reclaimed at exit
-    a = pool.alloc_temp(1024)
-    b = pool.alloc_temp(4096)
-
-globals_buf = pool.persistent_buffer('globals', size=256)   # named, never recycled
-
-print(pool.metrics())   # bytes pooled/checked out, high-water mark, hit/miss counts
-pool.trim()             # release idle capacity
-```
-
-A recycled buffer holds what it did before, unless `zero=True`. `BufferPool(ctx, debug_poison=True)` fills it with
-`0xCD`, to find a shader that relies on zeros. Using a buffer after it is freed raises `TlangError`.
-
 ## Errors and debugging
 
 Every exception derives from `TlangError` and carries a `module:line` location:

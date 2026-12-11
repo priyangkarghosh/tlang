@@ -212,8 +212,7 @@ first asked for.
 - `graph.py`: `Graph`, a frame's passes laid out once. `graph_passes.py` has the passes and what they
   read and write, and `graph_ops.py` the GL calls it replays.
 - `texture.py`, `buffer.py` and `draw_targets.py`: `Texture`, `Buffer`, and what pipelines draw to.
-- `buffer_pool.py`: `BufferPool`, which recycles buffers in power-of-two size classes, with scope
-  guards and use-after-free detection.
+- `pinned_buffer.py`: `PinnedBuffer`, memory that the CPU and GPU share. Uploads and late reads use it.
 
 `bind()` sets uniforms, and keeps the rest for the next dispatch or draw to bind.
 

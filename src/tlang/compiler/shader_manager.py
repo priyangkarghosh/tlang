@@ -259,7 +259,7 @@ class ShaderManager(ShaderGroup):
 
     @property
     def buffer_source(self) -> Mapping[str, Buffer] | None:
-        """Where the kernels and pipelines find the buffers they aren't given, such as a `BufferPool`."""
+        """Where the kernels and pipelines find the buffers they aren't given."""
         return self._buffer_source
 
     @buffer_source.setter

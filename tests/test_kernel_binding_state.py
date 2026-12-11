@@ -172,23 +172,6 @@ def test_generation_counter_skips_redundant_rebind_but_not_after_another_kernel_
     assert writes() == 3  # kernel_one must NOT skip -- the table moved since its last assert
 
 
-def test_freed_temp_handle_raises_at_dispatch_instead_of_silently_running(gl_ctx, make_shader_dir):
-    from tlang.runtime.buffer_pool import BufferPool
-
-    shader = _build(gl_ctx, make_shader_dir, 'freed', XWIRE_SRC)
-    kernel = shader.kernels['cs_one']
-
-    pool = BufferPool(gl_ctx)
-    handle = pool.alloc_temp(4)
-    kernel.bind(BufOne=handle)
-    kernel.dispatch(1, 1, 1)  # fine while alive
-    assert _read_u32(handle) == 111
-
-    pool.free_temp(handle)  # buffer_pool may now hand the same GL buffer to someone else
-    with pytest.raises(TlangBindingError, match='BufOne'):
-        kernel.dispatch(1, 1, 1)
-
-
 def test_dispatch_indirect_reasserts(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'idt', XWIRE_SRC)
     kernel_one = shader.kernels['cs_one']

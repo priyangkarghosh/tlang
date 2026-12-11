@@ -283,10 +283,6 @@ class Graph:
                 raise mismatch_error(k._KIND, k.name, name, declared, value)
             read, value = read_and_written(value)
             first, *rest = value if isinstance(value, tuple) else (value,)
-            if hasattr(first, 'alive'):
-                raise TlangBindingError(
-                    f"'{k.name}': a graph can't hold the temp buffer given as '{name}', "
-                    f"which will be another's by the next launch", SourceLocation(module=k.name))
             if kind == BUFFER:
                 offset, size = (*rest, *(0, -1)[len(rest):])
                 if offset or size != -1: k._check_range(name, first, offset, size)

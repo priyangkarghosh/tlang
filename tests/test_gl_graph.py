@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from OpenGL import GL
 
-from tlang import BufferPool, Double, Graph, ShaderManager, alias
+from tlang import Double, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
 from tlang.runtime.graph import _swapped_in
 from tlang.runtime.graph_ops import gl_function
@@ -600,13 +600,6 @@ void say() { printf("amount %d", amount); }
     gl_ctx.finish()
     said = '\n'.join(map(str, sm.stdout.drain()))
     assert 'amount 3' in said and 'amount 4' in said
-
-
-def test_a_graph_refuses_a_temp_buffer(gl_ctx, k, buf):
-    with BufferPool(gl_ctx).temp(4 * N) as temp:
-        g = Graph(gl_ctx)
-        g.dispatch_for(k.mix3, N, src=buf(), dst=temp, amount=1)
-        with pytest.raises(TlangBindingError, match="'dst'"): g.launch()
 
 
 def test_a_graph_refuses_an_atomic_counter(gl_ctx, make_shader_dir, build_manager, buf):

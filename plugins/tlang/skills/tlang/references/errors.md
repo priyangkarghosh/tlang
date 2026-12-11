@@ -56,7 +56,6 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `Kernel 'cs_go' dispatched with nothing bound for: B, gain` | bind them, or give `gain` a default in the GLSL |
 | `atomic counter 'hits' unbound` | `kernel.bind(hits=buffer)` |
 | `bind() got Buffer for 'gain', which this artifact declares as a uniform (float)` | two shaders use one name for different things: rename one |
-| `buffer bound to 'A' has been freed` | a pool's temp buffer is over: bind another |
 | `no texture format 'rgb8'` | GLSL's names: `rgba8`, `rg16f`, `r32ui` |
 | `a pipeline draws to Textures or the screen` | `to=` a `tlang.Texture`, not moderngl's |
 | `the graph's Doubles were swapped or filled since they were added` | `graph.swap(double)`, and don't swap it yourself |

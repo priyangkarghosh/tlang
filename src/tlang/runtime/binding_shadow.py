@@ -37,15 +37,12 @@ class BindingShadow:
     __slots__ = ('slots', 'gen')
 
     def __init__(self) -> None:
-        # binding index -> (raw buffer, offset, size)
+        # binding index -> (buffer, offset, size)
         self.slots: dict[int, tuple[Any, int, int]] = {}
         self.gen: int = -1
 
 
 _shadows: dict[int, BindingShadow] = {}
-
-# moves when a TempHandle is freed, so kernels that hold some check them again
-death_epoch = [0]
 
 
 def shadow_for(ctx: Any) -> BindingShadow:
@@ -54,11 +51,11 @@ def shadow_for(ctx: Any) -> BindingShadow:
     return shadow
 
 
-def forget_buffer(raw: Any) -> None:
+def forget_buffer(buffer: Any) -> None:
     """Forgets a buffer that tlang is about to release."""
     dropped = False
     for shadow in _shadows.values():
-        stale = [i for i, entry in shadow.slots.items() if entry[0] is raw]
+        stale = [i for i, entry in shadow.slots.items() if entry[0] is buffer]
         for i in stale: del shadow.slots[i]
         dropped = dropped or bool(stale)
     if dropped: BUFFERS.bump()
