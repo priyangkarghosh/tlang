@@ -125,14 +125,9 @@ Includes resolve **transitively and topologically**. If `a` includes `b` and `b`
 includes `c`, then `a` sees `c`'s exports *and* `c`'s `[extend(...)]` extensions.
 Circular includes raise `TlangDependencyError`.
 
-There is also `[link(fn)]`, which inlines a specific helper's body into the stage that
-names it — useful for a helper you want in one entry point without exporting it
-module-wide. A function may be both `[export]`ed and `[link]`ed; it is still emitted
-exactly once.
-
-Several `[link]`s may be listed in any order: linked helpers are emitted callees-first
-(source order breaks ties). `[link]` is not transitive -- a linked helper that calls another
-module-scope helper needs that one linked too (or `[export]`ed), and the build error names it.
+Within a file, entry points call private functions freely: each gets the ones it needs, in
+whatever order they are written. An exported function can only call other exported ones. A private
+function named like one of GLSL's own, such as `mix`, replaces it and gives a warning.
 
 ## Programs and kernels
 

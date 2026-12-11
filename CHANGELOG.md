@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - tlang needs Python 3.13.
 - `bitarray` is no longer a dependency.
+- Entry points get the private functions they call, so `[link(...)]` is no longer needed. One named
+  like a GLSL function gives a warning.
 
 ### Added
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
@@ -164,10 +166,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FRAMEBUFFER` barrier bits when the artifact uses an image uniform, the way a used atomic
   counter adds `ATOMIC_COUNTER_BARRIER_BIT`. Image-writing dispatches no longer need an
   explicit `barrier_bits=0x28`; an explicit value still wins.
-- `[link(...)]` helpers are emitted in dependency order (callees first, source order breaking
-  ties) instead of the order the attributes were written in. `[link]` stays non-transitive: a
-  linked helper calling an unlinked one is the "never emitted" diagnostic, which now names the
-  linked helper making the call.
 - `ShaderManager` isolates every build stage per module, not only compile/link: an error while
   a module is parsed, a missing/circular include, a missing `{{ CONSTANT }}`, and (under
   `strict=True`) a cross-module interface conflict or duplicate declaration fail only that

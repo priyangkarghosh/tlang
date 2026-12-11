@@ -14,8 +14,8 @@ from tlang.compiler.build_cache import link_step
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.struct_blocks import expand_struct_buffers
-from tlang.compiler.dead_code import CALL_SITE_PATTERN, find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque
-from tlang.compiler.glsl_scan import mask
+from tlang.compiler.call_graph import CallGraph
+from tlang.compiler.dead_code import find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque
 from tlang.errors import SourceLocation, TlangAttributeError, TlangBindingError, TlangCompileError, TlangError, TlangLinkError
 logger = logging.getLogger(__name__)
 
@@ -308,71 +308,18 @@ class Shader:
         return self._sources[name]
 
     @staticmethod
-    def _in_shared_module(f: FunctionDef) -> bool:
-        """Whether the module's text has it already, so that it isn't linked as well."""
-        return f.stage is None and f.exported
-
-    @staticmethod
-    def _dependency_order(links: list[FunctionDef]) -> list[FunctionDef]:
-        """`links` with each function after those it calls, which GLSL needs."""
-        if len(links) < 2: return list(links)
-        by_name = {f.name: f for f in links}
-        callees: dict[int, set[str]] = {}
-        for f in links:
-            called = {m.group(1) for m in CALL_SITE_PATTERN.finditer(mask(Shader.build_map(f.line_body)))}
-            callees[id(f)] = (called & by_name.keys()) - {f.name}
-
-        pending = sorted(links, key=lambda f: f.line_start)
-        emitted: set[str] = set()
-        ordered: list[FunctionDef] = []
-        while pending:
-            ready = next((f for f in pending if callees[id(f)] <= emitted), pending[0])
-            pending.remove(ready)
-            ordered.append(ready)
-            emitted.add(ready.name)
-        return ordered
-
-    @staticmethod
     def _func_header_regex(ret_type: str, name: str) -> re.Pattern:
         ret = r'\s+'.join([re.escape(w) for w in ret_type.split()])
         return re.compile(rf'\b{ret}\s+{re.escape(name)}\s*\(', re.MULTILINE)
 
     def _raise_missing_export(
-        self, func: FunctionDef, missing: set[str], process: ShaderProcessor, dep_plain_funcs: dict[str, str],
-        links: list[FunctionDef] | tuple[FunctionDef, ...] = (),
+        self, func: FunctionDef, missing: set[str], calls: CallGraph, dep_plain_funcs: dict[str, str],
     ) -> None:
-        """Raises if a name in `missing` is a function that was never exported or linked."""
-        same_file = {f.name: f for f in process.funcs.items if f.stage is None}
-
-        def linked_caller(name: str) -> FunctionDef | None:
-            # the linked function that calls `name`, if the entry point doesn't
-            pattern = re.compile(rf'\b{re.escape(name)}\s*\(')
-            if pattern.search(mask(Shader.build_map(func.line_body))): return None
-            return next((f for f in links if pattern.search(mask(Shader.build_map(f.line_body)))), None)
-
+        """Raises if a name in `missing` is a function that needs an [export()]."""
         for name in sorted(missing):
-            if (helper := same_file.get(name)) is not None and (via := linked_caller(name)) is not None:
-                # [link] doesn't link what the function calls
+            if (helper := calls.helper(name)) is not None:
                 raise TlangAttributeError(
-                    f"'{via.name}' (linked into '{func.name}') calls '{name}', a module-scope function "
-                    f"defined in '{self._name}' but never emitted into this translation unit. [link(...)] "
-                    f"emits only the helpers it names, not the helpers they call. Fix: add "
-                    f"[link('{name}')] on '{func.name}', or [export()] to '{name}'.",
-                    SourceLocation(self._name, helper.line_start),
-                )
-
-            if helper is not None:
-                note = ''
-                if helper.links:
-                    # the [link] may be on the wrong function
-                    note = (
-                        f" Note: '{name}' itself carries a [link(...)] -- if that was meant to pull "
-                        f"'{name}' into '{func.name}', [link(...)] belongs on '{func.name}', not on '{name}'."
-                    )
-                raise TlangAttributeError(
-                    f"'{func.name}' calls '{name}', a module-scope function defined in '{self._name}' "
-                    f"but never emitted into this translation unit.{note} Fix: add [export()] to "
-                    f"'{name}', or [link('{name}')] on '{func.name}'.",
+                    f"'{name}' is called from outside a function. Add [export()] to '{name}'.",
                     SourceLocation(self._name, helper.line_start),
                 )
 
@@ -380,10 +327,8 @@ class Shader:
             if name in GLSL_FUNCTIONS: continue
             if (owner := dep_plain_funcs.get(name)) is not None:
                 raise TlangAttributeError(
-                    f"'{func.name}' calls '{name}', a module-scope function defined in included "
-                    f"module '{owner}' but never exported, so it was never emitted into this "
-                    f"translation unit. [link(...)] can't reach across modules -- fix: add "
-                    f"[export()] to '{name}' in '{owner}'.",
+                    f"'{func.name}' calls '{name}', which the included module '{owner}' doesn't "
+                    f"export. Add [export()] to '{name}' in '{owner}'.",
                     SourceLocation(self._name, func.line_start),
                 )
 
@@ -411,6 +356,7 @@ class Shader:
         module, module_prints = rewrite_printf_calls(module, self._name, self._printf_table)
         ext_lines = [f"#extension {ext}" for ext in sorted(process.ext)]
         if module_prints: module = printf_module() + module  # stripped where nothing calls it
+        calls = CallGraph(self._name, process.funcs.items, module)
         base = '\n'.join(['#line 1 "VCTX_EXTENSION_LIST"', *ext_lines, module]) + '\n'
 
         def stage_source(func: FunctionDef) -> str:
@@ -420,8 +366,7 @@ class Shader:
             src += f'#line 1 "FUNC_CONFIG({func.name})"\n' + '\n'.join(func.config) + '\n'
 
             # `line_body`, as `body` still has its attributes
-            links = Shader._dependency_order([f for f in func.links if not Shader._in_shared_module(f)])
-            body_text = ''.join(Shader.build_map(f.line_body) for f in links)
+            body_text = ''.join(Shader.build_map(f.line_body) for f in calls.linked(func))
             body_text += pattern.sub('void main(', Shader.build_map(func.line_body), count=1)
 
             # above the body, as GLSL wants a function before its calls
@@ -439,7 +384,7 @@ class Shader:
 
             # before the calls are removed with the functions that make them
             if (missing := find_missing_export_calls(src)):
-                self._raise_missing_export(func, missing, process, dep_plain_funcs, links)
+                self._raise_missing_export(func, missing, calls, dep_plain_funcs)
 
             # before the blocks, as functions that go may use some
             src = remove_dead_functions(src)

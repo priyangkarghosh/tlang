@@ -541,9 +541,7 @@ SPECS: list[AttrSpec] = [
     AttrSpec(
         name='link', scope=Scope.GLOBAL, params=(Param('name', str, positional=0),),
         handler=AttributeHandlers.link,
-        summary="Inlines another function's body immediately before this one's, in its stage source. "
-                "Several [link]s are emitted callees-first, whatever order they are written in; "
-                "not transitive (a linked helper's own callees need linking too).",
+        summary="Gives an entry point a function. Not needed for any that it calls.",
         example="[link('helper')]",
     ),
     AttrSpec(

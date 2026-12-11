@@ -179,12 +179,8 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   Python integer, so a Python-side redeclaration of the block size can silently drift
   from the shader's. `dispatch(groups)` (raw group counts) is still there as the explicit
   form.
-- **A module-scope helper needs `[export()]`** (module-wide) or `[link('name')]` on the
-  entry point (that one kernel). This is deliberate — it's what keeps artifacts small.
-  Calling a helper that has neither is now a tlang error naming the helper and the
-  attribute it needs, not a raw GLSL "undefined variable". Several `[link]`s may be listed
-  in any order (callees are emitted first), but `[link]` is not transitive: a linked
-  helper's own callees need a `[link]` (or `[export()]`) too.
+- **A helper needs `[export()]` only if other files, exported functions or module-scope code call
+  it.** Entry points get the private functions they call by themselves, so don't write `[link]`.
 - **`[glsl(...)]` text is raw GLSL**, never parsed as attribute arguments, so
   `layout(rgba16f, binding=0) uniform writeonly image2D img;` is fine inside it, and the
   explicit binding is honoured.

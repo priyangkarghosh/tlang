@@ -65,10 +65,8 @@ elsewhere. Arguments are coerced to the declared type, and values outside
   and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
   conflict-check against the stage's generated layout, so you cannot silently
   emit two contradictory qualifiers.
-- `[link('a'), link('b')]` order does not matter: linked helpers are emitted
-  callees-first (source order breaks ties). `[link]` is not transitive -- a linked
-  helper that calls another module-scope helper needs that one linked (or
-  `[export]`ed) too, and the build error says which.
+- `[link('a')]` is never needed for a function that is called: entry points get the
+  private functions they call, and those that these call.
 """,
 }
 

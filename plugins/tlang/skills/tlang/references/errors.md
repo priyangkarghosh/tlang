@@ -435,35 +435,22 @@ unavailable -- the fallback buffer has no real `.mapping` to read without a GL c
 printf log has no real mapping (GL_ARB_buffer_storage fallback) -- poll with use_mapping=False
 ```
 
-## Missing `[export()]` / misattached `[link]`
+## Missing `[export()]`
 
-A module-scope helper is emitted into an entry point's translation unit only if it is
-`[export()]`ed (module-wide) or named by `[link('helper')]` **on the entry point**. A
-helper with neither is emitted nowhere, and calling it used to fail as a raw driver
-`error C1503: undefined variable "boundaryFriction"` at a generated-GLSL line number.
-tlang now names it:
+Entry points get the private functions they call by themselves. A function needs `[export()]` if
+anything else calls it:
 
 ```
-demo:3: 'cs_go' calls 'helper', a module-scope function defined in 'demo' but never emitted into this translation unit. Fix: add [export()] to 'helper', or [link('helper')] on 'cs_go'.
+demo:3: 'shade' is exported and calls 'helper', which isn't. Add [export()] to 'helper'.
+demo:3: 'cs_go' calls 'helper', which is inside an #if. Add [export()] to 'helper'.
+demo:3: 'helper' is called from outside a function. Add [export()] to 'helper'.
+demo:4: 'cs_go' calls 'scale', which the included module 'lib' doesn't export. Add [export()] to 'scale' in 'lib'.
 ```
 
-Across modules, `[link]` cannot help — only `[export()]` can:
-```
-demo:4: 'cs_go' calls 'scale', a module-scope function defined in included module 'lib' but never exported, so it was never emitted into this translation unit. [link(...)] can't reach across modules -- fix: add [export()] to 'scale' in 'lib'.
-```
+A private function named like one of GLSL's own is used in its place, with a warning:
 
-**`[link]` is not transitive.** It emits exactly the helpers it names (callees first,
-whatever order they are listed in), not the helpers *they* call — the artifact gets only
-what you asked for. A linked helper calling an unlinked one names the helper making the call:
 ```
-demo:1: 'extendRay' (linked into 'cs_go') calls 'getVolume', a module-scope function defined in 'demo' but never emitted into this translation unit. [link(...)] emits only the helpers it names, not the helpers they call. Fix: add [link('getVolume')] on 'cs_go', or [export()] to 'getVolume'.
-```
-
-**`[link]` decorates the caller and names the helper.** Attached the other way round it
-is silently inert — the helper has no stage, so nothing ever visits its link. tlang
-detects that shape and says so:
-```
-demo:4: 'cs_go' calls 'helper', a module-scope function defined in 'demo' but never emitted into this translation unit. Note: 'helper' itself carries a [link(...)] -- if that was meant to pull 'helper' into 'cs_go', [link(...)] belongs on 'cs_go', not on 'helper'. Fix: add [export()] to 'helper', or [link('helper')] on 'cs_go'.
+demo:3: 'mix' is used instead of GLSL's own function of that name. Rename it, or add [export()] if that is meant.
 ```
 
 ## Extension groups — what `[extend(...)]` actually enables

@@ -1,11 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_missing_export_diagnostic.py
-# @description   GL-marked regression tests for T15: a module-scope helper
-#                that reachable code calls but that was never emitted into
-#                the translation unit (missing [export()]/[link(...)],
-#                same file or an [include]d one) must raise a tlang error
-#                naming the helper, the caller, and the fix -- never a raw
-#                driver "undefined variable" at a generated line number.
+# @description   A call to a function that needs an [export()] is an error that names it.
 # -------------------------------------------------------------
 
 import pytest
@@ -15,37 +10,18 @@ from tlang.errors import TlangAttributeError, TlangError
 pytestmark = pytest.mark.gl
 
 
+# the call is in every kernel's source, before the function would be
 SAME_FILE_SRC = """\
 float boundaryFriction(float v) {
     return v * 0.5;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
-void cs_dynamics() {
-    float f = boundaryFriction(1.0);
-}
-"""
-
-# T10 shape: [link(...)] attached to the helper instead of the caller. This
-# does not pull `boundaryFriction` into `cs_dynamics` (that would require
-# `[link('boundaryFriction')]` on `cs_dynamics` itself) -- it just gives the
-# helper an (unhelpful) link of its own, so the symptom is identical to the
-# plain missing-export case above.
-BACKWARDS_LINK_SRC = """\
-float other() {
-    return 1.0;
-}
-
-[link('other')]
-float boundaryFriction(float v) {
-    return v * 0.5;
-}
+float friction = boundaryFriction(1.0);
 
 [shader('compute')]
 [numthreads(1, 1, 1)]
 void cs_dynamics() {
-    float f = boundaryFriction(1.0);
+    float f = friction;
 }
 """
 
@@ -86,33 +62,12 @@ void cs_main() {
 """
 
 
-def test_same_file_missing_export_raises_naming_helper_and_fix(gl_ctx, make_shader_dir):
+def test_a_call_outside_a_function_needs_an_export(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'dynamics.tlang': SAME_FILE_SRC})
-    with pytest.raises(TlangAttributeError) as exc_info:
+    with pytest.raises(TlangAttributeError, match=r"dynamics:1: .*Add \[export\(\)\] to 'boundaryFriction'"):
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-
-    msg = str(exc_info.value)
-    assert 'boundaryFriction' in msg
-    assert 'cs_dynamics' in msg
-    assert '[export' in msg
-
-
-def test_backwards_link_on_helper_also_raises_and_mentions_link(gl_ctx, make_shader_dir):
-    """T10: [link(...)] on the helper instead of the caller leaves the helper
-    unemitted too -- same symptom, and the message should point out the
-    backwards attachment since it's cheap to detect."""
-    from tlang import ShaderManager
-
-    d = make_shader_dir({'dynamics.tlang': BACKWARDS_LINK_SRC})
-    with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-
-    msg = str(exc_info.value)
-    assert 'boundaryFriction' in msg
-    assert 'cs_dynamics' in msg
-    assert '[link' in msg
 
 
 def test_exported_helper_does_not_raise(gl_ctx, make_shader_dir):

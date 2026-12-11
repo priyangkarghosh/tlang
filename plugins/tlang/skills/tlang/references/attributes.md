@@ -33,7 +33,7 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 | `line_strip` | global | geom | — | — | Geometry output primitive: line_strip. | `[line_strip]` |
 | `lines` | global | geom | — | — | Geometry input primitive: lines. | `[lines]` |
 | `lines_adjacency` | global | geom | — | lines_adj | Geometry input primitive: lines_adjacency. | `[lines_adjacency]` |
-| `link` | global | any | name: str | — | Inlines another function's body immediately before this one's, in its stage source. Several [link]s are emitted callees-first, whatever order they are written in; not transitive (a linked helper's own callees need linking too). | `[link('helper')]` |
+| `link` | global | any | name: str | — | Gives an entry point a function. Not needed for any that it calls. | `[link('helper')]` |
 | `loop` | function-body | any | — | — | Requests an explicit loop. | `[loop]` |
 | `max_verts` | global | geom | value: int | — | Geometry max output vertices. | `[max_verts(6)]` |
 | `noopt` | function-body | any | — | — | Disables compiler optimization. | `[noopt]` |
@@ -74,7 +74,5 @@ elsewhere. Arguments are coerced to the declared type, and values outside
   and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
   conflict-check against the stage's generated layout, so you cannot silently
   emit two contradictory qualifiers.
-- `[link('a'), link('b')]` order does not matter: linked helpers are emitted
-  callees-first (source order breaks ties). `[link]` is not transitive -- a linked
-  helper that calls another module-scope helper needs that one linked (or
-  `[export]`ed) too, and the build error says which.
+- `[link('a')]` is never needed for a function that is called: entry points get the
+  private functions they call, and those that these call.
