@@ -19,6 +19,24 @@ from tlang.compiler.shader_processor import ShaderProcessor
 _DELIMITERS = ('{%', '{{', '{#')
 _NEWLINES = re.compile(r'(\r\n|\r|\n)')   # as jinja2.lexer.newline_re
 
+_LINE_DIRECTIVE = re.compile(r'#line (\d+) "')
+
+
+def _template_line(error: UndefinedError) -> int | None:
+    """The line of the template that raised `error`."""
+    trace = error.__traceback__
+    while trace is not None and trace.tb_frame.f_code.co_filename != '<template>': trace = trace.tb_next
+    return trace.tb_lineno if trace is not None else None
+
+
+def _source_line(text: str, line: int | None) -> int | None:
+    """The .tlang line behind line `line` of a module's text."""
+    if line is None: return None
+    for back, above in enumerate(reversed(text.split('\n')[:line])):
+        if (m := _LINE_DIRECTIVE.match(above)): return int(m.group(1)) + back - 1
+    return line
+
+
 class DependencyManager:
     def __init__(self, constants) -> None:
         self.modules: dict[str, str] = {}
@@ -26,6 +44,7 @@ class DependencyManager:
         self.constants = constants
         self._env: Environment | None = None
         self._resolved: dict[str, list[str]] = {}  # memoized resolve_dependencies() results, keyed by module name
+        self._rendered: dict[str, tuple[str, str]] = {}  # module -> its text, and that rendered
         self._templates: dict[str, Template] = {}  # compiled render() snippets, keyed by their text
 
     def register(self, sp: ShaderProcessor) -> None:
@@ -34,15 +53,8 @@ class DependencyManager:
         self.modules[sp.name] = Shader.build_map(sp.module)
         self.dps_graph[sp.name] = sp.dps.copy()
 
-    def build_all(self):
-        return {
-            sp: self._build(sp)
-            for sp in self.modules.keys()
-        }
-
     def build(self, name: str) -> str:
-        """One module's rendered text: its [include] closure, then its own module text.
-        `build_all` for a single module, so a caller can isolate one module's failure."""
+        """One module's rendered text: its [include] closure, then its own module text."""
         return self._build(name)
 
     def resolve_dependencies(self, name: str) -> list[str]:
@@ -106,14 +118,19 @@ class DependencyManager:
             return tmpl.render(**self.constants)
         except TemplateSyntaxError as e:
             raise TlangDependencyError(
-                f"Template syntax error while rendering '{module}': {e.message}", SourceLocation(module, line or e.lineno)
+                f"Template syntax error while rendering '{module}': {e.message}",
+                SourceLocation(module, line or _source_line(text, e.lineno)),
             ) from e
         except UndefinedError as e:
             raise TlangDependencyError(
-                f"Undefined template constant in '{module}': {e.message}", SourceLocation(module, line)
+                f"Undefined template constant in '{module}': {e.message}",
+                SourceLocation(module, line or _source_line(text, _template_line(e))),
             ) from e
 
     def _build(self, name: str) -> str:
-        deps = self.resolve_dependencies(name)
-        includes = [f"{{% include '{dep}' %}}" for dep in deps if dep != name]
-        return self.render('\n'.join(includes + [self.modules[name]]), name)
+        return '\n'.join(self._render_module(dep) for dep in self.resolve_dependencies(name))
+
+    def _render_module(self, name: str) -> str:
+        text = self.modules[name]
+        if self._rendered.get(name, ('', ''))[0] != text: self._rendered[name] = text, self.render(text, name)
+        return self._rendered.get(name, ('', ''))[1]

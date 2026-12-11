@@ -22,7 +22,7 @@ from moderngl import Buffer, Context
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.errors import (
     SourceLocation, TlangAttributeError, TlangBindingError, TlangBuildError, TlangCompileError,
-    TlangDependencyError, TlangLinkError,
+    TlangDependencyError, TlangError, TlangLinkError,
 )
 from tlang.frontend.function_manager import param_type_signature
 from tlang.frontend.interface_registry import InterfaceDecl, InterfaceTable, extern_literal
@@ -262,6 +262,23 @@ class ShaderManager:
                 queue.append(dep)
         return None
 
+    def _drop_blocked(self, dm: DependencyManager, processors: dict[str, ShaderProcessor]) -> None:
+        """Drops the modules that failed, and fails those that include one or whose includes can't be resolved."""
+        failed = set(self._failures)
+        for name in list(processors):
+            if name not in failed:
+                try:
+                    if (bad := self._failed_include(dm, name, failed)) is not None:
+                        self._blocked.add(name)
+                        raise TlangDependencyError(
+                            f"[include({bad})] failed to build, so '{name}' cannot either (see '{bad}' for the cause)",
+                            SourceLocation(module=name),
+                        )
+                    dm.resolve_dependencies(name)
+                except TlangDependencyError as e:
+                    self._fail_module(name, e, 'resolving its includes')
+            if name in self._failures: del processors[name]
+
     def _build_tree(
         self, ctx: Context, version: str, sources: list[tuple[str, Path, str]], constants: dict,
         keep_sources: bool, debug: bool,
@@ -283,21 +300,7 @@ class ShaderManager:
             processors[name] = process
             dm.register(process)
 
-        # Drop modules whose [include] closure has a failed, missing or circular module before
-        # anything below walks the dependency graph.
-        processing_failed = set(self._failures)
-        for name in list(processors):
-            try:
-                if (bad := self._failed_include(dm, name, processing_failed)) is not None:
-                    self._blocked.add(name)
-                    raise TlangDependencyError(
-                        f"[include({bad})] failed to build, so '{name}' cannot either (see '{bad}' for the cause)",
-                        SourceLocation(module=name),
-                    )
-                dm.resolve_dependencies(name)
-            except TlangDependencyError as e:
-                self._fail_module(name, e, 'resolving its includes')
-                del processors[name]
+        self._drop_blocked(dm, processors)
 
         # Resolve [uses(...)] before the {{ CONSTANT }} pass so emitted array suffixes are
         # substituted too. A same-name/different-signature conflict is caught here, while both
@@ -322,7 +325,7 @@ class ShaderManager:
                 process.resolve_interfaces(merged)
             except Exception as e:
                 self._fail_module(name, e, 'resolving its interfaces')
-                del processors[name]
+        self._drop_blocked(dm, processors)
 
         # Same-named top-level functions/consts/raw buffer-uniform blocks across a module's
         # merged include closure -- a plain GLSL redefinition, not an interface conflict --
@@ -332,12 +335,12 @@ class ShaderManager:
         for name, problems in _check_duplicate_declarations(processors, dm).items():
             if self._strict:
                 self._fail_module(name, TlangAttributeError('\n'.join(problems)), 'checking its include closure')
-                del processors[name]
                 continue
             for line in problems:
                 if line in warned: continue
                 warned.add(line)
                 logger.warning("%s (continuing: strict=False)", line)
+        self._drop_blocked(dm, processors)
 
         # `dm.build()` only renders module-scope text; function bodies were already popped
         # out into `FunctionDef.line_body`/`.config` and never see that substitution, so patch
@@ -350,19 +353,22 @@ class ShaderManager:
                     func.config = [dm.render(cfg, process.name, line=func.line_start) for cfg in func.config]
             except Exception as e:
                 self._fail_module(name, e, 'substituting constants')
-                del processors[name]
 
         # `commons` is rendered GLSL text; each `Shader` runs its own DCE-then-allocate binding
         # pass per artifact. `usage`/`pref_rank` stay global: a project-wide popularity ranking
         # of block names, used by every Shader as a tie-break so a shared block (e.g. `Globals`)
         # gets the same binding across every kernel/program that uses it.
         commons: dict[str, str] = {}
-        for name in list(processors):
+        for name in processors:
+            if name in self._failures: continue
             try:
                 commons[name] = dm.build(name)
             except Exception as e:
-                self._fail_module(name, e, 'substituting constants')
-                del processors[name]
+                # the module at fault may be one it includes
+                at_fault = e.location.module if isinstance(e, TlangError) and e.location else name
+                if at_fault not in self._failures: self._fail_module(at_fault, e, 'substituting constants')
+        self._drop_blocked(dm, processors)
+        commons = {name: text for name, text in commons.items() if name in processors}
         usage = BindingRegistry.compute_usage(commons)
         pref_rank = BindingRegistry.preference_rank(usage)
 
@@ -496,8 +502,6 @@ class ShaderManager:
             decl.resolved = False
             process.src_map[decl.line].data = '\n'
         dm.modules[name] = Shader.build_map(process.module)
-
-        return variants
 
         return variants
 
