@@ -406,12 +406,7 @@ class Shader:
         if module_prints: module = printf_module() + module  # stripped where nothing calls it
         base = '\n'.join(['#line 1 "VCTX_EXTENSION_LIST"', *ext_lines, module]) + '\n'
 
-        # first every stage's source, without what it doesn't use
-        stage_of: dict[str, ShaderStage] = {}
-        dced: dict[str, str] = {}
-        for func in process.funcs.items:
-            if func.stage is None: continue
-
+        def stage_source(func: FunctionDef) -> str:
             pattern = Shader._func_header_regex(func.return_type, func.name)
 
             src = f'#version {self._version}\n' + base
@@ -442,22 +437,31 @@ class Shader:
             # before the blocks, as functions that go may use some
             src = remove_dead_functions(src)
             src = remove_dead_blocks(src)
-            src = remove_dead_opaque(src)
+            return remove_dead_opaque(src)
+
+        # first every stage's source, without what it doesn't use
+        stage_of: dict[str, ShaderStage] = {}
+        dced: dict[str, str] = {}
+        for func in process.funcs.items:
+            if func.stage is None: continue
 
             stage_of[func.name] = func.stage
-            dced[func.name] = src
             self._declared_entries.add(func.name)
             self._entry_lines[func.name] = func.line_start
-
-            # replaced by one with bindings
-            self._sources[func.name] = src
+            try:
+                # replaced by one with bindings
+                dced[func.name] = self._sources[func.name] = stage_source(func)
+            except TlangError as e:
+                if self._strict: raise
+                logger.error("'%s' failed to build: %s", func.name, e)
+                self._failures.append(e)
 
         # the stages whose source is kept
         failed_entries: set[str] = set()
 
         # then the kernels
         for name, stage in stage_of.items():
-            if stage != ShaderStage.COMP: continue
+            if stage != ShaderStage.COMP or name not in dced: continue
             logger.info("-> Compiling kernel: %s", name)
 
             def plan_kernel(name: str = name) -> KernelPlan:
@@ -478,6 +482,9 @@ class Shader:
 
         # then the programs, all stages of one at once, so that they share bindings
         for prog_name, pdef in process.programs.items():
+            if broken := [fn.name for fn in pdef.stages.values() if fn.name not in dced]:
+                logger.error("Program '%s' can't be linked without '%s'", prog_name, broken[0])
+                continue
             logger.info("-> Linking program: %s", prog_name)
 
             def plan_program(prog_name: str = prog_name, pdef=pdef) -> ProgramPlan:
@@ -507,7 +514,7 @@ class Shader:
             progs = entry_programs.get(name)
             return progs is None or any(p in self._programs for p in progs)
 
-        self._ok = all(_entry_ok(name, stage) for name, stage in stage_of.items())
+        self._ok = not self._failures and all(_entry_ok(name, stage) for name, stage in stage_of.items())
 
         if not self._keep_sources:
             for name in list(self._sources):

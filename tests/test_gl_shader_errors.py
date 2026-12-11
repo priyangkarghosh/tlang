@@ -79,3 +79,27 @@ def test_compile_error_strict_false_logs_and_continues(gl_ctx, make_shader_dir):
 def test_a_compute_shader_with_no_size_is_named(build_manager, make_shader_dir):
     with pytest.raises(TlangAttributeError, match=r"m:2: compute shader 'k' has no \[numthreads"):
         build_manager(make_shader_dir({'m.tlang': "[shader('compute')]\nvoid k() {}\n"}))
+
+
+def test_a_stage_that_tlang_rejects_fails_alone(gl_ctx, make_shader_dir):
+    from tlang import ShaderManager
+
+    d = make_shader_dir({'demo.tlang': """[program('bad', vertex='vs', fragment='fs_bad')]
+[program('good', vertex='vs', fragment='fs_good')]
+[shader('compute')] [numthreads(1, 1, 1)]
+void cs_bad() { printf("%d"); }
+[shader('compute')] [numthreads(1, 1, 1)]
+void cs_good() {}
+[shader('vertex')]
+void vs() { gl_Position = vec4(0); }
+[shader('fragment')]
+void fs_bad() { printf("%d"); }
+[shader('fragment')]
+void fs_good() { gl_FragDepth = 0.5; }
+"""})
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
+    assert [str(e).split()[0] for e in sm.failures['demo']] == ['demo:4:', 'demo:10:']
+    shader = sm.get_shader('demo', allow_failed=True)
+    assert not shader.ok and list(shader.kernels) == ['cs_good'] and list(shader.pipelines) == ['good']
+    with pytest.raises(TlangAttributeError, match='demo:4:'):
+        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
