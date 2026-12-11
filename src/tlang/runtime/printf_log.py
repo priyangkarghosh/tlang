@@ -535,6 +535,7 @@ class PrintfStream:
                         suppressed = 0
                     sink(line)
                 self._stop_event.wait(poll_interval)
+            if suppressed: sink(f'... {suppressed} line(s) suppressed by rate limit ...')
 
         self._thread = threading.Thread(target=_run, name='tlang-printf-stream', daemon=True)
         self._thread.start()

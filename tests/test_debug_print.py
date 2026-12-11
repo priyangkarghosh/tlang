@@ -700,6 +700,10 @@ void cs_flood() {
     assert 0 < len(collected) < n
     assert all(isinstance(line, str) for line in collected)
 
+    # what it withheld is counted, though no line came after
+    counted = [int(m.group(1)) for line in collected if (m := re.match(r'\.\.\. (\d+) line', line))]
+    assert sum(counted) + len(collected) - len(counted) == n - sm.stdout.dropped
+
 
 # ---------------------------------------------------------------------------
 # Regression: mixed-type calls at every arity, including past arity 3 -- this is exactly
