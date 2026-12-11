@@ -31,7 +31,10 @@ void cs_pair() { result[0] = pair.x + pair.y; }
 void cs_tex() { result[0] = texelFetch(tex, ivec2(0), 0).r * 255.0; }
 
 [shader('compute'), numthreads(1, 1, 1)]
-void cs_many() { result[0] = (texelFetch(many[0], ivec2(0), 0).r + texelFetch(many[1], ivec2(0), 0).r) * 255.0; }
+void cs_many() {
+    float both = texelFetch(many[0], ivec2(0), 0).r + texelFetch(many[1], ivec2(0), 0).r;
+    result[0] = both * 255.0;
+}
 
 [shader('compute'), numthreads(1, 1, 1)]
 void cs_first() { result[0] = first; }
@@ -144,11 +147,32 @@ def test_binding_one_uniform_block_does_not_vouch_for_the_other(gl_ctx, shader, 
 
 
 def test_a_buffer_that_fails_to_bind_fails_again(gl_ctx, shader):
-    kernel, pinned = shader.get_kernel('cs_pair'), tlang.BufferPool(gl_ctx).alloc_pinned(4, tag='out')
+    kernel = shader.get_kernel('cs_pair')
+    pinned = tlang.BufferPool(gl_ctx).alloc_pinned(4, tag='out')
     kernel.bind(pair=(1.0, 2.0), Out=(pinned, 0, 4))
     pinned.release()
     for _ in range(2):
         with pytest.raises(TlangError, match='pinned buffer after release'): kernel.dispatch()
+
+
+def test_a_failed_bind_does_not_leave_its_textures_to_others(gl_ctx, shader, out):
+    one, many = shader.get_kernel('cs_tex'), shader.get_kernel('cs_many')
+    assert one.texture_units['tex'] == many.texture_units['many'][0]
+    one.dispatch(tex=texture(gl_ctx, 3), Out=out)
+    textures = texture(gl_ctx, 9), texture(gl_ctx, 9)
+    many.bind(many=textures, Out=out)
+    textures[1].release()
+    with pytest.raises(AttributeError): many.dispatch()
+    one.dispatch()
+    assert value(out) == pytest.approx(3.0)
+
+
+def test_a_freed_uniform_block_is_caught(gl_ctx, shader, out):
+    kernel, pool = shader.get_kernel('cs_first'), tlang.BufferPool(gl_ctx)
+    handle = pool.alloc_temp(16)
+    kernel.dispatch(First=handle, Out=out)
+    pool.free_temp(handle)
+    with pytest.raises(TlangError, match="bound to 'First' has been freed"): kernel.dispatch()
 
 
 def test_indirect_dispatch_from_a_pinned_buffer(gl_ctx, shader, out):

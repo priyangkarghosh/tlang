@@ -401,6 +401,7 @@ class Artifact:
         current = self._bound_ubo_generation in (-1, UNIFORM_BLOCKS.generation)
         buffer.bind_to_uniform_block(index, offset=offset, size=size)
         self._ubo_bindings[block_name] = buffer, offset, size, index
+        self._note_mortal('uniform block', block_name, buffer)
         generation = UNIFORM_BLOCKS.bump()
         if current: self._bound_ubo_generation = generation
 
@@ -488,9 +489,10 @@ class Artifact:
         if self._mortal_opaque: self._check_alive('texture')
 
         if self._bound_texture_generation != TEXTURES.generation:
+            # bumps first, in case binding fails halfway
+            if self._texture_bindings: TEXTURES.bump()
             for name, texture in self._texture_bindings.items():
                 use_texture(texture, self._texture_units[name])
-            if self._texture_bindings: TEXTURES.bump()
             self._bound_texture_generation = TEXTURES.generation
 
     def _assert_image_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
@@ -499,8 +501,8 @@ class Artifact:
         if self._mortal_opaque: self._check_alive('image')
 
         if self._bound_image_generation != IMAGES.generation:
-            for name in self._image_bindings: self._write_image(name)
             if self._image_bindings: IMAGES.bump()
+            for name in self._image_bindings: self._write_image(name)
             self._bound_image_generation = IMAGES.generation
 
     def _write_image(self, name: str) -> None:
@@ -523,8 +525,8 @@ class Artifact:
                     f'has atomic counters sharing binding {binding} that were bound to different '
                     f'buffers/offsets -- bind every counter that shares one binding to the same '
                     f'buffer and the same range offset')
-        for binding, place in writes.items(): self._write_counter(binding, *place)
         if writes: COUNTERS.bump()
+        for binding, place in writes.items(): self._write_counter(binding, *place)
         self._bound_counter_generation = COUNTERS.generation
 
     def _check_counters(self, allow_unbound: frozenset[str] | set[str]) -> None:
@@ -547,10 +549,13 @@ class Artifact:
                     max(ends))
 
     def _assert_ubo_bindings(self) -> None:
+        if self._mortal_opaque: self._check_alive('uniform block')
         if self._bound_ubo_generation == UNIFORM_BLOCKS.generation: return
+
+        generation = UNIFORM_BLOCKS.bump()
         for buffer, offset, size, index in self._ubo_bindings.values():
             buffer.bind_to_uniform_block(index, offset=offset, size=size)
-        self._bound_ubo_generation = UNIFORM_BLOCKS.bump()
+        self._bound_ubo_generation = generation
 
     def _check_bound(
         self, what: str, needed: Iterable[str], bound: Mapping[str, Any],

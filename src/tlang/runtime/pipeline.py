@@ -47,8 +47,8 @@ class Pipeline(Artifact):
         super().bind_texture(name, texture)
         if self._bound_texture_generation == TEXTURES.generation: return
 
-        use_texture(texture, self._texture_units[name])
         generation = TEXTURES.bump()
+        use_texture(texture, self._texture_units[name])
         self._bound_texture_generation = generation if current else -1
 
     def bind_image(
