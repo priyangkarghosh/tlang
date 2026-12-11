@@ -6,11 +6,10 @@
 
 import pytest
 
-from tlang.compiler.shader import Shader
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.errors import TlangSyntaxError
 from tlang.frontend.function_manager import FunctionManager
-from tlang.shader_source_line import ShaderSourceLine
+from tlang.shader_source_line import ShaderSourceLine, source_text
 
 
 def _extract(src: str):
@@ -121,9 +120,9 @@ def test_two_functions_may_share_a_line(src, first, second):
 
 def test_what_follows_a_function_on_its_line_is_the_modules():
     module = ShaderProcessor('t', 'float a() { return 1.; } uniform float x;\n').module
-    assert 'uniform float x;' in Shader.build_map(module) and 'float a' not in Shader.build_map(module)
+    assert 'uniform float x;' in source_text(module) and 'float a' not in source_text(module)
 
-    exported = Shader.build_map(ShaderProcessor('t', '[export] float a() { return 1.; } uniform float x;\n').module)
+    exported = source_text(ShaderProcessor('t', '[export] float a() { return 1.; } uniform float x;\n').module)
     assert exported.index('float a') < exported.index('uniform float x;')
 
 
