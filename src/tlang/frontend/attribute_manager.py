@@ -20,7 +20,7 @@ from tlang.shader_utils import mask_comments_and_strings, mask_directives
 
 
 _BLOCK_OPEN = re.compile(r'\s*\[')
-_LINE_START = re.compile(r'[ \t]*\[')
+_LINE_START = re.compile(r'[^\S\n]*\[')
 _LINE_MIDDLE = re.compile(r';[ \t]*\[')
 _PROTOTYPE = re.compile(r'\s*[A-Za-z_]\w*(?:\s+(?!layout\b)\w+)+\s*\(')
 # possessive, as a parenthesis that never closes would take exponential time
@@ -140,7 +140,10 @@ class AttributeManager:
 
         # one in a comment or a macro isn't an attribute
         lines = [src_map[index].data for index in sorted(src_map)]
-        masked = mask_directives(mask_comments_and_strings(''.join(lines)))
+        masked = mask_directives(mask_comments_and_strings(''.join(lines) + '\n;', mask_strings=False))
+        if masked[-1] != ';':
+            opens = max(index for index in src_map if '/*' in src_map[index].data)
+            diagnostics.fail("a '/*' here never ends", SourceLocation(shader_name, opens), TlangSyntaxError)
         starts = list(accumulate(map(len, lines), initial=0))
         for index, start, end in zip(sorted(src_map), starts, starts[1:]):
             if _LINE_MIDDLE.search(masked, start, end):

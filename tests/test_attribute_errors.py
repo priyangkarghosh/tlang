@@ -37,6 +37,8 @@ def kernels(source: str) -> list[str]:
     ("[extern] int X = 1; [extern] int Y = 2;\n", 'at the start of a line'),
     ("#version 460\n", 'tlang writes the #version, so remove it'),
     ('# include "math.glsl"\n', r'write \[include\(module\)\]'),
+    ("/* the kernel\n[compute]\n" + KERNEL, r"^m:2: a '/\*' here never ends"),
+    ('#define X "\n[compute]\n', 'no function follows it'),
     ("[include]\n", r'\[include\] takes names, as in \[include\(math\)\]'),
     ("[include()]\n", r'\[include\] takes names'),
     ("[include(module=math)]\n", r'\[include\] takes names'),
@@ -68,6 +70,7 @@ def test_brackets_in_comments_and_nested_ones_are_fine(source):
     '#define X \\\n[unknown]\n[compute]\n',
     '/* a */ [compute] /* b */\n',
     '[compute (8, 8)]\n',
+    '\f[compute]\n',
 ])
 def test_an_attribute_is_one_whatever_comes_before_it_but_not_in_a_comment_or_a_macro(source):
     process = ShaderProcessor('m', source + KERNEL)
