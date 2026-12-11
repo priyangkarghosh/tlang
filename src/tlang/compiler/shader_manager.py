@@ -2,7 +2,7 @@
 # @file          shader_manager.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-04
-# @description   Main entry point: compiles all shaders in a directory and gives access to them.
+# @description   ShaderManager: builds the modules of a folder and gives access to them.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -43,29 +43,9 @@ def _lookup(table: InterfaceTable, name: str) -> InterfaceDecl | None:
 def _check_duplicate_declarations(
     processors: dict[str, ShaderProcessor], dm: DependencyManager,
 ) -> dict[str, list[str]]:
-    """Same-named top-level declarations -- plain exported functions, `const`s, raw
-    `buffer`/`uniform` blocks -- collide the instant two included modules' text lands in
-    the same translation unit; the driver reports that as a redefinition at a
-    generated-GLSL line number, not in tlang's own terms. This runs over each module's
-    MERGED include closure, before any of that text is rendered or handed to a driver.
+    """The errors of each module that has something declared twice among its includes.
 
-    Only a plain (no [shader(...)] stage) *exported* function can actually appear in a
-    dependent's merged module text (see `ShaderProcessor._create_module` / T15) -- a
-    non-exported helper never leaves its own file, so it can't collide with anything
-    outside it. A `const`/raw block, by contrast, is always part of that shared text.
-
-    GLSL overloading (same name, different parameter types) is legal and used for real
-    (utils.tlang's three `hash` overloads) -- see `param_type_signature`'s own docstring
-    for why an unreadable signature is skipped rather than guessed at.
-
-    `dm.resolve_dependencies` already dedupes a module's transitive closure with a
-    visited set, so a diamond include graph lists each shared dependency once; nothing
-    here needs to guard against comparing a module's declarations against themselves.
-
-    Collects every duplicate across the whole tree and returns them per module -- module name
-    -> the collisions in ITS include closure (modules with none are absent) -- so the caller can
-    fail exactly the modules that cannot build and keep building the rest. One collision never
-    hides another, consistent with `ShaderProcessor._process_global_attrs`.
+    The driver would report a redefinition, in the generated GLSL.
     """
     by_module: dict[str, list[str]] = {}
 
@@ -89,7 +69,7 @@ def _check_duplicate_declarations(
 
             for fn in process.funcs.items:
                 if fn.stage is not None or not fn.exported or fn.conditional: continue
-                if (sig := param_type_signature(fn.params)) is None: continue  # unreadable -- stay quiet
+                if (sig := param_type_signature(fn.params)) is None: continue  # unreadable
                 key = (fn.name, sig)
                 loc = SourceLocation(dep, fn.line_start)
                 if (prev := funcs_seen.get(key)) is not None:
@@ -119,30 +99,10 @@ class ShaderManager:
         keep_sources: bool = False, debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
         cache: bool | None = None, cache_dir: str | os.PathLike | None = None,
     ) -> None:
-        # strict: forwarded to every built `Shader`. True raises TlangCompileError/TlangLinkError
-        # on a failed compile/link; False logs and continues, leaving that kernel/program missing.
-        # keep_sources: forwarded to every built `Shader`. False (default) drops a successfully
-        # compiled/linked entry point's generated GLSL once its artifact exists; a failed entry
-        # point's source is always kept. True keeps every entry point's source, always.
-        # debug: turns on `printf(...)` inside shader code (see references/runtime.md). False
-        # (default) is completely inert: every `printf(...)` overload compiles to an empty body
-        # with no backing buffer anywhere in the tree -- the driver eliminates it for free. True
-        # allocates ONE pinned `PrintfLog` ring buffer (sized for `debug_log_capacity` records,
-        # shared by every kernel/pipeline this manager builds) and gives a real body to
-        # `printf(...)` in whichever artifacts actually call it. `self.stdout` is the shader's
-        # stdout either way -- `None` when `debug=False`.
-        #
-        # `[extern(precompile=[...])]` needs no flag here at all: everything it builds happens
-        # eagerly, inside this constructor, for every declared value -- see the per-module loop
-        # below. Nothing about it is deferred, so nothing about it is retained once this
-        # constructor returns; a module declaring no `precompile=[...]` axis costs exactly what
-        # it always did.
         self._ctx = ctx
         self._version = version
         self._strict = strict
-        # Always built, regardless of `debug` -- every printf(...) call site is scanned and its
-        # specifier/argument count validated at build time even in a release build; only the
-        # GPU-side ring buffer (`_printf_log` below) is debug-only.
+        # without debug too, as it checks each call's arguments
         self._printf_table = PrintfTable()
         self._printf_log: PrintfLog | None = PrintfLog(ctx, self._printf_table, debug_log_capacity) if debug else None
         self._stdout: PrintfStream | None = PrintfStream(self._printf_log) if self._printf_log is not None else None
@@ -151,10 +111,7 @@ class ShaderManager:
 
         t0 = time.perf_counter()
 
-        # `dir` is one folder or several. A module's name is its path relative to its own folder,
-        # and one name in two folders raises. A relative folder resolves against the immediate
-        # caller's file (sys._getframe(1), cheaper than inspect.stack()). Pass absolute folders
-        # if constructing ShaderManager indirectly.
+        # a relative folder is relative to the file of the immediate caller
         caller = Path(sys._getframe(1).f_code.co_filename).resolve().parent
         roots = [dir] if isinstance(dir, (str, os.PathLike)) else list(dir)
 
@@ -184,13 +141,10 @@ class ShaderManager:
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}
-        # Modules that failed only because an [include] of theirs failed (see the strict raise).
+        # the modules that failed only because one they include did
         self._blocked: set[str] = set()
 
-        # cache: None defers to the TLANG_CACHE environment variable (on unless '0'/'false'/
-        # 'off'/'no'); cache_dir: None defers to TLANG_CACHE_DIR, then the per-user default
-        # (see `build_cache.default_cache_dir`). A hit skips the whole front end but still links
-        # fresh GL objects, so no two managers ever share a program or its uniform state.
+        # a hit still links its own programs, as managers mustn't share uniforms
         self.cache_status = 'off'
         store: BuildCache | None = None
         key = ''
@@ -228,10 +182,10 @@ class ShaderManager:
 
         if self._strict and self._failures:
             named = [(name, err) for name, errs in self._failures.items() for err in errs]
-            # Dependents of a failed module add no information: one real cause is re-raised as is.
+            # a module that only includes a failed one adds nothing
             causes = [(name, err) for name, err in named if name not in self._blocked]
             if len(causes) == 1:
-                raise causes[0][1]  # sole failure: preserve its exact type/attributes
+                raise causes[0][1]  # keeps its type
 
             lines = '\n'.join(f'{name}: {err}' for name, err in named)
             raise TlangBuildError(
@@ -245,20 +199,16 @@ class ShaderManager:
             len(self._shaders), t1 - t0
         )
 
-        # buffer source shared by every Shader (and, transitively, every kernel/pipeline) in the
-        # tree -- see the `source` property.
         self._buffer_source: Mapping[str, Buffer] | None = None
 
     def _fail_module(self, name: str, err: Exception, stage: str) -> None:
-        """Record that module `name` cannot build. Logged here; raised (once, for the whole
-        tree) by the constructor under strict=True, kept in `failures` under strict=False."""
+        """Records that a module can't be built. The constructor raises it if `strict`."""
         logger.error("Shader module '%s' failed while %s: %s", name, stage, err)
         self._failures.setdefault(name, []).append(err)
 
     @staticmethod
     def _failed_include(dm: DependencyManager, name: str, failed: set[str]) -> str | None:
-        """The first module in `name`'s [include] closure (breadth-first, sorted for
-        determinism) that is in `failed`, or `None`."""
+        """The nearest failed module that `name` includes, or None."""
         seen, queue = {name}, [name]
         while queue:
             node = queue.pop(0)
@@ -270,7 +220,7 @@ class ShaderManager:
         return None
 
     def _drop_blocked(self, dm: DependencyManager, processors: dict[str, ShaderProcessor]) -> None:
-        """Drops the modules that failed, and fails those that include one or whose includes can't be resolved."""
+        """Drops the modules that failed, and those with an include that failed or isn't there."""
         failed = set(self._failures)
         for name in list(processors):
             if name not in failed:
@@ -290,16 +240,13 @@ class ShaderManager:
         self, ctx: Context, version: str, sources: list[tuple[str, Path, str]], constants: dict,
         keep_sources: bool, debug: bool,
     ) -> None:
-        # Every stage below is per module: a failing module is recorded in `self._failures` and
-        # dropped from `processors`; the rest carry on. The constructor raises (strict=True).
+        # a module that fails leaves the rest to build
         dm = DependencyManager(constants)
         processors: dict[str, ShaderProcessor] = {}
         for name, fp, text in sources:
             try:
                 process = ShaderProcessor(name, text, strict=self._strict)
-                # Must run before `dm.register` below: that call snapshots this module's text
-                # for the {{ CONSTANT }}/[include] pass, so an [extern] constant has to already
-                # be resolved to its final `const ...;` line by then, or the snapshot never sees it.
+                # before dm.register, which copies the text
                 process.resolve_externs(constants)
             except Exception as e:
                 self._fail_module(name, e, 'processing its source')
@@ -309,9 +256,7 @@ class ShaderManager:
 
         self._drop_blocked(dm, processors)
 
-        # Resolve [uses(...)] before the {{ CONSTANT }} pass so emitted array suffixes are
-        # substituted too. A same-name/different-signature conflict is caught here, while both
-        # declarations are still visible.
+        # before the constants are filled in, as the sizes of an interface's arrays may be some
         for name, process in list(processors.items()):
             iface_problems: list[str] = []
             merged = InterfaceTable()
@@ -334,10 +279,6 @@ class ShaderManager:
                 self._fail_module(name, e, 'resolving its interfaces')
         self._drop_blocked(dm, processors)
 
-        # Same-named top-level functions/consts/raw buffer-uniform blocks across a module's
-        # merged include closure -- a plain GLSL redefinition, not an interface conflict --
-        # also has to be caught before this text is rendered or handed to a driver. Under
-        # strict=False they are warned about (once each) and left for the driver.
         warned: set[str] = set()
         for name, problems in _check_duplicate_declarations(processors, dm).items():
             if self._strict:
@@ -349,9 +290,7 @@ class ShaderManager:
                 logger.warning("%s (continuing: strict=False)", line)
         self._drop_blocked(dm, processors)
 
-        # `dm.build()` only renders module-scope text; function bodies were already popped
-        # out into `FunctionDef.line_body`/`.config` and never see that substitution, so patch
-        # them here directly before any `Shader` is built.
+        # dm.build leaves out the functions' bodies
         for name, process in list(processors.items()):
             try:
                 for func in process.funcs.items:
@@ -361,10 +300,7 @@ class ShaderManager:
             except Exception as e:
                 self._fail_module(name, e, 'substituting constants')
 
-        # `commons` is rendered GLSL text; each `Shader` runs its own DCE-then-allocate binding
-        # pass per artifact. `usage`/`pref_rank` stay global: a project-wide popularity ranking
-        # of block names, used by every Shader as a tie-break so a shared block (e.g. `Globals`)
-        # gets the same binding across every kernel/program that uses it.
+        # ranked over the whole tree, so that a block has the same binding in every kernel
         commons: dict[str, str] = {}
         for name in processors:
             if name in self._failures: continue
@@ -379,18 +315,11 @@ class ShaderManager:
         usage = BindingRegistry.compute_usage(commons)
         pref_rank = BindingRegistry.preference_rank(usage)
 
-        # Each module is built in isolation: one module's failure (a broken kernel, a bad link)
-        # must never prevent the rest of the tree from building, and must never be reported only
-        # as "the first thing that went wrong" -- under strict=True every module is still
-        # attempted, and every failure collected, before a single error is raised at the end.
+        # all are tried before any raises
         for name, common in commons.items():
             process = processors[name]
 
-            # Consolidate extensions from transitive dependencies too, not just direct
-            # [include(...)] targets. Also collect every module-scope function name declared
-            # anywhere in the dependency closure (module it's defined in, first one wins on a
-            # name clash) -- `Shader` uses this only to name the module in its T15 diagnostic
-            # when a call resolves to a real function that was simply never exported.
+            # the functions of all it includes, for the error about one that isn't exported
             dep_plain_funcs: dict[str, str] = {}
             for dep in dm.resolve_dependencies(name):
                 if dep == name: continue
@@ -411,7 +340,7 @@ class ShaderManager:
                     variants=variant_shaders,
                 )
             except (TlangCompileError, TlangLinkError, TlangBindingError) as e:
-                self._failures[name] = [e]  # `Shader` logged it where it happened
+                self._failures[name] = [e]  # logged where it happened
                 continue
             except Exception as e:
                 self._fail_module(name, e, 'building')
@@ -429,8 +358,7 @@ class ShaderManager:
         store.put(key, TreeRecord(shaders=shaders, printf_formats=formats, printf_callsites=callsites, log=list(log)))
 
     def _load_tree(self, ctx: Context, version: str, record: TreeRecord, keep_sources: bool, debug: bool) -> bool:
-        """Link a cached tree. True on success; False leaves partial state for the caller to
-        discard. The front end's warnings are replayed only once every artifact has linked."""
+        """Links a cached tree, and logs its warnings if all of it links. Returns whether it did."""
         self._printf_table.restore(record.printf_formats, record.printf_callsites)
 
         def make(name: str, rec: ShaderRecord, variants: dict | None = None) -> Shader:
@@ -460,25 +388,9 @@ class ShaderManager:
         debug: bool = False, printf_table: 'PrintfTable | None' = None,
         printf_log: 'PrintfLog | None' = None,
     ) -> dict[tuple[tuple[str, Any], ...], Shader]:
-        """Builds one additional, fully independent `Shader` for module `name` per COMBINATION
-        of every declared `[extern(precompile=[...])]` axis in it -- the full cross product,
-        not one axis at a time. This is required, not just simpler: a precompile-axis extern
-        has no default artifact at all (see `resolve_externs`), so a module with two axes has
-        no text where only one of them is resolved -- every axis needs a concrete value for
-        the module to compile at all. A module with exactly one axis (the common case) still
-        gets exactly `len(that axis's precompile)` variants, one combination each.
+        """The module built once for each combination of its `[extern(precompile=[...])]` values.
 
-        Each variant is keyed the same way `Shader.get_kernel`'s `**variant` kwargs are:
-        `tuple(sorted({name: value, ...}.items()))`, spanning every axis in the module. Returns
-        `{}` for a module with no precompile axis at all -- the caller then builds that module's
-        ordinary default `Shader` instead (see `Shader.__init__`: a non-empty `variants` mapping
-        means there IS no default artifact to build).
-
-        This is the entire mechanism: every value is compiled right here, at ordinary
-        `ShaderManager` build time, so nothing needs to be retained afterward for a later
-        on-demand compile -- there isn't one. `process`/`dm` are mutated to render each
-        combination's text and reset back to the (blank) unresolved placeholder before
-        returning, so nothing downstream ever sees a half-resolved module.
+        It has no other build, as each kernel needs every value.
         """
         axis_decls = [d for d in process.funcs.externs if d.precompile]
         if not axis_decls:
@@ -501,8 +413,6 @@ class ShaderManager:
                 debug=debug, printf_table=printf_table, printf_log=printf_log,
             )
 
-        # Reset every axis back to its unresolved (blank) placeholder -- this module has no
-        # default build that would otherwise see a stale const from the last combination above.
         for decl in axis_decls:
             decl.value = None
             decl.literal = ''
@@ -522,8 +432,7 @@ class ShaderManager:
         return value in self._shaders
 
     def __getattr__(self, name: str) -> Any:
-        """The modules under `name` as a `ShaderGroup`: `shaders.optics.probe_find`. The manager's own
-        attributes come first."""
+        """The modules under `name`, so that `shaders.optics.probe_find` is one."""
         if name.startswith('_'): raise AttributeError(name)
         groups = self.__dict__.setdefault('_groups', {})
         group = groups.get(name)
@@ -535,20 +444,19 @@ class ShaderManager:
 
     @property
     def failures(self) -> dict[str, list[Exception]]:
-        """Module name -> the errors it hit while building (only failed modules are keys)."""
+        """The errors of each module that failed to build."""
         return self._failures
 
     @property
     def name_conflicts(self) -> dict[str, dict[str, str]]:
-        """Resource names that artifacts of this tree use with different meanings: name ->
-        {'module:entry': 'uniform (vec2)', ...}. One `bind(**resources)` dict cannot serve
-        artifacts that disagree on a name. Empty when every shared name means the same thing."""
+        """Names that mean different things to different kernels, which no one `bind` can serve:
+
+            {'size': {'a:kernel': 'uniform (vec2)', 'b:kernel': 'uniform (float)'}}
+        """
         return self._name_conflicts
 
     def _find_name_conflicts(self) -> dict[str, dict[str, str]]:
-        """Collect, and warn once per name about, every resource name whose kind or GLSL type
-        differs between built artifacts (`resource_declarations`, so only what each linked
-        artifact keeps)."""
+        """Finds those names, and warns of each once."""
         uses: dict[str, dict[str, Declaration]] = {}
         for module, shader in sorted(self._shaders.items()):
             variants = sorted(shader._variants.items(), key=lambda kv: repr(kv[0])) or [((), shader)]
@@ -573,18 +481,14 @@ class ShaderManager:
 
     @property
     def declared_blocks(self) -> frozenset[str]:
-        """Every SSBO block name declared anywhere in the whole shader tree -- the union of
-        every built `Shader.declared_blocks`. Lets a caller validate a `BufferPool` tag (or any
-        other buffer name) against reality before it becomes an orphan nothing ever binds."""
+        """The name of every buffer that some shader of the tree has."""
         names: set[str] = set()
         for shader in self._shaders.values(): names.update(shader.declared_blocks)
         return frozenset(names)
 
     @property
     def buffer_source(self) -> Mapping[str, Buffer] | None:
-        """The buffer source shared by every `Shader` in the tree. Setting it here is the one
-        call that reaches every kernel and pipeline this manager built -- equivalent to setting
-        `.buffer_source` on each `Shader` individually."""
+        """Where every kernel and pipeline of the tree finds the buffers it isn't given."""
         return self._buffer_source
 
     @buffer_source.setter
@@ -594,23 +498,16 @@ class ShaderManager:
 
     @property
     def stdout(self) -> PrintfStream | None:
-        """The shader's stdout -- every `printf(...)` call from every kernel/pipeline this
-        manager built streams (or drains) through this ONE object, or `None` when this
-        manager was built with `debug=False` (the default):
+        """What the shaders print, or None without `debug`:
 
-            sm.stdout.stream(sink=print)   # background thread -> sink(line) per record
+            sm.stdout.stream(sink=print)  # on a background thread
             sm.stdout.stop()
-            sm.stdout.drain()              # -> formatted lines available right now
-
-        See `references/runtime.md` for the full contract (dedup, rate limiting, the ring
-        buffer's ACK'd flow control)."""
+            sm.stdout.drain()  # the lines so far
+        """
         return self._stdout
 
     def get_shader(self, name: str, *, allow_failed: bool = False) -> Shader | None:
-        """Look up a built shader by name, returning `None` if it wasn't built (unlike
-        `Shader.get_kernel`/`get_program`, which raise `KeyError`) OR if it built but didn't
-        fully compile (`strict=False`) -- `shader.ok` is False. Pass `allow_failed=True` to get
-        the `Shader` back anyway, e.g. to inspect `.failures` for diagnosis."""
+        """The shader `name`, or None if there is none. One that failed counts if `allow_failed`."""
         shader = self._shaders.get(name)
         if shader is None: return None
         if not allow_failed and not shader.ok: return None
