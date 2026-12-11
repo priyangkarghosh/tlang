@@ -4,12 +4,15 @@
 # -------------------------------------------------------------
 
 import random
+from collections import namedtuple
 
 import numpy as np
 import pytest
+from OpenGL import GL
 
 from tlang import BufferPool, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
+from tlang.runtime.graph import _gl
 
 pytestmark = pytest.mark.gl
 
@@ -40,6 +43,10 @@ void bump() { uint i = gl_GlobalInvocationID.x; dst[i] = dst[i] * 5u + uint(amou
 // a local of the buffer's name: dead code as far as the block goes, though the text mentions it
 [shader('compute'), numthreads(64, 1, 1)]
 void shadowed() { uint i = gl_GlobalInvocationID.x; uint other = i, e = 2u; other += e; dst[i] = other; }
+
+#define PUT(b, i, v) b[i] = v
+[shader('compute'), numthreads(64, 1, 1)]
+void put() { uint i = gl_GlobalInvocationID.x; PUT(dst, i, 7u); }
 
 [shader('compute'), numthreads(1, 1, 1)]
 void args_a() { args.a = uvec4(1u, 1u, 1u, 0u); }
@@ -83,6 +90,22 @@ def tex(gl_ctx):
         t = gl_ctx.texture(size, 1, dtype='u4')
         t.filter = (gl_ctx.NEAREST, gl_ctx.NEAREST) if hasattr(gl_ctx, 'NEAREST') else (0x2600, 0x2600)
         return t
+    return make
+
+
+@pytest.fixture
+def view(gl_ctx):
+    def make(first=0, levels=4):
+        # a texture, and a view of some of its levels
+        t, v = GL.GLuint(), GL.GLuint()
+        GL.glCreateTextures(GL.GL_TEXTURE_2D, 1, t)
+        GL.glTextureStorage2D(t, 4, GL.GL_R32UI, 64, 64)
+        GL.glGenTextures(1, v)
+        GL.glTextureView(v, GL.GL_TEXTURE_2D, t, GL.GL_R32UI, first, levels, 0, 1)
+        sizes = (64, 64), (64 >> first, 64 >> first)
+        t, v = (gl_ctx.external_texture(g.value, s, 1, 0, 'u4') for g, s in zip((t, v), sizes))
+        for x in (t, v): x.filter = 0x2600, 0x2600
+        return t, v
     return make
 
 
@@ -131,6 +154,59 @@ def test_launch_values_replace_the_passes(gl_ctx, k, buf):
         c.write(np.zeros(N, np.uint32).tobytes())
         g.launch(amount=amount)
         assert (held(b)[0], held(c)[0]) == (3 + amount, amount)
+
+
+@pytest.mark.parametrize('make', [list, lambda v: np.array(v, np.float32)])
+def test_bind_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_manager, buf, make):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+uniform vec2 at;
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { dst[0] = uint(at.x); }
+"""}), version='460 core')
+    b, g, at = buf(), Graph(gl_ctx), make([1.0, 0.0])
+    g.dispatch(sm.c.put, dst=b)
+    for x in (1, 5, 6):
+        at[0] = x
+        g.bind(at=at)
+        g.launch()
+        assert held(b)[0] == x
+
+    # the same again changes nothing
+    plans = g._plans
+    g.bind(at=at)
+    assert g._plans is plans
+
+
+def test_a_launch_sees_a_list_in_a_tuple_changed_in_place(gl_ctx, make_shader_dir, build_manager, buf):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+uniform vec2 at[2];
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { dst[0] = uint(at[0].x + at[1].y); }
+"""}), version='460 core')
+    b, g, at = buf(), Graph(gl_ctx), ([1.0, 0.0], [0.0, 1.0])
+    g.dispatch(sm.c.put, dst=b)
+    for x in (1, 5, 6):
+        at[0][0] = x
+        g.launch(at=at)
+        assert held(b)[0] == x + 1
+
+
+@pytest.mark.parametrize('make', [list, lambda v: np.array(v, np.float32)])
+def test_a_launch_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_manager, buf, make):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+uniform vec2 at;
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { dst[0] = uint(at.x); }
+"""}), version='460 core')
+    b, g, at = buf(), Graph(gl_ctx), make([1.0, 0.0])
+    g.dispatch(sm.c.put, dst=b)
+    for x in (1, 5, 6):
+        at[0] = x
+        g.launch(at=at)
+        assert held(b)[0] == x
 
 
 def test_a_launch_undoes_what_was_set_outside(gl_ctx, k, buf):
@@ -189,6 +265,23 @@ def test_a_sampler_array(gl_ctx, k, buf, tex, swapped):
     assert held(b)[0] == (201 if swapped else 102)
 
 
+def test_a_unit_between_a_kernels_keeps_its_texture(gl_ctx, make_shader_dir, build_manager, buf, tex):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+layout(binding = 0) uniform usampler2D a;
+layout(binding = 1) uniform usampler2D b;
+layout(binding = 3) uniform usampler2D c;
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, p, 0).x + texelFetch(c, p, 0).x; }
+"""}), version='460 core')
+    mine, g = tex(), Graph(gl_ctx)
+    g.dispatch(sm.c.put, dst=buf(), a=tex(), b=tex(), c=tex())
+    mine.use(2)
+    g.launch()
+    GL.glActiveTexture(GL.GL_TEXTURE2)
+    assert GL.glGetIntegerv(GL.GL_TEXTURE_BINDING_2D) == mine.glo
+
+
 def test_swap_takes_turns(gl_ctx, k, buf):
     a, b, g = buf(1), buf(0), Graph(gl_ctx)
     g.swap(a, b)
@@ -206,6 +299,18 @@ def test_bindings_are_this_launchs(gl_ctx, k, buf):
     g.call(lambda: seen.append(g.bindings))
     for amount in (1, 2): g.launch(amount=amount)
     assert seen == [dict(src=a, dst=b, amount=1), dict(src=b, dst=a, amount=2)]
+
+
+def test_bindings_swap_what_is_inside_a_tuple(gl_ctx, k, buf, tex):
+    a, b, s, t, g, seen = buf(1), buf(0), tex(), tex(), Graph(gl_ctx), []
+    g.bind(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
+    g.swap((a, s), (b, t))
+    g.dispatch_for(k.mix3, N)
+    g.call(lambda: seen.append(g.bindings))
+    for _ in range(2): g.launch()
+    assert seen[0] == dict(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
+    assert seen[1] == dict(src=(b, 0, 256), dst=a, maps=[t, s], amount=1)
+    assert g.current(namedtuple('Pair', 'x y')(a, s)) == (b, t)
 
 
 def test_clear_keeps_whose_turn_it_is(gl_ctx, k, buf):
@@ -233,6 +338,59 @@ def test_call_runs_in_its_place_and_may_dispatch(gl_ctx, k, buf):
     assert seen == [4, 4] and held(c)[0] == 63
 
 
+def test_a_call_that_dispatches_binds_its_own(gl_ctx, k, buf):
+    a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
+    tally = lambda: k.bump.dispatch_for(N, dst=c, amount=1)  # 1, 6, 31, 156
+    tally()
+    g.call(tally)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(tally)
+    for want in (31, 156 * 5 + 1):
+        g.launch()
+        assert (held(b)[0], held(c)[0]) == (4, want)
+
+
+def test_a_call_that_samples_binds_its_own(gl_ctx, k, buf, tex):
+    s, t, b, c, g = tex(), tex(), buf(), buf(), Graph(gl_ctx)
+    for texture, value in ((s, 3), (t, 8)): texture.write(np.full(64, value, np.uint32).tobytes())
+    look = lambda: k.sampled.dispatch_for(8, 8, _tex=s, dst=c)
+    g.call(look)
+    g.dispatch_for(k.mapped, 8, 8, maps=(t, t), dst=b)
+    g.call(look)
+    g.launch()
+    assert (held(b)[0], held(c)[0]) == (808, 3)
+
+
+@pytest.mark.parametrize('inside', [2, 7])
+@pytest.mark.parametrize('each_launch', [False, True])
+def test_a_call_and_the_graph_set_a_kernels_uniforms_apart(gl_ctx, k, buf, inside, each_launch):
+    a, b, c, d, g = buf(), buf(), buf(), buf(), Graph(gl_ctx)
+    given = [{}, {}] if each_launch else [dict(amount=1), dict(amount=2)]
+    g.dispatch_for(k.mix3, N, src=a, dst=b, **given[0])
+    g.call(lambda: k.mix3.dispatch_for(N, src=a, dst=d, amount=inside))
+    g.dispatch_for(k.mix3, N, src=a, dst=c, **given[1])
+    for _ in range(3):
+        g.launch(**(dict(amount=4) if each_launch else {}))
+        assert (held(b)[0], held(d)[0], held(c)[0]) == ((4, inside, 4) if each_launch else (1, inside, 2))
+
+
+@pytest.mark.parametrize('run', ['launch', 'profile'])
+def test_a_call_that_failed_leaves_the_uniforms_in_step(gl_ctx, k, buf, run):
+    a, b, c, d, g, fail = buf(), buf(), buf(), buf(), Graph(gl_ctx), [True]
+    g.dispatch_for(k.mix3, N, src=a, dst=d, amount=2)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(lambda: 1 / (not fail[0]))
+    g.dispatch_for(k.mix3, N, src=a, dst=c, amount=2)
+    with pytest.raises(ZeroDivisionError): getattr(g, run)()
+    assert held(b)[0] == 1
+    if run == 'launch':
+        k.mix3.dispatch_for(N, src=a, dst=d, amount=2)
+        assert held(d)[0] == 2
+    fail[0] = False
+    g.launch()
+    assert (held(d)[0], held(b)[0], held(c)[0]) == (2, 1, 2)
+
+
 def test_profile_runs_it_and_names_every_pass(gl_ctx, k, buf):
     a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
@@ -244,6 +402,19 @@ def test_launch_refuses_a_resource(gl_ctx, k, buf):
     a, b, g = buf(1), buf(), Graph(gl_ctx)
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     with pytest.raises(TlangBindingError, match="'src'"): g.launch(src=b)
+
+
+def test_a_launch_that_was_refused_is_refused_again(gl_ctx, k, buf):
+    a, b, g = buf(1), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.mix3, N, src=a, dst=buf())
+    g.launch(amount=5)
+    for _ in range(2):
+        with pytest.raises(TlangBindingError, match="'src'"): g.launch(src=b)
+    for _ in range(2):
+        with pytest.raises(TlangBindingError, match="'amount'"): g.launch()
+    g.launch(amount=6)
+    assert held(b)[0] == 9
 
 
 def test_launch_refuses_an_empty_graph(gl_ctx):
@@ -268,6 +439,15 @@ def test_binding_another_resource_takes_its_place(gl_ctx, k, buf):
     g.bind(dst=c)
     g.launch()
     assert held(c)[0] == 4
+
+
+def test_a_buffer_resized_in_place_is_bound_whole(gl_ctx, k, buf):
+    a, b, g = gl_ctx.buffer(np.full(2 * N, 1, np.uint32).tobytes()), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, 2 * N, src=a, dst=b, amount=1)
+    g.launch()
+    b.orphan(8 * N)
+    g.launch()
+    assert held(b) == [4] * 2 * N
 
 
 def test_binding_the_same_again_costs_nothing(gl_ctx, k, buf):
@@ -330,6 +510,25 @@ def test_launch_refuses_what_was_released(gl_ctx, k, buf, tex, what):
     g.launch()
     dict(buffer=a, texture=t, indirect=args, swapped=other)[what].release()
     with pytest.raises(TlangBindingError, match='released'): g.launch()
+
+
+def test_a_graph_refuses_a_size_by_name(gl_ctx, k, buf):
+    # a kernel's dispatch_indirect takes offset=
+    with pytest.raises(TlangError, match='offset'):
+        Graph(gl_ctx).dispatch_indirect(k.mix3, buf(), offset=16, src=buf(), dst=buf(), amount=1)
+
+
+def test_a_uniform_may_have_a_dispatch_arguments_name(gl_ctx, make_shader_dir, build_manager, buf):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+uniform int offset;
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { dst[0] = uint(offset); }
+"""}), version='460 core')
+    b, g = buf(), Graph(gl_ctx)
+    g.dispatch(sm.c.put, dst=b, offset=3)
+    g.launch()
+    assert held(b)[0] == 3
 
 
 @pytest.mark.parametrize('option', ['barrier', 'elems_per_thread'])
@@ -396,6 +595,28 @@ def test_passes_that_conflict_do_not(gl_ctx, k, buf, second):
     assert len(epochs(g)) == 2
 
 
+def test_a_write_through_a_macro_conflicts(gl_ctx, k, buf):
+    a, b, g = buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.put, N, dst=a)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    assert epochs(g) == [['put'], ['mix3']]
+
+
+def test_a_member_the_scan_misses_counts_as_written(gl_ctx, make_shader_dir, build_manager, buf):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+layout(std430) buffer Padded { uint head; layout(offset = 64) uint items[]; } padded;
+[buffer] uint dst[];
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { padded.items[0] = 1u; }
+[shader('compute'), numthreads(1, 1, 1)]
+void get() { dst[0] = padded.items[0]; }
+"""}), version='460 core')
+    a, g = buf(), Graph(gl_ctx)
+    g.dispatch(sm.c.put, Padded=a)
+    g.dispatch(sm.c.get, Padded=a, dst=buf())
+    assert epochs(g) == [['put'], ['get']]
+
+
 def test_members_of_a_buffer_are_apart(gl_ctx, k, buf):
     a, b, args, g = buf(), buf(), buf(), Graph(gl_ctx)
     g.dispatch(k.args_a, args=args)
@@ -421,18 +642,67 @@ def test_levels_of_a_texture_are_apart_but_sampling_takes_all(gl_ctx, k, tex):
     assert epochs(g) == [['store', 'store'], ['down']]
 
 
-def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, tex):
-    t, view, b, g = tex(), tex(), buf(), Graph(gl_ctx)
+def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, view):
+    (t, v), b, g = view(), buf(), Graph(gl_ctx)
 
     def order():
         g.clear()
         g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
-        g.dispatch_for(k.sampled, 8, 8, _tex=view, dst=b)
+        g.dispatch_for(k.sampled, 8, 8, _tex=v, dst=b)
         return len(epochs(g))
 
     assert order() == 1
-    alias(t, view)
+    alias(t, v)
     assert order() == 2
+
+
+def test_a_views_levels_are_counted_from_its_first(gl_ctx, k, view):
+    (t, v), g = view(first=2, levels=2), Graph(gl_ctx)
+    alias(t, v)
+
+    def order(level):
+        g.clear()
+        g.dispatch_for(k.store, 8, 8, _out=v, amount=1)
+        g.dispatch_for(k.store, 8, 8, _out=(t, False, True, level, 0), amount=1)
+        return len(epochs(g))
+
+    assert [order(level) for level in range(4)] == [1, 1, 2, 1]
+
+
+def test_a_texture_given_a_deleted_views_name_is_no_view(gl_ctx, k, buf, tex, view):
+    (t, v), b, g = view(), buf(), Graph(gl_ctx)
+    alias(t, v)
+    GL.glDeleteTextures([v.glo])
+    new = tex()
+    assert new.glo == v.glo
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
+    g.dispatch_for(k.sampled, 8, 8, _tex=new, dst=b)
+    assert len(epochs(g)) == 1
+
+
+@pytest.mark.parametrize('both', [False, True])
+def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, view, both):
+    (s, s_view), (t, t_view), b, g = view(), view(), buf(), Graph(gl_ctx)
+    alias(s, s_view)
+    alias(t, t_view)
+    g.swap(s, t)
+    if both: g.swap(s_view, t_view)
+    # writes s every other launch
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
+    g.dispatch_for(k.sampled, 8, 8, _tex=s_view, dst=b)
+    assert len(epochs(g)) == (1 if both else 2)
+
+
+@pytest.mark.parametrize('both', [False, True])
+def test_a_swap_that_leaves_a_framebuffer_behind(gl_ctx, k, buf, both):
+    s, t = gl_ctx.texture((8, 8), 1, dtype='u4'), gl_ctx.texture((8, 8), 1, dtype='u4')
+    b, g, fbo_s, fbo_t = buf(), Graph(gl_ctx), gl_ctx.framebuffer([s]), gl_ctx.framebuffer([t])
+    g.swap(s, t)
+    if both: g.swap(fbo_s, fbo_t)
+    # draws into s every launch, or every other
+    g.dispatch_for(k.sampled, 8, 8, _tex=t, dst=b)
+    g.call(lambda: None, reads=[], writes=[fbo_s])
+    assert len(epochs(g)) == (1 if both else 2)
 
 
 def test_a_block_whose_name_a_local_takes_is_not_used(gl_ctx, k, buf):
@@ -460,6 +730,32 @@ def test_a_call_that_says_nothing_waits_for_all_and_all_wait_for_it(gl_ctx, k, b
     g.call(lambda: None)
     g.dispatch_for(k.mix3, N, src=a, dst=c, amount=1)
     assert epochs(g) == [['mix3'], ['<lambda>'], ['mix3']]
+
+
+@pytest.mark.parametrize('depth', [False, True])
+def test_a_call_that_draws_into_a_framebuffer_writes_its_textures(gl_ctx, k, buf, depth):
+    t = gl_ctx.depth_texture((8, 8)) if depth else gl_ctx.texture((8, 8), 4)
+    fbo = gl_ctx.framebuffer([] if depth else [t], t if depth else None)
+    g = Graph(gl_ctx)
+    g.call(lambda: None, reads=[t])
+    g.call(lambda: None, reads=[], writes=[fbo])
+    assert len(epochs(g)) == 2
+
+
+def test_a_call_refuses_what_is_no_resource(gl_ctx, k, buf):
+    for given in (gl_ctx.query(), [buf()], 3):
+        with pytest.raises(TlangError, match=r'graph.call\(\)'):
+            Graph(gl_ctx).call(lambda: None, reads=[given])
+
+
+def test_a_draw_sees_the_vertices_and_uniforms_a_pass_wrote(gl_ctx, k, buf):
+    a, b, g = buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(lambda: None, reads=[b])
+    g.launch()
+    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glMemoryBarrier')]
+    reads = GL.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL.GL_ELEMENT_ARRAY_BARRIER_BIT | GL.GL_UNIFORM_BARRIER_BIT
+    assert len(bits) == 2 and all(b & reads == reads for b in bits)
 
 
 def test_the_narrow_go_first(gl_ctx, k, buf):
@@ -499,3 +795,46 @@ def test_random_graphs_do_what_dispatching_in_turn_does(gl_ctx, k, buf, seed):
             me, mine, theirs = passes[i], {passes[i][2]}, {dst}
             reads = lambda x: {x[1]} if x[0] == 'mix3' else set()
             if mine & theirs or mine & reads((name, src)) or theirs & reads(me): assert q.epoch < p.epoch
+
+
+@pytest.mark.parametrize('seed', range(12))
+def test_random_graphs_of_textures_calls_and_swaps(gl_ctx, k, buf, tex, seed):
+    rng = random.Random(seed)
+    passes = []  # kernel, what it reads, what it writes, its amount, whether a call runs it
+    for _ in range(25):
+        name = rng.choice(['mix3', 'bump', 'store', 'sampled'])
+        src, dst = rng.sample(range(4), 2)
+        passes.append((name, src, dst, rng.randrange(4), rng.random() < 0.25))
+
+    def made():
+        bufs, texs = [buf(v) for v in range(4)], [tex() for _ in range(4)]
+        for t in texs: t.write(bytes(256))
+        return bufs, texs
+
+    def given(name, src, dst, amount, bufs, texs):
+        if name == 'store': return (8, 8), dict(_out=texs[dst], amount=amount)
+        if name == 'sampled': return (8, 8), dict(_tex=texs[src], dst=bufs[dst])
+        return (N,), dict(dst=bufs[dst], amount=amount) | (dict(src=bufs[src]) if name == 'mix3' else {})
+
+    (bufs, texs), g = made(), Graph(gl_ctx)
+    g.swap(bufs[0], bufs[1])
+    g.swap(texs[0], texs[1])
+    for name, src, dst, amount, called in passes:
+        kernel, (size, args) = getattr(k, name), given(name, src, dst, amount, bufs, texs)
+        if not called:
+            g.dispatch_for(kernel, *size, **args)
+            continue
+        uses = [v for v in args.values() if not isinstance(v, int)]
+        run = lambda kernel=kernel, size=size, args=args: kernel.dispatch_for(
+            *size, **{n: g.current(v) for n, v in args.items()})
+        g.call(run, reads=uses, writes=uses)
+
+    turn_bufs, turn_texs = made()
+    for _ in range(4):
+        for name, src, dst, amount, _ in passes:
+            size, args = given(name, src, dst, amount, turn_bufs, turn_texs)
+            getattr(k, name).dispatch_for(*size, **args)
+        g.launch()
+        assert [held(g.current(b)) for b in bufs] == [held(b) for b in turn_bufs]
+        assert [g.current(t).read() for t in texs] == [t.read() for t in turn_texs]
+        turn_bufs[:2], turn_texs[:2] = turn_bufs[1::-1], turn_texs[1::-1]

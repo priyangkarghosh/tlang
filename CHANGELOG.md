@@ -93,6 +93,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A uniform value that doesn't fit raises every time, not only the first.
 - A dispatch raises again if its buffer failed to bind last time. It used to run without the buffer.
 - `dispatch_indirect()` takes a pinned buffer.
+- `shaders.stdout`: `drain()`, `dropped` and `clear()` wait for the GPU, so `drain()` gives every line of
+  the dispatches before it. `printf("100%%")` prints one percent sign, `drain()` and `stream()` don't give
+  a line twice, and `stop()` says how many lines the rate limit withheld.
+- `BufferPool`: `alloc_temp()` with a tag already in use doesn't lose a buffer, `free_temp()` leaves
+  another pool's handle alone, and `clear()` works inside `frame()`.
+- `PinnedBuffer.write()` takes any array, such as a numpy one.
 - Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
   setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
   alongside any other image wrote neither, with no GL error. tlang now sets their units with

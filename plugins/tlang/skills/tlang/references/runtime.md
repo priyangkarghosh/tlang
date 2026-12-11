@@ -206,9 +206,11 @@ in turn would: tlang finds the order, overlaps what it can and places every barr
 * Lay it out **once**. Adding a pass or binding another resource makes the next launch find the order
   again. Per-frame values go to `launch()`.
 * A kernel takes a resource from its dispatch, then `graph.bind()`, then `buffer_source`, **never from
-  earlier `kernel.bind()` calls**. A missing one raises at the next launch.
+  earlier `kernel.bind()` calls**. A missing one raises at the next launch. `buffer_source` is read only
+  when the graph changes.
 * A uniform that one pass of a kernel gives, every pass of it must give (or `bind()`/`launch()` must).
-* `graph.call(f)` without `reads` is a full barrier on both sides. The graph binds
+* `graph.call(f)` without `reads` is a full barrier on both sides. `reads` and `writes` take textures,
+  buffers, and framebuffers for what they draw into. The graph binds
   only kernels, so a draw in `f` must `pipeline.bind(**graph.bindings)`. Without it nothing raises for a
   missing uniform, and the picture is wrong.
 * `graph.swap(a, b)` exchanges two resources every other launch. Outside the graph, read
@@ -415,9 +417,9 @@ A `TempHandle` freed back to the `BufferPool` while still recorded on a kernel a
 raises at the next dispatch, instead of dispatching against a buffer the pool has since
 handed to someone else.
 
-**`Pipeline` (raster) is the exception.** Drawing happens in moderngl's `VAO.render`,
-outside tlang, so `Pipeline.bind_ssbo` binds immediately and cannot re-assert. A compute
-dispatch between a pipeline's bind and its draw can still rewire it.
+**Draw a `Pipeline` with `pipeline.render(vao)`**, which re-asserts the same way. `vao.render()` is
+moderngl's and can't: a dispatch between the pipeline's bind and that draw may rewire it. For its
+sake, a pipeline's binds also take effect immediately.
 
 ## Atomic counters
 
@@ -491,7 +493,7 @@ kernel.dispatch(n, barrier_bits=SHADER_STORAGE_BARRIER_BIT)   # explicit value a
 ```
 
 `Pipeline.bind_counter`/`bind_counters` mirror the `Kernel` API but bind immediately, exactly like
-`Pipeline.bind_ssbo`/`bind_texture` -- see "`Pipeline` (raster) is the exception" above.
+`Pipeline.bind_ssbo`/`bind_texture`.
 
 ## `printf(...)` -- a debug log callable from inside shader code
 
@@ -529,7 +531,7 @@ sm = ShaderManager(ctx, '460 core', 'shaders', debug=True)   # off by default
 ...
 kernel.dispatch(n)
 for line in sm.stdout.drain(): print(line)   # 'physics.dynamics:42  ptc 3 depth 0.5'
-if sm.stdout.dropped: print(f'{sm.stdout.dropped} printf(...) calls were dropped -- ring was full')
+if sm.stdout.dropped: print(f'{sm.stdout.dropped} printf(...) calls were dropped')
 ```
 
 Every line leads with WHERE it came from (`module:line`, resolved from the call site, not baked
@@ -603,23 +605,24 @@ before its body has landed. `memoryBarrierBuffer()` is per-invocation, not the d
 
 **Bounded ring, ACK'd.** The ring holds `debug_log_capacity` records (default 4096, set on
 `ShaderManager(...)`). A claim past capacity is dropped, not wrapped or corrupted, and counted --
-`sm.stdout.dropped` reports exactly how many. What gets dropped is always the NEWEST claim attempt;
-the earliest records that fit are the ones that survive, since silently losing those would be the
-worst version of this failure. The host acknowledges a record by writing back into the SAME buffer
-after decoding it (a plain memory write through a coherent persistent mapping -- no GL call), which
-is what lets the ring reuse that slot; see `tlang.runtime.printf_log`'s module docstring for exactly
-how (a bounded lock-free MPSC queue, not a plain atomic counter -- the plain-counter version has a
-real bug where a single overflow can permanently strand every later record, found and fixed while
-building this feature).
+`sm.stdout.dropped` reports exactly how many. What gets dropped is always the NEWEST claim attempt; the
+earliest records that fit are the ones that survive, since silently losing those would be the worst version of
+this failure. Threads that print at the same moment compete for a slot, with 64 tries each, so one dispatch
+gets only about 125 records through even when the ring has room. The host acknowledges a record by writing
+back into the SAME buffer after decoding it (a plain memory write through a coherent persistent mapping -- no
+GL call), which is what lets the ring reuse that slot; see `tlang.runtime.printf_log`'s module docstring for
+exactly how (a bounded lock-free MPSC queue, not a plain atomic counter -- the plain-counter version has a
+real bug where a single overflow can permanently strand every later record, found and fixed while building
+this feature).
 
 **Volume control.** Three things make this usable instead of a console-flooding liability:
 - **Guard by thread id** (see the top of this section) -- the intended default usage.
 - **Dedup**: `sm.stdout.drain()`/`stream()` collapse a run of CONSECUTIVE identical lines into one,
   suffixed with a repeat count (`'dbg:6  hit  (x8)'`) -- pass `dedup=False` to see every line raw.
-- **A rate limit on `stream()`'s sink** (a token bucket, `rate_limit` lines/second, default 200) so
-  a flood can never overwhelm whatever `sink` does -- excess lines are withheld and reported as one
-  summary line (`'... N line(s) suppressed by rate limit ...'`), not silently discarded data (the
-  ring's own `dropped` count is unaffected either way).
+- **A rate limit on `stream()`'s sink** (a token bucket, `rate_limit` lines/second, default 200) so a flood
+  can never overwhelm whatever `sink` does -- excess lines are withheld and reported as one summary line
+  before the next line or at `stop()` (`'... N line(s) suppressed by rate limit ...'`), not silently discarded
+  data (the ring's own `dropped` count is unaffected either way).
 
 **tlang owns the ring buffer.** You never declare, bind, size, or free it --
 `ShaderManager(debug=True)` allocates ONE pinned (persistent-mapped) buffer shared by every
@@ -631,8 +634,8 @@ machinery involved) to whichever artifacts actually declare it.
 ```python
 sm.stdout.stream(sink=print)   # background thread -> sink(line) per formatted record, until stop()
 sm.stdout.stop()               # stop it cleanly
-sm.stdout.drain()              # -> formatted lines available right now, synchronously
-sm.stdout.dropped              # records dropped so far because the ring was full
+sm.stdout.drain()              # -> every line so far. it and the next two wait for the GPU
+sm.stdout.dropped              # records lost so far: the ring was full, or too many threads printed
 sm.stdout.clear()              # reset the ring's cursors/counters
 sm.stdout.capacity             # the ring's capacity, in records
 ```

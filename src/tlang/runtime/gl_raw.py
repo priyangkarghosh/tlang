@@ -1,8 +1,7 @@
 # -------------------------------------------------------------
 # @file          gl_raw.py
-# @description   Wrappers for tlang's raw PyOpenGL calls that ignore GL errors left pending
-#                by earlier calls. PyOpenGL raises on whatever `glGetError()` holds after a
-#                call, so a stale error would otherwise be attributed to tlang's call.
+# @description   Raw PyOpenGL calls. PyOpenGL raises whatever error is pending, even one that an
+#                earlier call left: these tell it apart from the call's own.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -16,7 +15,7 @@ from OpenGL.error import GLError
 
 logger = logging.getLogger(__name__)
 
-# A context-less glGetError can keep reporting an error forever on some drivers; never spin.
+# without a context, glGetError can give an error forever
 _MAX_DRAIN = 32
 
 _ERROR_NAMES = {
@@ -25,8 +24,7 @@ _ERROR_NAMES = {
     0x0506: 'GL_INVALID_FRAMEBUFFER_OPERATION',
 }
 
-# Error codes already reported at WARNING; later sightings of the same code log at DEBUG, so a
-# caller who leaves the same error pending every frame is told once, not every dispatch.
+# logged quietly from the second time on
 _warned_codes: set[int] = set()
 
 
@@ -48,32 +46,27 @@ def _report_stale(codes: list[int], operation: str) -> None:
 
 
 def drain_errors() -> list[int]:
-    """Read and clear every pending GL error flag, returning their codes (empty when none)."""
+    """Clears GL's pending errors, and returns their codes."""
     codes: list[int] = []
     for _ in range(_MAX_DRAIN):
         try:
             code = int(glGetError())
-        except Exception:  # pragma: no cover -- no context / no loader; nothing to drain
-            break
+        except Exception:  # pragma: no cover
+            break  # no context
         if code == GL_NO_ERROR: break
         codes.append(code)
     return codes
 
 
 def clear_stale_errors(operation: str) -> None:
-    """Drain errors left pending by earlier calls, before a raw PyOpenGL call that must not be
-    repeated (it allocates, or its effect is not idempotent). Costs one `glGetError` when
-    nothing is pending."""
+    """Clears earlier errors. Goes before a call that can't be made twice."""
     if (codes := drain_errors()): _report_stale(codes, operation)
 
 
 def call(fn: Callable[..., Any], *args: Any) -> Any:
-    """Call the idempotent PyOpenGL function `fn(*args)` -- a query, or a bind -- and only raise
-    `GLError` if the call itself failed.
+    """Calls `fn`, and raises only if it fails itself.
 
-    The happy path costs nothing extra. When PyOpenGL raises, the error may predate this call:
-    the remaining flags are drained and the call is made once more. Repeating a query or a bind
-    is harmless, and the retry runs against a clean error state, so whatever it raises is its own.
+    It may call it twice, so `fn` must only bind or ask.
     """
     try:
         return fn(*args)
@@ -82,15 +75,13 @@ def call(fn: Callable[..., Any], *args: Any) -> Any:
         try:
             result = fn(*args)
         except GLError:
-            raise  # fails against a clean error state too -- genuinely this call's error
+            raise
         _report_stale(stale, getattr(fn, '__name__', repr(fn)))
         return result
 
 
 def get_integer(name: str) -> int | None:
-    """`glGetIntegerv(GL.<name>)`, or `None` when PyOpenGL has no such enum or the context
-    rejects it (an unsupported limit raises GL_INVALID_ENUM). A pending error from an earlier
-    call is never mistaken for that rejection."""
+    """`glGetIntegerv(GL.<name>)`, or None if GL doesn't have it."""
     if (pname := getattr(GL, name, None)) is None: return None
     out = (ctypes.c_int * 1)()
     try:

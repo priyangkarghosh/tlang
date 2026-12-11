@@ -15,9 +15,7 @@ from pathlib import Path as _Path
 try:
     __version__ = _metadata.version('tlang')
 except _metadata.PackageNotFoundError:
-    # Not installed via pip/uv (e.g. run straight from a checkout with no
-    # egg-info) -- there's no distribution metadata to read the version from.
-    __version__ = 'unknown'
+    __version__ = 'unknown'  # run from a checkout
 
 
 def build_info() -> dict:

@@ -17,6 +17,7 @@
 
 import re
 import struct
+import threading
 import time
 
 import pytest
@@ -27,7 +28,7 @@ from tlang.compiler.printf_glsl import (
 from tlang.errors import TlangAttributeError
 from tlang.runtime.printf_log import (
     BUFFER_HANDLE, DATA_FIELD, MAX_PRINTF_ARGS, READY_FIELD, RECORD_WORDS,
-    PrintfStream, PrintfTable, decode_records_numpy, format_record, to_python_format,
+    PrintfLog, PrintfStream, PrintfTable, decode_records_numpy, format_record, to_python_format,
 )
 
 # ---------------------------------------------------------------------------
@@ -316,6 +317,12 @@ def test_to_python_format_translates_every_specifier():
     assert to_python_format('a %d b %u c %f d %x e %%') == 'a %d b %d c %f d %x e %%'
 
 
+def test_a_percent_sign_without_arguments():
+    t = PrintfTable()
+    site = t.callsite(t.register_callsite('demo', 3, '100%% done\n', []))
+    assert format_record(site, ()) == 'demo:3  100% done'
+
+
 def test_dedup_collapses_only_consecutive_identical_lines_with_a_count():
     lines = ['a', 'a', 'a', 'b', 'a']
     assert PrintfStream._dedup(lines) == ['a  (x3)', 'b', 'a']
@@ -386,6 +393,58 @@ def test_printf_dispatch_produces_exact_formatted_string(gl_ctx, debug_shader):
 
     lines = sm.stdout.drain()
     assert lines == [f'dbg:{_MIXED_LINE}  ptc 0 depth 0.000000']
+
+
+@pytest.fixture
+def slow(gl_ctx, make_shader_dir):
+    # runs for long enough that Python gets ahead of the GPU
+    from tlang import ShaderManager
+
+    d = make_shader_dir({'m.tlang': '''
+[buffer] uint dst[];
+[shader('compute'), numthreads(64, 1, 1)]
+void slow() {
+    uint x = gl_GlobalInvocationID.x;
+    for (int i = 0; i < 100000; i++) x = x * 1664525u + 1013904223u;
+    dst[gl_GlobalInvocationID.x % 64u] = x;
+    if (gl_GlobalInvocationID.x < 12u) printf("done");
+}
+'''})
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=8)
+    dst = gl_ctx.buffer(reserve=256)
+    return sm.stdout, lambda: sm.m.slow.dispatch(4000, dst=dst)
+
+
+@pytest.mark.gl
+def test_drain_and_dropped_wait_for_the_gpu(slow):
+    stdout, run = slow
+    run()
+    assert stdout.drain(dedup=False) == ['m:8  done'] * 8
+    run()
+    assert stdout.dropped == 8
+
+
+@pytest.mark.gl
+def test_clear_waits_for_the_gpu(gl_ctx, slow):
+    stdout, run = slow
+    run()
+    stdout.clear()
+    gl_ctx.finish()
+    assert stdout.drain() == []
+
+
+@pytest.mark.gl
+def test_two_threads_polling_get_each_record_once(gl_ctx, debug_shader, monkeypatch):
+    sm, shader = debug_shader
+    shader.get_kernel('cs_printf_single').dispatch(8, OutB=gl_ctx.buffer(reserve=32))
+    gl_ctx.finish()
+
+    fetch, log, polled = PrintfLog._fetch, sm._printf_log, []
+    monkeypatch.setattr(PrintfLog, '_fetch', lambda *a, **kw: (time.sleep(0.05), fetch(*a, **kw))[1])
+    threads = [threading.Thread(target=lambda: polled.extend(log.poll(use_mapping=True))) for _ in range(2)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert len(polled) == 8
 
 
 @pytest.mark.gl
@@ -648,6 +707,10 @@ void cs_flood() {
     # n, and the sink must never have been called with a raw exception/garbage.
     assert 0 < len(collected) < n
     assert all(isinstance(line, str) for line in collected)
+
+    # what it withheld is counted, though no line came after
+    counted = [int(m.group(1)) for line in collected if (m := re.match(r'\.\.\. (\d+) line', line))]
+    assert sum(counted) + len(collected) - len(counted) == n - sm.stdout.dropped
 
 
 # ---------------------------------------------------------------------------
