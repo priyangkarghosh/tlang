@@ -66,7 +66,7 @@ def test_circular_include_raises():
     for p in procs.values():
         dm.register(p)
 
-    with pytest.raises(TlangDependencyError):
+    with pytest.raises(TlangDependencyError, match=r'^a:1: Circular \[include\]: a -> b -> a$'):
         dm.resolve_dependencies('a')
 
 
@@ -128,6 +128,23 @@ def test_a_module_scope_template_error_names_its_line(text):
     with pytest.raises(TlangDependencyError) as caught:
         dm.build('user')
     assert str(caught.value.location) == 'base:5'
+
+
+@pytest.mark.parametrize('text', ['1 / 0', 'N()'])
+def test_a_template_that_fails_is_an_error_at_its_line(text):
+    dm = DependencyManager({'N': 1})
+    dm.register(_processor('base', f'// one\nconst int X = {{{{ {text} }}}};\n'))
+    with pytest.raises(TlangDependencyError, match="^base:2: Template error in 'base': "):
+        dm.build('base')
+
+
+@pytest.mark.parametrize('name', ['fx.blur.tlang', 'fx/blur'])
+def test_an_include_written_as_a_path_is_told_the_module(name):
+    dm = DependencyManager({})
+    dm.register(_processor('fx.blur', ''))
+    dm.register(_processor('user', f'[include({name})]\n'))
+    with pytest.raises(TlangDependencyError, match="Did you mean 'fx.blur'?"):
+        dm.build('user')
 
 
 def test_a_missing_include_names_its_line_and_the_module_it_may_mean():

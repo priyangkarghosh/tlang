@@ -146,6 +146,16 @@ def test_two_that_are_reached_cannot_have_one_signature():
     assert [f.module for f in _linked({'lib': lib, 'm': other + ENTRY + '{ float x = a(1.0); }'}, 'cs')] == ['m']
 
 
+def test_a_stage_cannot_be_called():
+    with pytest.raises(TlangAttributeError, match="^m:4: 'b' calls 'a', which is a stage"):
+        _order('[compute]\nvoid a() {}\n[compute]\nvoid b() { a(); }\n', 'b')
+
+
+def test_a_function_and_a_uniform_may_have_a_stages_name():
+    src = 'uniform float b;\nfloat a(float x) { return x; }\n[compute]\nvoid a() {}\n'
+    assert _order(src + '[compute]\nvoid b() { float x = a(b); }\n', 'b') == ['a']
+
+
 def test_an_include_does_not_call_back():
     lib = 'float b() { return mix(1.0, 2.0, 0.5); }\n'
     own = 'float mix(float x, float y, float z) { return 0.0; }\n'

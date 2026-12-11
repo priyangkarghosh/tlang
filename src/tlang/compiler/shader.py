@@ -28,8 +28,7 @@ logger = logging.getLogger(__name__)
 
 # where an error is, as NVIDIA writes it, `module(line)`, or as others do, `"module":line`
 DRIVER_LOCATION_PATTERN = re.compile(
-    r'"?FUNC_CONFIG\((?P<config>\w+)\)'
-    r'|"?(?P<paren_module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<paren_line>\d+)\s*\)'
+    r'"?(?P<paren_module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<paren_line>\d+)\s*\)'
     r'|"(?P<colon_module>[^"]+)"\s*:\s*(?P<colon_line>\d+)'
 )
 
@@ -39,6 +38,12 @@ _MODERNGL_STAGE = {
     'vertex': ShaderStage.VERT, 'fragment': ShaderStage.FRAG, 'geometry': ShaderStage.GEOM,
     'tess_control': ShaderStage.TESC, 'tess_evaluation': ShaderStage.TESE,
 }
+
+
+# the names tlang gives what it writes
+_WRONG_TEXEL = re.compile(r'unable to find [\w ]+ "tlang_(\w+)\((.*)\)"')
+_WRONG_INDEX = re.compile(r'unable to find [\w ]+ "(?:texelFetch|imageLoad|imageStore)\((?:struct )?\w+, (?!ivec).*"')
+_OWN_NAME = re.compile(r'\btlang_img|__blk\b')
 
 # not in a comment
 _UNIFORM = re.compile(r'(?<!//[^\n]*)\buniform\b[^;{}]*=[^;{}]*;')
@@ -64,7 +69,6 @@ class Shader:
         # copies, as managers may share a plan
         self._externs = {name: replace(extern) for name, extern in plan.externs.items()}
         self._handles = plan.handles
-        self._entry_lines = plan.entry_lines
 
         self._kernels: dict[str, Kernel] = {}
         self._pipelines: dict[str, Pipeline] = {}
@@ -74,7 +78,6 @@ class Shader:
         self._variants = {key: Shader(ctx, variant, options) for key, variant in plan.variants.items()}
         for variant in self._variants.values():
             self._failures += variant._failures
-            self._entry_lines = self._entry_lines | variant._entry_lines
         self._link_all(plan)
 
     @property
@@ -129,7 +132,6 @@ class Shader:
         # a driver lists its warnings with its errors
         message = '\n'.join(line for line in message.splitlines() if 'error' in line.lower()) or message
         if (m := DRIVER_LOCATION_PATTERN.search(message)) is None: return SourceLocation(self._name)
-        if m.group('config'): return SourceLocation(self._name, self._entry_lines.get(m.group('config')))
         module, line = m.group('paren_module') or m.group('colon_module'), m.group('paren_line') or m.group('colon_line')
         return SourceLocation(self._name if module == '0' else module, int(line))
 
@@ -139,7 +141,7 @@ class Shader:
             stages = {entry: artifact.sources[stage] for stage, entry in artifact.entries.items()}
             try: self._link(artifact)
             except Exception as e:
-                error = e if isinstance(e, TlangError) else self._driver_error(artifact, e)
+                error = e if isinstance(e, TlangError) else self._driver_error(artifact, str(e))
                 logger.error(str(error))
                 if self._options.strict: raise error from e
                 self._failures.append(error)
@@ -160,7 +162,7 @@ class Shader:
             tess_control_shader=sources.get(ShaderStage.TESC),
             tess_evaluation_shader=sources.get(ShaderStage.TESE),
         )
-        bindings = finish_link(linked, plan.name, plan.bindings)
+        bindings = finish_link(linked, f'{self._name}.{plan.name}', plan.bindings)
         handle = lambda name: self._handles.get(name, name)
         artifact = (Kernel if plan.is_kernel else Pipeline)(
             self._ctx, plan.name, linked, texture_units=bindings.textures,
@@ -177,16 +179,18 @@ class Shader:
             self._pipelines[plan.name] = artifact
         self._attach_printf_log(artifact)
 
-    def _driver_error(self, plan: ArtifactPlan, error: Exception) -> TlangError:
-        """What `error` is, with the line of the .tlang file that it's at."""
-        location = self._parse_error_location(str(error))
+    def _driver_error(self, plan: ArtifactPlan, message: str) -> TlangError:
+        """The driver's `message`, with the line of the .tlang file that it's at."""
+        location = self._parse_error_location(message)
+        message = _WRONG_TEXEL.sub(r'a texel here takes a \1, not a (\2)', _OWN_NAME.sub('', message))
+        message = _WRONG_INDEX.sub(r"\g<0>. A texel's index is an int, ivec2 or ivec3: 'field[ivec2(q)]'", message)
         failed = ShaderStage.COMP if plan.is_kernel else \
-            (m := _FAILED_STAGE.search(str(error))) and _MODERNGL_STAGE.get(m.group(1))
-        if not failed: return TlangLinkError(f"Failed to link program '{plan.name}': {error}", location)
+            (m := _FAILED_STAGE.search(message)) and _MODERNGL_STAGE.get(m.group(1))
+        if not failed: return TlangLinkError(f"Failed to link program '{plan.name}': {message}", location)
 
         entry = plan.entries[failed]
         of = '' if plan.is_kernel else f" of program '{plan.name}'"
         return TlangCompileError(
-            f"Failed to compile {failed.value} shader '{entry}'{of}: {error}", location,
+            f"Failed to compile {failed.value} shader '{entry}'{of}: {message}", location,
             stage=failed.value, entry_point=entry, source=plan.sources[failed],
         )

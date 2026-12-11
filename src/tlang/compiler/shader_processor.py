@@ -34,9 +34,9 @@ from tlang.frontend.interface_registry import (
     extern_literal,
     is_arrayed,
 )
-from tlang.shader_source_line import ShaderSourceLine
+from tlang.shader_source_line import ShaderSourceLine, line_directive
 from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import EXTENSION_GROUPS
+from tlang.shader_utils import EXTENSION_GROUPS, mask_comments_and_strings
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +70,11 @@ def first_difference(a: InterfaceDecl, b: InterfaceDecl) -> tuple[str, str]:
     return next((pair for pair in members if pair[0] != pair[1]), ('', ''))
 
 
+# those that tlang has another way to say
+_DIRECTIVES = {'version': "tlang writes the #version, so remove it", 'include': 'write [include(module)]'}
+_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*(version|include)\b', re.MULTILINE)
+
+
 class ShaderProcessor:
     def __init__(self, name: str, src: str, strict: bool = True) -> None:
         self.name, self.src, self.strict = name, src, strict
@@ -77,6 +82,10 @@ class ShaderProcessor:
             index: ShaderSourceLine(name, line)
             for index, line in enumerate(re.findall(r'[^\n]*\n|[^\n]+', src), start=1)
         }
+
+        for m in _DIRECTIVE.finditer(mask_comments_and_strings(src)):
+            line = SourceLocation(name, src.count('\n', 0, m.start()) + 1)
+            Diagnostics(strict).fail(f'#{m.group(1)}: {_DIRECTIVES[m.group(1)]}', line, TlangSyntaxError)
 
         self.dps: set[str] = set()
         self.include_lines: dict[str, int | None] = {}
@@ -102,6 +111,7 @@ class ShaderProcessor:
         return {e.name: e for e in self.funcs.externs}
 
     def _report(self, problems: list[str]) -> None:
+        problems = list(dict.fromkeys(problems))  # stages may share a struct
         if problems and self.strict: raise TlangAttributeError('\n'.join(problems))
         for line in problems: logger.warning("%s (continuing: strict=False)", line)
 
@@ -172,6 +182,8 @@ class ShaderProcessor:
         referenced: set[str] = set()
 
         for attr in self.glob_attrs:
+            if attr.name != 'program' and (attr.kwargs or not attr.args):
+                problems.append(f"{attr.location}: [{attr.name}] takes names, as in {REGISTRY.get(attr.name).example}")
             match attr.name:
                 case 'program':
                     self._process_program_attr(attr, program_locs, referenced, problems)
@@ -197,24 +209,27 @@ class ShaderProcessor:
     ) -> None:
         """Checks a `[program(...)]`, recording it or adding what is wrong to `problems`."""
         loc = attr.location
-        if not attr.args:
-            problems.append(f"{loc}: Missing program name in [program(...)]")
-            return
-        name = attr.args[0]
+        stage_args = dict(attr.kwargs)
+        name, *unnamed = attr.args or [stage_args.pop('name')]
+        wrong = len(problems)
+        for arg in unnamed:
+            problems.append(f"{loc}: Program '{name}': '{arg}' needs its stage's name, as in vertex='{arg}'")
 
         if (prev := program_locs.get(name)) is not None:
             problems.append(f"{loc}: Program '{name}' is already defined (first defined at {prev})")
             return
         program_locs[name] = loc
+        if any(f.stage is ShaderStage.COMP for f in self.funcs.keyed_items.get(name, ())):
+            problems.append(f"{loc}: Program '{name}' has the name of a kernel. Rename one.")
+            return
 
-        wrong = len(problems)
         stages: dict[ShaderStage, FunctionDef] = {}
         state: dict[str, str] = {}
         valid = sorted([*(s.value for s in _RASTER_STAGES), *DRAW_CHOICES])
 
         def problem(text: str) -> None: problems.append(f"{loc}: Program '{name}'{text}")
 
-        for token, value in attr.kwargs.items():
+        for token, value in stage_args.items():
             if token not in valid:
                 problem(f": unknown stage or setting '{token}' (valid: {', '.join(valid)})."
                         f"{_did_you_mean(token, valid)}")
@@ -240,7 +255,7 @@ class ShaderProcessor:
                         f"[{stage.value}], not [{token}]")
             else: stages[stage] = overloads[0]
 
-        if 'vertex' not in attr.kwargs:
+        if 'vertex' not in stage_args and not unnamed:
             problem(' requires a vertex stage entry point (vertex=...); none was given')
         # the other way round is legal: its patch size is from glPatchParameteri
         if ShaderStage.TESC in stages and ShaderStage.TESE not in stages:
@@ -260,12 +275,19 @@ class ShaderProcessor:
             )
 
     def _process_function_attrs(self) -> None:
+        stages: dict[str, FunctionDef] = {}
         for func in self.funcs.items:
             self._resolve_func(func)
+            if func.stage is None or (other := stages.setdefault(func.name, func)) is func: continue
+            first, second = (SourceLocation(self.name, f.line_start) for f in (other, func))
+            self.diagnostics.fail(f"'{func.name}' is two stages, at {first} and at {second}. Rename one, or put any "
+                                  f"#if inside it.", second)
 
     def _resolve_func(self, func: FunctionDef) -> None:
+        if not func.attrs: return
         config = StageConfig()
         others: list[Attribute] = []
+        location = func.attrs[0].location
         for attr in func.attrs:
             spec = REGISTRY.get(attr.name)
             if spec.stage is None:
@@ -275,17 +297,21 @@ class ShaderProcessor:
                 self.diagnostics.fail(f"'{func.name}' is already a {func.stage.value} stage", attr.location)
                 continue
 
-            func.stage = spec.stage
+            func.stage, location = spec.stage, attr.location
             args = bind_params(spec.params, attr)
             for p in spec.params:
                 if (token := p.render(args[p.name])) is not None:
                     config.set_layout(p.direction, dict([token]), f'[{attr.name}] at {attr.location}')
 
+        if func.stage is None:
+            self.diagnostics.fail(f"[{others[0].name}] goes on a stage, such as a [compute] function, "
+                                  f"which '{func.name}' isn't", location)
+
         for attr in others:
             spec = REGISTRY.get(attr.name)
             spec.handler(FuncCtx(self.name, attr, func, config), bind_params(spec.params, attr))
 
-        func.config = config.emit(func.name)
+        func.config = config.emit(location)
 
     _PIPELINE_ORDER: tuple[ShaderStage, ...] = (
         ShaderStage.VERT, ShaderStage.TESC, ShaderStage.TESE, ShaderStage.GEOM, ShaderStage.FRAG,
@@ -308,6 +334,7 @@ class ShaderProcessor:
         self, func: FunctionDef, table: InterfaceTable, quiet: Diagnostics, problems: list[str],
     ) -> None:
         seen: dict[str, InterfaceRef] = {}
+        named: set[str] = set()
         for ref in func.iface_refs:
             if (existing := seen.get(ref.direction)) is not None:
                 problems.append(
@@ -327,6 +354,7 @@ class ShaderProcessor:
 
             if (decl := table.resolve(ref.name, ref.location, quiet)) is None:
                 suggestion = _did_you_mean(ref.name, sorted(d.name for d in table))
+                if not ref.name.isidentifier(): suggestion = f" For GLSL, write [glsl({ref.direction} {ref.name};)]."
                 problems.append(
                     f"{ref.location}: [{ref.direction}({ref.name})]: no interface named '{ref.name}' is declared "
                     f"or included.{suggestion}"
@@ -341,6 +369,12 @@ class ShaderProcessor:
                 )
                 continue
 
+            if both := ', '.join(f"'{m.name}'" for m in decl.members if m.name in named):
+                problems.append(f"{ref.location}: '{func.name}' has {both} in its [in(...)] and its [out(...)], "
+                                f"which need different names")
+                continue
+            named |= {m.name for m in decl.members}
+
             arrayed = func.stage is not None and is_arrayed(func.stage, ref.direction)
             try:
                 lines = emit_glsl(decl, direction=ref.direction, arrayed=arrayed)
@@ -348,7 +382,8 @@ class ShaderProcessor:
                 problems.append(str(e))  # has its location
                 continue
 
-            func.config.extend(lines)
+            at = line_directive(ref.location.line, ref.location.module)
+            func.config += (text for line in lines for text in (at, line))
 
     def _validate_program_interfaces(
         self, pdef: PipelineDef, table: InterfaceTable, quiet: Diagnostics, problems: list[str],

@@ -45,6 +45,14 @@ def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
     return ShaderProcessor(name, src, strict=strict)
 
 
+@pytest.mark.parametrize('line', ['#if FAST', '  # elif FAST == 1', '#if defined(X) && FAST'])
+def test_an_if_directive_that_names_one_is_an_error(make_shader_dir, line):
+    from tlang import ShaderManager
+    files = {'lib.tlang': '[extern] bool FAST = true;\n', 'm.tlang': f'[include(lib)]\n{line}\n#endif\n'}
+    with pytest.raises(TlangAttributeError, match=r"^m:2: an #if can't see \[extern\] 'FAST'"):
+        ShaderManager(make_shader_dir(files), ctx=NO_GL, version='460 core')
+
+
 def _text(proc: ShaderProcessor) -> str:
     return ''.join(line.data for line in proc.src_map.values())
 

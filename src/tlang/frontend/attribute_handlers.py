@@ -115,8 +115,7 @@ def _glsl(ctx: FuncCtx, args: dict[str, Any]) -> None:
         ctx.config.set_layout(direction, tokens, origin, exclusive=True, loc=ctx.attr.location)
     text = remainder.lstrip('\n')
     line = (ctx.attr.args_line or 0) + len(remainder) - len(text)
-    location = SourceLocation(ctx.shader_name, line) if ctx.attr.args_line else None
-    ctx.config.add_decl(text.rstrip('\n'), origin, location)
+    ctx.config.add_decl(text.rstrip('\n'), SourceLocation(ctx.shader_name, line))
 
 
 def _varyings(ctx: AttrCtx, args: dict[str, Any]) -> None:

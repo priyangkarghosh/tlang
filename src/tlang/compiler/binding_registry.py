@@ -165,7 +165,7 @@ def _allocate(
         slot = binding = int(m[1])
         if binding >= count:
             raise TlangBindingError(
-                f"Artifact '{artifact}': binding {binding} on {noun} '{name}' exceeds the "
+                f"binding {binding} on {noun} '{name}' exceeds the "
                 f"driver's {spec.ceiling} ({count}, from {source})", loc,
             )
         if kind == 'counter':
@@ -173,7 +173,7 @@ def _allocate(
             slot = (binding, int(offset[1]) if offset else 0)
         if (first := bound.setdefault(name, slot)) != slot:
             raise TlangBindingError(
-                f"Artifact '{artifact}': {noun} '{name}' has conflicting explicit bindings "
+                f"{noun} '{name}' has conflicting explicit bindings "
                 f"({first} vs {slot}) across its stages", loc,
             )
 
@@ -184,7 +184,7 @@ def _allocate(
         place = f'binding={slot[0]}, offset={slot[1]}' if kind == 'counter' else \
             f'unit {slot}' if spec.slot == 'unit' else slot
         raise TlangBindingError(
-            f"Artifact '{artifact}': {noun}s '{owner}' and '{name}' are both explicitly bound "
+            f"{noun}s '{owner}' and '{name}' are both explicitly bound "
             f"to {place}", loc,
         )
 
@@ -211,19 +211,19 @@ def _allocate(
 
         if (slot := next(free)) >= count:
             raise TlangBindingError(
-                f"Artifact '{artifact}': out of {spec.noun} {spec.slot}s while assigning "
-                f"'{name}' ({spec.ceiling} {count}, from {source})", loc,
+                f"out of {spec.noun} {spec.slot}s while assigning "
+                f"'{name.removeprefix('tlang_img')}' ({spec.ceiling} {count}, from {source})", loc,
             )
         bound[name] = (slot, 0) if kind == 'counter' else slot
 
     for stage, found in declared.items():
         if not found or not spec.per_stage: continue
         limit, source = _limit(ctx, _stage_key(stage, spec))
-        used = sorted({bound[name][0] if kind == 'counter' else name for name, _ in found})
+        used = sorted({bound[name][0] if kind == 'counter' else name.removesuffix('__blk') for name, _ in found})
         if len(used) > limit:
             what = f'{noun} buffer binding(s)' if kind == 'counter' else f'{noun}s'
             raise TlangBindingError(
-                f"Artifact '{artifact}': {stage.value} stage references {len(used)} {what} "
+                f"{stage.value} stage references {len(used)} {what} "
                 f"{used} but the driver allows only {limit} ({source})", loc,
             )
 
@@ -311,14 +311,14 @@ def _verify(linked: ComputeShader | Program, artifact: str, bindings: Bindings) 
 
         if name not in bound:
             raise TlangBindingError(
-                f"Artifact '{artifact}': tlang didn't find block '{name}', so it has no binding. "
+                f"tlang didn't find block '{name}', so it has no binding. "
                 f"A macro can't declare a block: write it out.",
                 SourceLocation(artifact),
             )
         # moderngl gives every block of an array the same name, and the last one's binding
         if block.binding != bound[name]:
             raise TlangBindingError(
-                f"Artifact '{artifact}': block '{name}' is at binding {block.binding}, where "
+                f"block '{name}' is at binding {block.binding}, where "
                 f"tlang put it at {bound[name]}. If it is an array of blocks, declare each as a "
                 f"block of its own.",
                 SourceLocation(artifact),

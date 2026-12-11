@@ -38,7 +38,7 @@ def test_exceeding_stage_block_limit_raises_naming_artifact(gl_ctx, make_shader_
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
 
     msg = str(exc_info.value)
-    assert 'cs_overflow' in msg
+    assert msg.startswith('overflow.cs_overflow: ')
 
 
 def test_compile_error_raises_with_stage_and_entry_point(gl_ctx, make_shader_dir):

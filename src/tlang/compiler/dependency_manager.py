@@ -19,7 +19,7 @@ _NEWLINES = re.compile(r'(\r\n|\r|\n)')   # as jinja2.lexer.newline_re
 _LINE_DIRECTIVE = re.compile(r'#line (\d+) "')
 
 
-def _template_line(error: UndefinedError) -> int | None:
+def _template_line(error: Exception) -> int | None:
     """The line of the template that raised `error`."""
     trace = error.__traceback__
     while trace is not None and trace.tb_frame.f_code.co_filename != '<template>': trace = trace.tb_next
@@ -66,22 +66,25 @@ class DependencyManager:
         """
         if (cached := self._resolved.get(name)) is not None: return cached
 
-        ret, visited, tree = [], set(), set()
+        ret, visited, tree = [], set(), []
         def dfs(node: str):
             if node in visited: return
-            if node in tree: raise TlangDependencyError(f"Circular dependency detected at '{node}'", SourceLocation(module=node))
+            if node in tree:
+                chain = [*tree[tree.index(node):], node]
+                raise TlangDependencyError(f"Circular [include]: {' -> '.join(chain)}",
+                                           SourceLocation(chain[0], self._include_lines[chain[0]].get(chain[1])))
 
-            tree.add(node)
+            tree.append(node)
             for dep in sorted(self.dps_graph.get(node, set())):
                 if dep not in self.modules:
-                    close = difflib.get_close_matches(dep, self.modules, n=1)
+                    close = difflib.get_close_matches(dep.removesuffix('.tlang').replace('/', '.'), self.modules, n=1)
                     raise TlangDependencyError(
                         f"Missing dependency: '{dep}'" + (f". Did you mean '{close[0]}'?" if close else ''),
                         SourceLocation(node, self._include_lines[node].get(dep)),
                     )
                 dfs(dep)
 
-            tree.remove(node)
+            tree.pop()
             visited.add(node)
             ret.append(node)
 
@@ -115,12 +118,14 @@ class DependencyManager:
             return tmpl.render(**self.constants)
         except TemplateSyntaxError as e:
             raise TlangDependencyError(
-                f"Template syntax error while rendering '{module}': {e.message}",
+                f"Template syntax error while rendering '{module}': {e.message}. If it is GLSL, put a space "
+                f"inside '{{{{', '{{%' or '{{#'.",
                 SourceLocation(module, line or _source_line(text, e.lineno)),
             ) from e
-        except UndefinedError as e:
+        except Exception as e:
+            what = 'Undefined template constant' if isinstance(e, UndefinedError) else 'Template error'
             raise TlangDependencyError(
-                f"Undefined template constant in '{module}': {e.message}",
+                f"{what} in '{module}': {e}",
                 SourceLocation(module, line or _source_line(text, _template_line(e))),
             ) from e
 

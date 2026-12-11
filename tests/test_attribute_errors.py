@@ -31,11 +31,28 @@ def kernels(source: str) -> list[str]:
     ('[compute] [vertex]\n' + KERNEL, 'already a compute stage'),
     ("[vertex]\n[in(A, out)]\n" + KERNEL, "unexpected argument 'out'"),
     ("[compute(8, 8, 8, 8)]\n" + KERNEL, "unexpected argument '8'"),
+    ("[compute(8, x=4)]\n" + KERNEL, "'x' is given twice"),
+    ("[compute(x=8, x=4)]\n" + KERNEL, "'x' is given twice"),
+    ("float x; [compute]\n" + KERNEL, 'at the start of a line'),
+    ("[extern] int X = 1; [extern] int Y = 2;\n", 'at the start of a line'),
+    ("#version 460\n", 'tlang writes the #version, so remove it'),
+    ('# include "math.glsl"\n', r'write \[include\(module\)\]'),
+    ("/* the kernel\n[compute]\n" + KERNEL, r"^m:2: a '/\*' here never ends"),
+    ('#define X "\n[compute]\n', 'no function follows it'),
+    ("[include]\n", r'\[include\] takes names, as in \[include\(math\)\]'),
+    ("[include()]\n", r'\[include\] takes names'),
+    ("[include(module=math)]\n", r'\[include\] takes names'),
+    ("[extend()]\n", r'\[extend\] takes names, as in \[extend\(int64\)\]'),
+    ("[program]\n", "missing required argument 'name'"),
+    ("[program('p', k)]\n" + KERNEL, "'k' needs its stage's name, as in vertex='k'"),
+    ("[shader('compute')]\n" + KERNEL, r'Write the stage itself: \[compute\(8, 8\)\]'),
+    ("[numthreads(8, 8, 1)]\n" + KERNEL, r'Write \[compute\(8, 8, 1\)\]'),
+    ("[compute]\n[uses(A, dir='in')]\n" + KERNEL, r'Write \[in\(Name\)\] or \[out\(Name\)\]'),
 ])
 def test_an_attribute_mistake_is_an_error_at_its_line(source, message):
     with pytest.raises(TlangError, match=message) as caught:
         ShaderProcessor('m', '\n' + source)
-    assert str(caught.value.location) in ('m:2', 'm:3')
+    assert str(caught.value).startswith(('m:2: ', 'm:3: '))
 
 
 @pytest.mark.parametrize('source', [
@@ -45,6 +62,23 @@ def test_an_attribute_mistake_is_an_error_at_its_line(source, message):
 ])
 def test_brackets_in_comments_and_nested_ones_are_fine(source):
     assert kernels(source) == ['k']
+
+
+@pytest.mark.parametrize('source', [
+    '/*\n[vertex]\nvoid old() {}\n*/\n[compute]\n',
+    '/*\n[include(gone)]\n[unknown]\n*/\n[compute]\n',
+    '#define X \\\n[unknown]\n[compute]\n',
+    '/* a */ [compute] /* b */\n',
+    '[compute (8, 8)]\n',
+    '\f[compute]\n',
+])
+def test_an_attribute_is_one_whatever_comes_before_it_but_not_in_a_comment_or_a_macro(source):
+    process = ShaderProcessor('m', source + KERNEL)
+    assert kernels(source + KERNEL) == ['k'] and not process.dps
+
+
+def test_a_program_may_be_given_its_name_by_keyword():
+    assert list(ShaderProcessor('m', "[program(name='p', vertex='v')]\n[vertex]\nvoid v() {}\n").programs) == ['p']
 
 
 def test_a_function_returning_an_array_is_one():

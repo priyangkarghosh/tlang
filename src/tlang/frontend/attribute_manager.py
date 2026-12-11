@@ -6,6 +6,8 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+from itertools import accumulate
+
 import regex as re
 
 from tlang.frontend.attribute import Attribute
@@ -14,15 +16,17 @@ from tlang.frontend.attribute_registry import AttrCtx, Diagnostics, bind_params
 from tlang.errors import SourceLocation, TlangSyntaxError
 from tlang.frontend.function_manager import FunctionList
 from tlang.shader_source_line import ShaderSourceLine
-from tlang.shader_utils import mask_comments_and_strings
+from tlang.shader_utils import mask_comments_and_strings, mask_directives
 
 
 _BLOCK_OPEN = re.compile(r'\s*\[')
+_LINE_START = re.compile(r'[^\S\n]*\[')
+_LINE_MIDDLE = re.compile(r';[ \t]*\[')
 _PROTOTYPE = re.compile(r'\s*[A-Za-z_]\w*(?:\s+(?!layout\b)\w+)+\s*\(')
 # possessive, as a parenthesis that never closes would take exponential time
 ATTR_PATTERN = re.compile(
     r'''
-    (?P<name>\w+)
+    (?P<name>\w+)\s*
     (?:\( (?P<args> (?: [^()]++ | \( (?&args) \) )*+ ) \))?
     ''',
     re.VERBOSE | re.DOTALL
@@ -81,6 +85,7 @@ class AttributeManager:
 
             if len(val):
                 key = m.group("key")
+                if key in kwargs: raise TlangSyntaxError(f"'{key}' is given twice")
                 if key: kwargs[key] = val
                 else: args.append(val)
         return args, kwargs
@@ -102,7 +107,9 @@ class AttributeManager:
             part = masked[start:end]  # blank where a comment comes before or after the attribute
             if not part.strip(): return
             text = block_str[start + len(part) - len(part.lstrip()):start + len(part.rstrip())]
-            if (attr := cls.match_attr(text)) is None:
+            try: attr = cls.match_attr(text)
+            except TlangSyntaxError as e: return fail(f'[{text}]: {e.message}')
+            if attr is None:
                 fail(f"Malformed attribute '{text}' in [{block_str.strip()}]. "
                      f"Expected 'name' or 'name(args)'.")
                 return
@@ -130,8 +137,19 @@ class AttributeManager:
         diagnostics = Diagnostics(strict=strict)
         left: list[Attribute] = []
         done = 0
-        for index in sorted(src_map):
-            if index <= done or not src_map[index].data.lstrip().startswith('['): continue
+
+        # one in a comment or a macro isn't an attribute
+        lines = [src_map[index].data for index in sorted(src_map)]
+        masked = mask_directives(mask_comments_and_strings(''.join(lines) + '\n;', mask_strings=False))
+        if masked[-1] != ';':
+            opens = max(index for index in src_map if '/*' in src_map[index].data)
+            diagnostics.fail("a '/*' here never ends", SourceLocation(shader_name, opens), TlangSyntaxError)
+        starts = list(accumulate(map(len, lines), initial=0))
+        for index, start, end in zip(sorted(src_map), starts, starts[1:]):
+            if _LINE_MIDDLE.search(masked, start, end):
+                diagnostics.fail('an attribute goes at the start of a line', SourceLocation(shader_name, index),
+                                 TlangSyntaxError)
+            if index <= done or not _LINE_START.match(masked, start): continue
             done = cls._process_line(shader_name, index, src_map, funcs, left, diagnostics)
         return left
 

@@ -10,6 +10,7 @@
 import pytest
 
 from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.errors import TlangAttributeError
 from tlang.frontend.attribute_manager import AttributeManager
 
 
@@ -66,11 +67,35 @@ void cs() { v[0] = uint(A + B); }
     assert 'layout(std430, binding = 5) buffer Pinned { uint v[]; };' in text
 
 
+def test_the_lines_above_a_stage_have_those_of_its_attributes():
+    src = """\
+[varyings]
+struct V { vec2 uv; };
+[in(V)]
+[fragment(early_tests=true)]
+[glsl(
+    out vec4 colour;
+)]
+void fs() { colour = vec4(uv, 0, 1); }
+"""
+    process = ShaderProcessor('m', src)
+    process.resolve_interfaces(process.interfaces)
+    config = '\n'.join(process.funcs.keyed_items['fs'][0].config)
+    assert '#line 6 "m"\n    out vec4 colour;' in config
+    assert '#line 4 "m"\nlayout(early_fragment_tests) in;' in config
+    assert '#line 3 "m"\nlayout(location = 0) in vec2 uv;' in config
+
+
+@pytest.mark.parametrize('attr', ['glsl(uniform float x;)', 'in(V)', 'out(V)'])
+def test_a_function_that_is_no_stage_takes_no_stage_attribute(attr):
+    with pytest.raises(TlangAttributeError, match=r"^m:1: \[\w+\] goes on a stage, such as a \[compute\] function, "
+                                                  r"which 'h' isn't"):
+        ShaderProcessor('m', f'[{attr}]\nfloat h() {{ return 1.0; }}\n')
+
+
 def test_glsl_layout_in_line_is_still_conflict_checked():
     """Raw does not mean unexamined: a verbatim `layout(...) in;` still merges with the stage's
     generated layout, so it collides with [compute]."""
-    from tlang.errors import TlangAttributeError
-
     src = """\
 [compute(8)]
 [glsl(layout(local_size_x = 4) in;)]
