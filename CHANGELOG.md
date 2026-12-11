@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A program that doesn't configure `logging` sees tlang's warnings and errors during a build again. The build
+  cache hid them, so with `strict=False` a failed kernel was silent.
 - A module that fails while its interfaces or constants are resolved raises its own error, where a module that
   includes it made the build raise `KeyError`. A template error outside a function names its module and line,
   once, however many modules include it.

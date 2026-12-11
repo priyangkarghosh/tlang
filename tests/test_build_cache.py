@@ -597,3 +597,22 @@ def test_a_well_typed_hand_written_entry_decodes(tmp_path):
     (tmp_path / f'{key}.tree').write_bytes(zlib.compress(json.dumps(payload).encode()))
     record, status = BuildCache(tmp_path).get(key)
     assert status == 'disk' and record.log == [build_cache.LogLine('x', 30, 'm')]
+
+
+def test_a_build_still_logs_when_logging_is_not_configured(monkeypatch):
+    from tlang.compiler.build_cache import LogCapture
+
+    class Recording(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    seen: list[str] = []
+    monkeypatch.setattr(logging, 'lastResort', Recording(logging.WARNING))
+    logger = logging.getLogger('tlang_unconfigured')
+    logger.propagate = False
+    capture = LogCapture()
+    with capture.capture('tlang_unconfigured'):
+        logger.info('quiet')
+        logger.warning('loud')
+    assert seen == ['loud']
+    assert [line.message for line in capture.lines] == ['loud']

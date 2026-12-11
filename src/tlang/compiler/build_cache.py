@@ -388,6 +388,7 @@ class LogCapture(logging.Handler):
         self._forward_from: int | None = None
         self._others: list[logging.Handler] = []
         self._parent: logging.Logger | None = None
+        self._unhandled = False
 
     def emit(self, record: logging.LogRecord) -> None:
         if not _linking.get():
@@ -396,12 +397,15 @@ class LogCapture(logging.Handler):
             for handler in self._others:
                 if record.levelno >= handler.level: handler.handle(record)
             if self._parent is not None: self._parent.handle(record)
+        elif self._unhandled and logging.lastResort is not None and record.levelno >= logging.lastResort.level:
+            logging.lastResort.handle(record)  # what logging does when nothing else handles it
 
     @contextmanager
     def capture(self, name: str = 'tlang') -> Iterator['LogCapture']:
         target = logging.getLogger(name)
         level, propagate, handlers = target.level, target.propagate, list(target.handlers)
         effective = target.getEffectiveLevel()
+        self._unhandled = not target.hasHandlers()
         if effective > logging.WARNING:
             # Lowered for the build only; the caller's handlers still see just what `effective` allowed.
             self._forward_from, self._others = effective, handlers
