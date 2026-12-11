@@ -287,7 +287,8 @@ class Graph:
         in_place = self._launches == 0 or self._launches % 2 == 1
         if in_place: return resource
         if isinstance(resource, (tuple, list)):
-            return type(resource)(self.current(part) for part in resource)
+            parts = [self.current(part) for part in resource]
+            return parts if isinstance(resource, list) else tuple(parts)
         return self._swapped().get(id(resource), resource)
 
     def _swapped(self) -> dict[int, Any]:

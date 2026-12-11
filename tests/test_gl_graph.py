@@ -4,6 +4,7 @@
 # -------------------------------------------------------------
 
 import random
+from collections import namedtuple
 
 import numpy as np
 import pytest
@@ -255,6 +256,7 @@ def test_bindings_swap_what_is_inside_a_tuple(gl_ctx, k, buf, tex):
     for _ in range(2): g.launch()
     assert seen[0] == dict(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
     assert seen[1] == dict(src=(b, 0, 256), dst=a, maps=[t, s], amount=1)
+    assert g.current(namedtuple('Pair', 'x y')(a, s)) == (b, t)
 
 
 def test_clear_keeps_whose_turn_it_is(gl_ctx, k, buf):
