@@ -120,3 +120,20 @@ void fs() { gl_FragDepth = broken_ident; }
     err = exc_info.value
     assert err.entry_point == 'fs' and 'FRAG' in err.stage
     assert 'broken_ident' in err.source
+
+
+@pytest.mark.parametrize('attrs, line', [
+    ("[glsl(uniform float a = broken_ident;)]\n", 1),
+    ("[glsl(\n    uniform float a;\n    uniform float b = broken_ident;\n)]\n", 3),
+    ("[glsl(\n    layout(local_size_x = 1) in;\n    uniform float b = broken_ident;\n)]\n", 3),
+    ("[glsl(uniform float a;),\n glsl(\n    uniform float b = broken_ident;\n)]\n", 3),
+])
+def test_an_error_in_glsl_has_its_own_line(gl_ctx, make_shader_dir, attrs, line):
+    from tlang import ShaderManager
+    from tlang.errors import TlangCompileError
+
+    size = '' if 'local_size' in attrs else '[numthreads(1, 1, 1)]\n'
+    use = 'float x = a;' if 'float a = ' in attrs else 'float x = b;'
+    d = make_shader_dir({'demo.tlang': f"{attrs}[shader('compute')]\n{size}void cs() {{ {use} }}\n"})
+    with pytest.raises(TlangCompileError, match=f'^demo:{line}: '):
+        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))

@@ -18,3 +18,4 @@ class Attribute:
     args: list[str]
     kwargs: dict[str, str]
     location: SourceLocation | None = None
+    args_line: int | None = None  # where `raw_args` starts
