@@ -12,7 +12,7 @@ from collections import defaultdict
 from functools import lru_cache
 import regex as re
 
-from tlang.compiler.binding_registry import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
+from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.glsl_scan import mask, macro_bodies, match_brace, split_top_level, statement_field_names, used_macros
 from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
 

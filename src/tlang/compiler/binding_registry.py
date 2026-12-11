@@ -18,6 +18,9 @@ from OpenGL.GL import (
 )
 import regex as re
 
+from tlang.compiler.declarations import (
+    ATOMIC_COUNTER_PATTERN, BINDING_PATTERN, BLOCK_PATTERN, OFFSET_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN,
+)
 from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
@@ -79,68 +82,6 @@ BLOCK_NOUN: dict[str, str] = {
 # when the driver doesn't say
 FALLBACK_STAGE_LIMIT = 8
 FALLBACK_MAX_BINDINGS = 8
-
-BUFFER_QUALIFIER = r"(?:readonly|writeonly|coherent|volatile|restrict)"
-
-
-def _block_layout_pattern(keyword: str) -> re.Pattern:
-    """A block up to its '{', with the layout's arguments, the qualifiers and the name."""
-    return re.compile(
-        rf"layout\s*\(\s*([^)]*?)\s*\)\s*((?:{BUFFER_QUALIFIER}\s+)*){keyword}\s+(\w+)\s*{{",
-        re.MULTILINE,
-    )
-
-BLOCK_PATTERN: dict[str, re.Pattern] = {
-    'buffer': _block_layout_pattern('buffer'),
-    'uniform': _block_layout_pattern('uniform'),
-}
-
-BINDING_PATTERN = re.compile(r"\bbinding\s*=\s*(\d+)\b")
-
-_OPAQUE_DIMS = ('1D', '2D', '3D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DMS', '2DMSArray', 'Buffer', '2DRect')
-
-_SHADOW_DIMS = ('1D', '2D', 'Cube', '1DArray', '2DArray', 'CubeArray', '2DRect')
-
-
-def _type_alternation(*names: str) -> str:
-    return '|'.join(sorted(set(names), key=len, reverse=True))
-
-
-SAMPLER_TYPE_ALT = _type_alternation(
-    *(f'{prefix}sampler{dim}' for prefix in ('', 'i', 'u') for dim in _OPAQUE_DIMS),
-    *(f'sampler{dim}Shadow' for dim in _SHADOW_DIMS),
-)
-IMAGE_TYPE_ALT = _type_alternation(
-    *(f'{prefix}image{dim}' for prefix in ('', 'i', 'u') for dim in _OPAQUE_DIMS),
-)
-
-OPAQUE_TYPE_ALT: dict[str, str] = {'texture': SAMPLER_TYPE_ALT, 'image': IMAGE_TYPE_ALT}
-
-
-def _opaque_uniform_pattern(type_alt: str) -> re.Pattern:
-    """A declaration of one of the types, with its type and name."""
-    return re.compile(
-        rf"\buniform\s+(?:{BUFFER_QUALIFIER}\s+)*({type_alt})\s+(\w+)\s*(?:\[[^\]]*\])?\s*;",
-        re.MULTILINE,
-    )
-
-
-# what may come before one. A pattern for both took 60 times as long
-OPAQUE_PREFIX_PATTERN = re.compile(
-    rf"layout\s*\(\s*([^)]*)\s*\)\s*(?:{BUFFER_QUALIFIER}\s+)*$"
-)
-
-OPAQUE_PATTERN: dict[str, re.Pattern] = {
-    kind: _opaque_uniform_pattern(type_alt) for kind, type_alt in OPAQUE_TYPE_ALT.items()
-}
-
-# a counter has a binding and an offset, which go in the GLSL as moderngl doesn't reflect it
-ATOMIC_COUNTER_PATTERN = re.compile(
-    r"\buniform\s+atomic_uint\s+(\w+)\s*(?:\[[^\]]*\])?\s*;",
-    re.MULTILINE,
-)
-
-OFFSET_PATTERN = re.compile(r"\boffset\s*=\s*(\d+)\b")
 
 
 # None where GL doesn't say

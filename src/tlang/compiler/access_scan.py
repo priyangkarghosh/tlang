@@ -7,7 +7,7 @@
 
 import regex as re
 
-from tlang.compiler.binding_registry import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
+from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.dead_code import INSTANCE_TAIL_PATTERN
 from tlang.compiler.glsl_scan import (
     macro_bodies, mask, match_brace, split_top_level, statement_field_names,

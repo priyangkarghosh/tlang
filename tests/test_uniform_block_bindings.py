@@ -13,7 +13,8 @@ import logging
 import pytest
 
 import tlang.compiler.binding_registry as br
-from tlang.compiler.binding_registry import BindingRegistry, BLOCK_PATTERN
+from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.declarations import BLOCK_PATTERN
 from tlang.compiler.dead_code import remove_dead_blocks
 from tlang.errors import TlangBindingError
 from tlang.shader_stages import ShaderStage
