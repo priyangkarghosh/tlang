@@ -52,7 +52,7 @@ class Pipeline:
 
     def __init__(
         self, ctx: Context, name: str, program: Program, bindings: Mapping[str, int] | None = None,
-        texture_units: Mapping[str, int] | None = None, image_units: Mapping[str, int] | None = None,
+        texture_units: Mapping[str, int | tuple[int, ...]] | None = None, image_units: Mapping[str, int] | None = None,
         atomic_counters: Mapping[str, tuple[int, int]] | None = None,
     ):
         self._ctx = ctx
@@ -71,7 +71,7 @@ class Pipeline:
         self._buffer_source: Mapping[str, Buffer] | None = None
         # name -> assigned texture/image unit, the sampler/image counterpart of `_bindings` --
         # see `Kernel.texture_units`/`Kernel.image_units`, which this mirrors.
-        self._texture_units: dict[str, int] = dict(texture_units) if texture_units is not None else {}
+        self._texture_units: dict[str, int | tuple[int, ...]] = dict(texture_units) if texture_units is not None else {}
         self._image_units: dict[str, int] = dict(image_units) if image_units is not None else {}
         # name -> (binding, offset-within-binding), pruned to counters this program's linked
         # GL_ATOMIC_COUNTER_BUFFER interface actually reports active -- see
@@ -115,7 +115,7 @@ class Pipeline:
     def bindings(self) -> Mapping[str, int]: return self._bindings # handle -> assigned SSBO binding
 
     @property
-    def texture_units(self) -> Mapping[str, int]: return self._texture_units # name -> assigned texture unit
+    def texture_units(self) -> Mapping[str, int | tuple[int, ...]]: return self._texture_units # name -> assigned texture unit, or an array's
 
     @property
     def image_units(self) -> Mapping[str, int]: return self._image_units # name -> assigned image unit

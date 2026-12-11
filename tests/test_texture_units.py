@@ -500,8 +500,7 @@ def test_sampler_array_takes_a_texture_per_element(gl_ctx, make_shader_dir):
     result = gl_ctx.buffer(reserve=20)
 
     units = kernel.texture_units
-    array_units = set(range(units['maps'], units['maps'] + 3))
-    assert array_units.isdisjoint({units['first'], units['other']})
+    assert len({units['first'], units['other'], *units['maps']}) == 5
 
     kernel.bind(first=first, maps=(a, b, c), other=other, Result=result)
     kernel.dispatch(1)

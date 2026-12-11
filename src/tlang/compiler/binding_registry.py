@@ -497,7 +497,7 @@ class BindingRegistry():
 
     @staticmethod
     def assign_opaque_units(
-        linked: ComputeShader | Program, texture_canon: dict[str, int], image_canon: dict[str, int],
+        linked: ComputeShader | Program, texture_canon: dict[str, int | tuple[int, ...]], image_canon: dict[str, int],
     ) -> None:
         """Push each canon's unit into the linked artifact's reflected uniform, post-link.
 
@@ -515,35 +515,33 @@ class BindingRegistry():
         to suppress it. The driver's own reflection is authoritative here, so the narrow set
         is free.
 
-        An array takes a unit per element, in a row from its canon's. Only the linked program knows how
-        long it is, so that is found here too: an array keeps its canon's unit if those after it are free,
-        else it moves to the first run that is.
+        A sampler array takes a unit per element: its canon's, then the lowest free ones, so its entry becomes
+        a tuple. Only the linked program knows how long it is.
         """
-        for kind, canon in (('texture', texture_canon), ('image', image_canon)):
+        for canon in (texture_canon, image_canon):
             reflected = {n: u for n in list(canon) if isinstance(u := linked.get(n, None), Uniform)}
             for name in [n for n in canon if n not in reflected]: del canon[name]
 
-            lengths = {n: getattr(u, 'array_length', 1) for n, u in reflected.items()}
             taken = set(canon.values())
-            for name in sorted(n for n in canon if lengths[n] > 1):
-                taken.remove(canon[name])
-                max_pool, pool_source = BindingRegistry._max_pool(linked.ctx, kind)
-                for first in (canon[name], *range(max_pool)):
-                    run = range(first, first + lengths[name])
-                    if run.stop <= max_pool and taken.isdisjoint(run): break
-                else:
+            for name in canon if canon is texture_canon else ():
+                length = getattr(reflected[name], 'array_length', 1)
+                if length == 1: continue
+                max_pool, pool_source = BindingRegistry._max_pool(linked.ctx, 'texture')
+                free = [unit for unit in range(max_pool) if unit not in taken][:length - 1]
+                if len(free) < length - 1:
                     raise TlangBindingError(
-                        f"out of {BLOCK_NOUN[kind]} units for the {lengths[name]} of '{name}' "
+                        f"out of sampler units for the {length} elements of '{name}' "
                         f"(unit ceiling {max_pool}, from {pool_source})"
                     )
-                canon[name] = first
-                taken.update(run)
+                canon[name] = (canon[name], *free)
+                taken.update(free)
 
-            for name, unit in canon.items():
+            for name, held in canon.items():
                 # not through moderngl: its `Uniform.value` ignores the image types it doesn't know
                 # (integer images, image arrays), which then all stay at unit 0
-                units = (ctypes.c_int * lengths[name])(*range(unit, unit + lengths[name]))
-                gl_raw.call(glProgramUniform1iv, linked.glo, reflected[name].location, lengths[name], units)
+                units = held if isinstance(held, tuple) else (held,)
+                values = (ctypes.c_int * len(units))(*units)
+                gl_raw.call(glProgramUniform1iv, linked.glo, reflected[name].location, len(units), values)
 
     @staticmethod
     def _allocate_counter_canon(

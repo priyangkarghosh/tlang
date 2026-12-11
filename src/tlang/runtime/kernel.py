@@ -172,7 +172,7 @@ class Kernel:
 
     def __init__(
         self, ctx: Context, name: str, shader: ComputeShader, bindings: Mapping[str, int] | None = None,
-        texture_units: Mapping[str, int] | None = None, image_units: Mapping[str, int] | None = None,
+        texture_units: Mapping[str, int | tuple[int, ...]] | None = None, image_units: Mapping[str, int] | None = None,
         atomic_counters: Mapping[str, tuple[int, int]] | None = None,
     ):
         self._ctx = ctx
@@ -213,7 +213,7 @@ class Kernel:
         # every sampler/image uniform this artifact declares, decided by
         # `BindingRegistry.allocate_opaque_units` before the program ever links. Two separate
         # pools, exactly like SSBO vs UBO above.
-        self._texture_units: dict[str, int] = dict(texture_units) if texture_units is not None else {}
+        self._texture_units: dict[str, int | tuple[int, ...]] = dict(texture_units) if texture_units is not None else {}
         self._image_units: dict[str, int] = dict(image_units) if image_units is not None else {}
 
         # name -> Texture / (Texture, read, write, level, format) recorded by `bind_texture`/
@@ -281,7 +281,7 @@ class Kernel:
     def bindings(self) -> Mapping[str, int]: return self._bindings # handle -> assigned SSBO binding
 
     @property
-    def texture_units(self) -> Mapping[str, int]: return self._texture_units # name -> assigned texture unit
+    def texture_units(self) -> Mapping[str, int | tuple[int, ...]]: return self._texture_units # name -> assigned texture unit, or an array's
 
     @property
     def image_units(self) -> Mapping[str, int]: return self._image_units # name -> assigned image unit
@@ -984,7 +984,7 @@ class Kernel:
             if wrote: shadow.gen = self._bound_generation = bump_ssbo_table_generation()
         if not wrote: self._bound_generation = _ssbo_table_generation
 
-    def _resolve_texture_unit(self, name: str) -> int:
+    def _resolve_texture_unit(self, name: str) -> int | tuple[int, ...]:
         """Resolve `name`'s GL texture unit from the static canon (`self._texture_units`,
         decided by `BindingRegistry.allocate_opaque_units` before the program ever links).
         Raises `TlangBindingError` if `name` isn't a declared sampler uniform -- that's a typo.

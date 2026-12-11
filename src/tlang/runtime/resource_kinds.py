@@ -69,7 +69,7 @@ def glsl_type(uniform: Uniform) -> str:
 
 
 def declarations(
-    mglo: Any, bindings: Mapping[str, Any], texture_units: Mapping[str, int],
+    mglo: Any, bindings: Mapping[str, Any], texture_units: Mapping[str, Any],
     image_units: Mapping[str, int], counters: Mapping[str, Any],
 ) -> dict[str, Declaration]:
     """Every name `bind()` routes for one linked artifact -> its kind and GLSL type. Only names
@@ -115,11 +115,11 @@ def fits_declared(decl: Declaration, value: Any) -> bool:
     )
 
 
-def use_texture(value: Any, unit: int) -> None:
-    """Bind a sampler's texture to its unit, or a sampler array's to their units from `unit` on."""
-    if isinstance(value, (tuple, list)):
-        for i, texture in enumerate(value): texture.use(unit + i)
-    else: value.use(unit)
+def use_texture(value: Any, units: int | tuple[int, ...]) -> None:
+    """Bind a sampler's texture to its unit, or a sampler array's to theirs."""
+    if isinstance(units, tuple):
+        for texture, unit in zip(value, units, strict=True): texture.use(unit)
+    else: value.use(units)
 
 
 def _fits(kind: str, value: Any) -> bool:
