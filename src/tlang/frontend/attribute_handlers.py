@@ -129,7 +129,10 @@ class AttributeHandlers:
         origin = f"[glsl] at {ctx.attr.location}"
         for direction, tokens in claims.items():
             ctx.stage_config.set_layout(direction, tokens, origin, exclusive=True, loc=ctx.attr.location)
-        ctx.stage_config.add_decl(remainder, origin)
+        text = remainder.lstrip('\n')
+        line = (ctx.attr.args_line or 0) + len(remainder) - len(text)
+        location = SourceLocation(ctx.shader_name, line) if ctx.attr.args_line else None
+        ctx.stage_config.add_decl(text.rstrip('\n'), origin, location)
 
     _SHARED_RE = re.compile(r'^\s*(\w+)\s+(\w+\s*(?:\[[^\]]*\])?(?:\s*,\s*\w+\s*(?:\[[^\]]*\])?)*)\s*;?\s*$')
 

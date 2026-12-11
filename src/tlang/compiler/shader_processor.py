@@ -364,7 +364,7 @@ class ShaderProcessor:
                     direction, tokens, origin=f"stage defaults for '{func.stage.value}'" if func.stage else 'stage defaults',
                 )
 
-        func.config = stage_config.emit()
+        func.config = stage_config.emit(func.name)
 
     _PIPELINE_ORDER: tuple[ShaderStage, ...] = (
         ShaderStage.VERT, ShaderStage.TESC, ShaderStage.TESE, ShaderStage.GEOM, ShaderStage.FRAG,

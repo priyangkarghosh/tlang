@@ -49,8 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With `strict=False`, an entry point with a wrong `printf`, a missing `[export]` or no `[numthreads]` no
   longer takes its module's other kernels with it.
 - Calling one of GLSL's functions no longer fails when an included module has a private function of that name.
-- A compile error in `[glsl(...)]` points at its function's line, and one with warnings before it at its own
-  line. A compute shader with no `[numthreads]` is an error that says so.
+- A compile error in `[glsl(...)]`, or with warnings before it, points at its own line. A compute
+  shader with no `[numthreads]` is an error that says so.
 - An `[include]` of a module that isn't there names its line and suggests a close name.
 - An interface member may be `float[4] x` or `float x[2][2]`, and an `[extern]` default may be `16u` or
   `0xFF`. An infinite or NaN `[extern]` float is an error, where it made invalid GLSL.

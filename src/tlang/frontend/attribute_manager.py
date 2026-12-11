@@ -278,6 +278,7 @@ class AttributeManager:
         for start, end in blocks:
             for attr in cls.split_attr_block(line_str[start:end].strip(), location, diagnostics):
                 attr.location = location
+                attr.args_line = start_index + line_str.count('\n', 0, line_str.find(attr.raw_args, start))
                 attrs.append(attr)
 
         if scope is Scope.GLOBAL and attrs and _PROTOTYPE.match(masked, run_end):

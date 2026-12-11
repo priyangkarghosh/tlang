@@ -106,6 +106,7 @@ class LayoutQualifier:
 class RawDecl:
     text: str
     origin: str
+    location: SourceLocation | None = None
 
 
 @dataclass(slots=True)
@@ -139,12 +140,16 @@ class StageConfig:
         q.origin = origin
         if exclusive: q.exclusive = True
 
-    def add_decl(self, text: str, origin: str) -> None:
-        if text.strip(): self.decls.append(RawDecl(text, origin))
+    def add_decl(self, text: str, origin: str, location: SourceLocation | None = None) -> None:
+        if text.strip(): self.decls.append(RawDecl(text, origin, location))
 
-    def emit(self) -> list[str]:
-        """The lines of `FunctionDef.config`."""
-        lines = [d.text for d in self.decls]
+    def emit(self, name: str) -> list[str]:
+        """The lines of `FunctionDef.config`, for the function `name`."""
+        lines: list[str] = []
+        for d in self.decls:
+            if d.location: lines.append(f'#line {d.location.line} "{d.location.module}"')
+            lines.append(d.text)
+            if d.location: lines.append(f'#line 1 "FUNC_CONFIG({name})"')
         for direction in ('in', 'out'):
             if not (q := self.layouts.get(direction)) or not q.tokens: continue
             parts = [k if v is None else f'{k} = {v}' for k, v in q.tokens.items()]
@@ -266,7 +271,7 @@ def parse_glsl_block(raw: str) -> tuple[dict[Direction, dict[str, str | None]], 
         return ''
 
     remainder = _LAYOUT_LINE_RE.sub(repl, raw)
-    return claims, remainder.strip('\n')
+    return claims, remainder
 
 
 class AttrRegistry:
