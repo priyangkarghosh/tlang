@@ -7,57 +7,35 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import regex as re
+
+# an apostrophe's string ends with its line, as `#error can't` isn't one
+_MASKED = re.compile(
+    r'''//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*(?:"|\\?\Z)|'(?:\\[^\n]|[^'\\\n])*'?''', re.DOTALL,
+)
+_DIRECTIVE = re.compile(r'^[ \t]*#(?:\\\n|[^\n])*', re.MULTILINE)
+_NOT_NEWLINE = re.compile(r'[^\n]')
+
+
+def _blank(match: re.Match) -> str:
+    return _NOT_NEWLINE.sub(' ', match.group())
+
 
 def mask_comments_and_strings(src: str, mask_strings: bool = True) -> str:
-    """Return a same-length copy of ``src`` with ``//`` / ``/* */`` comments
-    (and, unless ``mask_strings`` is False, ``"..."`` / ``'...'`` string
-    literals) blanked out to spaces.
+    """`src` with its comments and strings blanked, every offset kept.
 
-    Newlines are always preserved (even inside block comments), so line
-    numbers computed against the mask line up exactly with the original
-    text. Callers should use the mask only to locate/measure things (regex
-    matches, bracket depth, …) and slice the real content out of ``src``.
-
-    ``mask_strings=False`` masks comments only, leaving quote characters and
-    their contents untouched -- for callers whose own parsing (e.g. a regex
-    with quoted-value alternatives) needs to see real quotes, but still
-    wants a comment's contents to never look structural.
+    `mask_strings=False` blanks only the comments.
     """
-    out = list(src)
-    n = len(src)
-    i = 0
-    while i < n:
-        two = src[i:i + 2]
+    def blank(match: re.Match) -> str:
+        keep = not mask_strings and match.group()[0] in '"\''
+        return match.group() if keep else _blank(match)
 
-        if two == '//':
-            end = j if (j := src.find('\n', i)) != -1 else n
-            for k in range(i, end): out[k] = ' '
-            i = end
-            continue
+    return _MASKED.sub(blank, src)
 
-        if two == '/*':
-            end = j + 2 if (j := src.find('*/', i + 2)) != -1 else n
-            for k in range(i, end):
-                if out[k] != '\n': out[k] = ' '
-            i = end
-            continue
 
-        if (quote := src[i]) in ('"', "'"):
-            j = i + 1
-            while j < n:
-                if src[j] == '\\': j += 2; continue
-                j += 1
-                if src[j - 1] == quote: break
-            # Always skip over the whole string (so e.g. a `//` inside a quoted URL isn't
-            # mistaken for a comment start below); only blank it when mask_strings is set.
-            if mask_strings:
-                for k in range(i, min(j, n)):
-                    if out[k] != '\n': out[k] = ' '
-            i = j
-            continue
-
-        i += 1
-    return ''.join(out)
+def mask_directives(masked: str) -> str:
+    """Text masked by `mask_comments_and_strings` with its preprocessor directives blanked too."""
+    return _DIRECTIVE.sub(_blank, masked)
 
 
 # Tlang-defined convenience aliases for `#extension` sets, expanded by

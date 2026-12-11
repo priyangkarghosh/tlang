@@ -14,7 +14,7 @@ from tlang.frontend.attribute import Attribute
 from tlang.errors import SourceLocation, TlangSyntaxError
 from tlang.frontend.interface_registry import ExternConst, InterfaceTable
 from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import mask_comments_and_strings
+from tlang.shader_utils import mask_comments_and_strings, mask_directives
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import NamedTuple
@@ -215,8 +215,9 @@ class FunctionManager:
         keyed_funcs: dict[str, list[FunctionDef]] = {}
 
         # Mask used only to locate headers and match braces, so comments/strings/`if (x) {`
-        # can't be mistaken for a function. Bodies are always sliced from the original `src`.
-        mask = mask_comments_and_strings(src)
+        # can't be mistaken for a function, nor one a macro defines. Bodies are always sliced from
+        # the original `src`.
+        mask = mask_directives(mask_comments_and_strings(src))
 
         search_pos: int = 0
         while match := FUNC_PATTERN.search(mask, search_pos):

@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A buffer, sampler or function that only a macro names is no longer stripped, which failed the build with an
+  undefined variable. A macro that defines a function over several lines works, and an apostrophe in an
+  `#error` no longer hides the rest of the file.
 - A parameter or a local named like a struct constant is no longer read as that constant, and a local `const S
   s = S(...);` no longer replaces the members of every other `s`.
 - Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`

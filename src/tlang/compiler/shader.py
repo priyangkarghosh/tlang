@@ -762,7 +762,7 @@ class Shader:
         prev_index, prev_vctx = 0, None
         for index, ssl in sorted(map.items()):
             span = ssl.data.count('\n') > 1
-            incl = 'include' in ssl.data
+            incl = '{%' in ssl.data  # a Jinja statement may add lines
             emit = ssl.vctx != prev_vctx or (index - prev_index) != 1
 
             if emit or span or incl: parts.append(f'#line {index} "{ssl.vctx}"\n')

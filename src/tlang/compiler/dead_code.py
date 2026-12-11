@@ -14,7 +14,7 @@ from collections import defaultdict
 import regex as re
 
 from tlang.compiler.binding_registry import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
-from tlang.compiler.glsl_scan import mask, match_brace, split_top_level, statement_field_names
+from tlang.compiler.glsl_scan import mask, macro_bodies, match_brace, split_top_level, statement_field_names, used_macros
 from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
     run before `allocate_artifact` so bindings are only spent on survivors.
     """
     masked = mask(src)
+    macros = used_macros(src, masked)
     removable: list[tuple[int, int]] = []
 
     for keyword in keywords:
@@ -66,7 +67,7 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
                 logger.warning("DCE: %s block '%s' has no field/instance name to check -- keeping.", keyword, block_name)
                 continue
 
-            rest = masked[:lm.start()] + masked[block_end:]
+            rest = f'{masked[:lm.start()]} {macros} {masked[block_end:]}'
             if any(re.search(r'\b' + re.escape(n) + r'\b', rest) for n in search_names):
                 continue  # at least one name is referenced elsewhere -- keep
 
@@ -94,11 +95,12 @@ def remove_dead_opaque(src: str) -> str:
     kernel could run out of units it never needed. Must run before the units are allocated.
     """
     masked = mask(src)
+    uses = f'{masked} {used_macros(src, masked)}'
     removable: list[tuple[int, int]] = []
     for pattern in OPAQUE_PATTERN.values():
         for m in pattern.finditer(masked):
             name = m.group(2)
-            if len(re.findall(r'\b' + re.escape(name) + r'\b', masked)) > 1: continue
+            if len(re.findall(r'\b' + re.escape(name) + r'\b', uses)) > 1: continue
             prefix = OPAQUE_PREFIX_PATTERN.search(masked, 0, m.start())
             removable.append((prefix.start() if prefix else m.start(), m.end()))
     if not removable: return src
@@ -199,7 +201,8 @@ def _analyze_reachability(
     module_scope_text.append(masked[cursor:])
     module_calls = {m.group(1) for m in CALL_SITE_PATTERN.finditer(''.join(module_scope_text))}
 
-    roots = {'main'} | (module_calls & by_name.keys())
+    macros = set(re.findall(r'\w+', used_macros(src, masked)))
+    roots = {'main'} | ((module_calls | macros) & by_name.keys())
     reachable: set[str] = set()
     stack = list(roots)
     while stack:
@@ -212,7 +215,7 @@ def _analyze_reachability(
     for n in reachable:
         reachable_unresolved |= unresolved.get(n, set())
 
-    return spans, reachable, reachable_unresolved
+    return spans, reachable, reachable_unresolved - macro_bodies(src).keys()
 
 
 def remove_dead_functions(src: str) -> str:

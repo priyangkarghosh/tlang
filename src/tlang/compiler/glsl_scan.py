@@ -18,7 +18,7 @@ import regex as re
 # Comments, strings and preprocessor lines, blanked before scanning so none of
 # them count as a use. Blanked character-for-character to preserve offsets.
 MASK_PATTERN = re.compile(
-    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|^[ \t]*#[^\n]*',
+    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|^[ \t]*#(?:[^\n\\/]++|\\\n|//[^\n]*|/\*.*?\*/|[^\n])*+',
     re.DOTALL | re.MULTILINE,
 )
 
@@ -45,6 +45,27 @@ def _blank(match: re.Match) -> str:
     text = match.group(0)
     if '\n' not in text: return ' ' * len(text)
     return _NOT_NEWLINE.sub(' ', text)
+
+
+_DEFINE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)((?:\\\n|[^\n])*)', re.MULTILINE)
+
+
+def macro_bodies(src: str) -> dict[str, str]:
+    """Each macro `src` defines, and its text after the name. Several definitions are joined."""
+    bodies: dict[str, str] = {}
+    for m in _DEFINE.finditer(src):
+        bodies[m.group(1)] = bodies.get(m.group(1), '') + ' ' + m.group(2)
+    return bodies
+
+
+def used_macros(src: str, masked: str) -> str:
+    """The text of the macros that `masked`, or another such macro, names."""
+    bodies, text = macro_bodies(src), masked
+    used: list[str] = []
+    while (names := [name for name in bodies if re.search(rf'\b{name}\b', text)]):
+        text = ' '.join(bodies.pop(name) for name in names)
+        used.append(text)
+    return ' '.join(used)
 
 
 def match_brace(text: str, open_pos: int) -> int | None:
