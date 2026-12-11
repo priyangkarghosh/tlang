@@ -255,13 +255,19 @@ what would have been correct.
 
 ## Runtime layer
 
-`kernel.py`, `pipeline.py` and `buffer_pool.py` are the only modules that touch GL at
-run time rather than build time, and they have no dependency on the compiler.
+`runtime/` touches GL at run time rather than build time, and imports nothing of the compiler.
 
-`Kernel` and `Pipeline` reflect block bindings from the linked program *by name* and
-cache them, so they are agnostic to how allocation decided the numbers. `BufferPool`
-recycles buffers in power-of-two size classes with scope guards and use-after-free
-detection.
+- `artifact.py`: `Artifact`, a linked program and what is bound to it by name. `Kernel` adds
+  dispatching, and `Pipeline` adds drawing.
+- `binding_shadow.py`: GL has one binding table of each kind for every program, so binding one
+  replaces another's. Each table has a `generation`, which moves whenever something binds to it. An
+  artifact that finds it moved binds its resources again before it runs.
+- `graph.py`: `Graph`, a frame's passes laid out once.
+- `buffer_pool.py`: `BufferPool`, which recycles buffers in power-of-two size classes, with scope
+  guards and use-after-free detection.
+
+A `Kernel` binds when it is dispatched. A `Pipeline` also binds at once, as a caller may draw with
+`vao.render()`, which tlang doesn't see.
 
 ## Design constraints worth preserving
 
