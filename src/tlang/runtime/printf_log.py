@@ -336,19 +336,18 @@ class PrintfLog:
             return bytes(self._buffer.mapping[offset:offset + size])
         return self._buffer.read(size, offset=offset)
 
-    def _mark_slot_free(self, slot: int, pos: int, *, use_mapping: bool) -> None:
-        """After consuming the record at `slot` (originally written for position `pos`),
-        tell the GPU that slot is free again for the NEXT lap (`pos + capacity`) -- see the
-        module docstring's Vyukov explanation. This IS the ring's flow-control ack; there is
-        no separate scalar read cursor."""
-        packed = struct.pack('<I', (pos + self._capacity) & 0xFFFFFFFF)
+    def _mark_slots_free(self, slot: int, packed: bytes, *, use_mapping: bool) -> None:
+        """After consuming the records from `slot` on, tell the GPU that those slots are free
+        again for the NEXT lap (`pos + capacity`) -- see the module docstring's Vyukov
+        explanation. This IS the ring's flow-control ack; there is no separate scalar read
+        cursor."""
         offset = HEADER_BYTES + slot * 4
         if use_mapping:
             # Plain memory write to a coherent persistent mapping -- no GL call, and none
             # needed: CPU->GPU visibility needs no explicit sync under GL_MAP_COHERENT_BIT
             # (see PinnedBuffer's docstring). Only the other direction (GPU-write-then-
             # CPU-read) needs a fence, which the `ready[]` publish check already covers.
-            self._buffer.mapping[offset:offset + 4] = packed
+            self._buffer.mapping[offset:offset + len(packed)] = packed
         else:
             self._buffer.write(packed, offset=offset, sync=False)
 
@@ -369,15 +368,13 @@ class PrintfLog:
         ready_raw = self._fetch(HEADER_BYTES, self._capacity * 4, use_mapping=use_mapping)
         ready = np.frombuffer(ready_raw, dtype='<u4')
 
-        n_ready = 0
-        for i in range(self._capacity):
-            slot = (r + i) % self._capacity
-            if int(ready[slot]) != (r + i + 1) & 0xFFFFFFFF: break
-            n_ready += 1
+        start_slot = r % self._capacity
+        positions = np.arange(r, r + self._capacity, dtype=np.int64)
+        published = np.roll(ready, -start_slot) == (positions + 1).astype('<u4')
+        n_ready = self._capacity if published.all() else int(published.argmin())
         if n_ready == 0: return []
 
         data_offset = HEADER_BYTES + self._capacity * 4
-        start_slot = r % self._capacity
         first_chunk = min(n_ready, self._capacity - start_slot)
         chunks = [(start_slot, first_chunk)]
         if n_ready > first_chunk:
@@ -389,8 +386,10 @@ class PrintfLog:
         )
         results = decode_records_numpy(raw, n_ready, self._table)
 
-        for i in range(n_ready):
-            self._mark_slot_free((r + i) % self._capacity, r + i, use_mapping=use_mapping)
+        freed = (positions[:n_ready] + self._capacity).astype('<u4').tobytes()
+        for slot0, cnt in chunks:
+            packed, freed = freed[:cnt * 4], freed[cnt * 4:]
+            self._mark_slots_free(slot0, packed, use_mapping=use_mapping)
         self._read_cursor = r + n_ready
         return results
 
