@@ -61,6 +61,7 @@ def filled(shaders, gl_ctx):
         buffers[name].clear()
 
     layout = shaders.layout('Globals')
+    assert shaders.layout('Globals') is layout
     uniforms = np.zeros((), layout.dtype)
     uniforms['sun'], uniforms['q'] = (1, 2, 3), 4
     uniforms['arr'][1][0], uniforms['s'][1]['b'] = 5, 6

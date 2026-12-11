@@ -264,9 +264,18 @@ def create_pinned_buffer(
     return PinnedBufferFallback(ctx, size, read=read, write=write)
 
 
+def is_busy(buffer: PinnedBuffer | PinnedBufferFallback) -> bool:
+    """Whether a `wait()` would wait."""
+    fence = getattr(buffer, '_fence', None)
+    if fence is None: return False
+    gl_raw.clear_stale_errors('glClientWaitSync')
+    return glClientWaitSync(fence, 0, 0) == GL_TIMEOUT_EXPIRED
+
+
 __all__ = [
     'PinnedBuffer',
     'PinnedBufferFallback',
     'buffer_storage_supported',
     'create_pinned_buffer',
+    'is_busy',
 ]

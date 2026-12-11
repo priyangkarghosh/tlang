@@ -3,13 +3,15 @@
 # @description   Textures, buffers that grow, and drawing to them, alone and in a Graph.
 # -------------------------------------------------------------
 
+import moderngl as mgl
 import numpy as np
 import pytest
 
 import tlang
 from tlang import Buffer, Double, Graph, Texture
 from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
-from tlang.runtime import draw_targets
+from tlang.runtime import draw_targets, texture
+from tlang.runtime.pinned_buffer import create_pinned_buffer
 from tlang.runtime.texture import FORMATS
 
 pytestmark = pytest.mark.gl
@@ -109,6 +111,20 @@ def test_uploads_follow_one_another(gl_ctx):
     assert (pixels(t)[0, 2:4, 1:4] == 99).all() and (pixels(t) == 99).sum() == 24
 
 
+@pytest.mark.parametrize('busy, made', [(False, 1), (True, 3)])
+def test_uploads_hold_as_many_buffers_as_the_gpu_is_behind(gl_ctx, monkeypatch, busy, made):
+    sizes = []
+    def create(ctx, size, **options):
+        sizes.append(size)
+        return create_pinned_buffer(ctx, size, **options)
+
+    monkeypatch.setattr(texture, 'create_pinned_buffer', create)
+    monkeypatch.setattr(texture, 'is_busy', lambda _: busy)
+    t = Texture((2, 2))
+    for _ in range(5): t.upload(bytes(16))
+    assert sizes == [16] * made
+
+
 def test_an_upload_takes_any_layout_of_memory(gl_ctx):
     t, values = light(), np.arange(2048, dtype=np.float32).reshape(8, 16, 16)
     t.upload(values[:, ::2, ::4].copy(order='F'))
@@ -153,13 +169,23 @@ def test_a_graph_sees_that_a_buffer_grew(k):
         assert floats(b)[0] == size
 
 
+@pytest.mark.parametrize('use', [
+    Buffer.read, Buffer.read_late, Buffer.clear, lambda b: b.write(bytes(4)),
+])
+def test_what_shaders_wrote_to_a_buffer_is_there_first(gl_ctx, monkeypatch, use):
+    b, barriers = Buffer(4), []
+    monkeypatch.setattr(mgl.Context, 'memory_barrier', lambda _, bits: barriers.append(bits))
+    use(b)
+    assert barriers == [mgl.BUFFER_UPDATE_BARRIER_BIT]
+
+
 def test_late_reads_come_in_order(gl_ctx):
     b, seen = Buffer(4), []
     for n in range(8):
         b.write(np.uint32(n).tobytes())
         seen.append(b.read_late())
-    assert seen[:3] == [None] * 3
-    assert [int.from_bytes(s, 'little') for s in seen[3:]] == [0, 1, 2, 3, 4]
+    assert seen[:2] == [None] * 2
+    assert [int.from_bytes(s, 'little') for s in seen[2:]] == [0, 1, 2, 3, 4, 5]
 
 
 def test_drawing_to_a_texture(k):

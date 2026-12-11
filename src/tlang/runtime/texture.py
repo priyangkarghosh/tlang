@@ -16,7 +16,7 @@ from OpenGL import GL
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.draw_targets import forget_target
-from tlang.runtime.pinned_buffer import create_pinned_buffer
+from tlang.runtime.pinned_buffer import create_pinned_buffer, is_busy
 
 UPLOADS = 3  # how many of a texture's the GPU may be behind
 
@@ -171,8 +171,7 @@ class _Uploads:
     """Buffers that uploads to a texture take turns in, so that none waits for the last."""
 
     def __init__(self) -> None:
-        self._held: list[tuple[Any, mgl.Buffer]] = []  # each pinned, and as moderngl's
-        self._next = 0
+        self._held: list[tuple[Any, mgl.Buffer]] = []  # the oldest first. pinned, and moderngl's
 
     @contextmanager
     def holding(self, ctx: mgl.Context, pixels: Any) -> Iterator[mgl.Buffer]:
@@ -185,22 +184,22 @@ class _Uploads:
         pinned.fence()
 
     def _turn(self, ctx: mgl.Context, size: int) -> tuple[Any, mgl.Buffer]:
-        # the oldest, if there are enough and it's large enough
-        if len(self._held) == UPLOADS and self._held[self._next][0].size >= size:
-            due = self._held[self._next]
-        else:
+        # the oldest, unless the GPU is still to read it and there can be more
+        due = None
+        if self._held and (len(self._held) == UPLOADS or not is_busy(self._held[0][0])):
+            due = self._held.pop(0)
+            if due[0].size < size:
+                due[0].release()
+                due = None
+        if due is None:
             pinned = create_pinned_buffer(ctx, size, read=False)
             due = pinned, ctx.external_buffer(pinned.glo, pinned.size)
-            if len(self._held) < UPLOADS: self._held.append(due)
-            else:
-                self._held[self._next][0].release()
-                self._held[self._next] = due
-        self._next = (self._next + 1) % UPLOADS
+        self._held.append(due)
         return due
 
     def release(self) -> None:
         for pinned, _ in self._held: pinned.release()
-        self._held, self._next = [], 0
+        self._held = []
 
 
 __all__ = ['FORMATS', 'Texture']

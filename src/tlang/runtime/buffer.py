@@ -13,7 +13,7 @@ from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import COUNTERS, UNIFORM_BLOCKS, forget_buffer
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 
-FRAMES_LATE = 3  # how far behind the CPU the GPU may be
+FRAMES_LATE = 2  # how far behind the CPU the GPU may be
 
 
 class Buffer:
@@ -57,28 +57,33 @@ class Buffer:
         return True
 
     def write(self, data: Any, offset: int = 0) -> None:
-        self._gl.write(data, offset)
+        self._written().write(data, offset)
 
     def read(self, size: int = -1, offset: int = 0) -> bytes:
         """Its bytes, once the GPU has finished with it."""
-        return self._gl.read(size, offset)
+        return self._written().read(size, offset)
 
     def read_late(self, size: int = -1, offset: int = 0) -> bytes | None:
-        """Its bytes from a few calls ago, or None on the first calls. Doesn't wait for the GPU.
+        """Its bytes from 2 calls ago, or None on the first 2. Doesn't wait for the GPU.
 
         Call it once a frame, with the same `size`.
         """
-        return self._copies.take(self._gl, self.size - offset if size < 0 else size, offset)
+        return self._copies.take(self._written(), self.size - offset if size < 0 else size, offset)
 
     def clear(self) -> None:
         """Fills it with zeros."""
-        gl_raw.call(GL.glClearNamedBufferData, self.glo, GL.GL_R8UI, GL.GL_RED_INTEGER,
+        gl_raw.call(GL.glClearNamedBufferData, self._written().glo, GL.GL_R8UI, GL.GL_RED_INTEGER,
                     GL.GL_UNSIGNED_BYTE, None)
 
     def release(self) -> None:
         forget_buffer(self)
         self._copies.release()
         self._gl.release()
+
+    def _written(self) -> mgl.Buffer:
+        # with what shaders wrote in it
+        self._gl.ctx.memory_barrier(mgl.BUFFER_UPDATE_BARRIER_BIT)
+        return self._gl
 
     # what binds one calls these
     def bind_to_storage_buffer(self, binding: int, offset: int = 0, size: int = -1) -> None:
@@ -94,30 +99,22 @@ class _LateCopies:
     """Copies of a buffer, each read once the GPU has surely made it."""
 
     def __init__(self) -> None:
-        self._copies: list[Any] = []
-        self._next = 0
+        self._copies: list[Any] = []  # the oldest first
 
     def take(self, buffer: mgl.Buffer, size: int, offset: int) -> bytes | None:
         """Copies these bytes, and returns those copied `FRAMES_LATE` calls ago."""
-        ctx = buffer.ctx
         if self._copies and self._copies[0].size != size: self.release()
-        late = None
-        if len(self._copies) < FRAMES_LATE:
-            copy = create_pinned_buffer(ctx, size)
-            self._copies.append(copy)
-        else:
-            copy = self._copies[self._next]
-            self._next = (self._next + 1) % FRAMES_LATE
-            late = copy.read()
+        full = len(self._copies) > FRAMES_LATE
+        copy = self._copies.pop(0) if full else create_pinned_buffer(buffer.ctx, size)
+        self._copies.append(copy)
 
-        ctx.memory_barrier(mgl.BUFFER_UPDATE_BARRIER_BIT)
         gl_raw.call(GL.glCopyNamedBufferSubData, buffer.glo, copy.glo, offset, 0, size)
         copy.fence()
-        return late
+        return self._copies[0].read() if len(self._copies) > FRAMES_LATE else None
 
     def release(self) -> None:
         for copy in self._copies: copy.release()
-        self._copies, self._next = [], 0
+        self._copies = []
 
 
 __all__ = ['Buffer']

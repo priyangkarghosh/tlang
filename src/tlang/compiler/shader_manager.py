@@ -51,17 +51,12 @@ class ShaderManager(ShaderGroup):
         debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
         cache: bool | None = None, cache_dir: str | os.PathLike | None = None,
     ) -> None:
-        """Builds the shaders.
+        """Builds them, with `constants` for their `[extern]`s and `{{ }}`s.
 
-        Args:
-            constants: the values of the shaders' `[extern]`s and `{{ }}`s
-            ctx: the current context by default
-            version: of GLSL. The newest that `ctx` has by default
-            strict: whether a shader that fails raises, once the rest are built. Otherwise see
-                `failures`
-            keep_sources: keeps the GLSL of each stage, for `shaders['fx.blur'].sources`
-            debug: has `printf` print, to `stdout`
-            cache: whether a later run may reuse this build
+        A shader that fails raises once the rest are built, or if not `strict` is in `failures`.
+        `version` is GLSL's, such as '460 core'. `keep_sources` keeps each stage's GLSL, for
+        `shaders['fx.blur'].sources`, and `debug` has `printf` print, to `stdout`. `cache` lets a
+        later run reuse this build.
         """
         if ctx is None: ctx = get_context()
         if version is None: version = f'{ctx.version_code} core'
@@ -268,8 +263,8 @@ class ShaderManager(ShaderGroup):
     def stdout(self) -> PrintfStream | None:
         """What the shaders print, or None without `debug`:
 
-            sm.stdout.stream(sink=print)  # on a background thread
-            sm.stdout.stop()
-            sm.stdout.drain()  # the lines so far
+            shaders.stdout.drain()  # the lines so far
+            shaders.stdout.stream(print)  # as they come, from a background thread
+            shaders.stdout.stop()
         """
         return self._stdout

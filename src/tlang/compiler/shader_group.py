@@ -44,6 +44,7 @@ class ShaderGroup:
         self._artifacts: dict[str, Kernel | Pipeline] | None = None
         self._shared: dict[str, list[str]] = {}  # the modules of a name that several have
         self._groups: dict[str, ShaderGroup] = {}
+        self._layouts: dict[str, BufferLayout] = {}
         self._variant_groups: dict[tuple[Any, ...], ShaderGroup] = {}
 
     @property
@@ -75,6 +76,7 @@ class ShaderGroup:
         """How a buffer's members are laid out, from a kernel or pipeline that uses it."""
         from tlang.runtime.buffer_layout import layout_of
 
+        if buffer in self._layouts: return self._layouts[buffer]
         found: dict[str, BufferLayout] = {}
         names: set[str] = set()
         for artifact in self._all():
@@ -91,6 +93,7 @@ class ShaderGroup:
             if its_layout == layout: continue
             raise KeyError(f"'{first}' and '{other}' declare buffer '{buffer}' differently: "
                            f"get it from one of their modules")
+        self._layouts[buffer] = layout
         return layout
 
     def _all(self) -> Iterator[Kernel | Pipeline]:
