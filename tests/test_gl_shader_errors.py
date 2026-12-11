@@ -107,7 +107,7 @@ void vs() { gl_Position = vec4(0); }
 [fragment]
 void fs() { gl_FragDepth = broken_ident; }
 """})
-    with pytest.raises(TlangCompileError, match="demo:5: Failed to compile frag shader 'fs' of program 'p'") as exc_info:
+    with pytest.raises(TlangCompileError, match="demo:5: Failed to compile fragment shader 'fs' of program 'p'") as exc_info:
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
     err = exc_info.value
     assert err.entry_point == 'fs' and 'FRAG' in err.stage

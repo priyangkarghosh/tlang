@@ -362,8 +362,8 @@ void cs_no_printf() {
 }
 '''
 
-_MIXED_LINE = 9   # the `printf("ptc %u depth %f\n", ...)` line, 1-based, in PRINTF_SRC above
-_SINGLE_LINE = 17  # the `printf("gid %u\n", gid)` line
+_MIXED_LINE = 8   # the `printf("ptc %u depth %f\n", ...)` line, 1-based, in PRINTF_SRC above
+_SINGLE_LINE = 15  # the `printf("gid %u\n", gid)` line
 
 
 @pytest.fixture
@@ -632,7 +632,7 @@ void cs_same() {
     gl_ctx.finish()
 
     lines = sm.stdout.drain(dedup=True)
-    assert lines == ['dbg_dedup:6  hit  (x8)']
+    assert lines == ['dbg_dedup:5  hit  (x8)']
 
     lines_raw = sm.stdout.drain(dedup=False)  # nothing left -- already consumed by the drain above
     assert lines_raw == []

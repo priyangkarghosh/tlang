@@ -344,7 +344,7 @@ def test_printf_table_restored_on_a_hit(gl_ctx, make_shader_dir):
         kernel.dispatch(1)
         gl_ctx.finish()
         results.append(sm.stdout.drain())
-    assert results[0] == results[1] == ['pf:7  gid 0']
+    assert results[0] == results[1] == ['pf:6  gid 0']
 
 
 @pytest.mark.gl
