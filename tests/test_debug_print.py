@@ -308,6 +308,12 @@ def test_to_python_format_translates_every_specifier():
     assert to_python_format('a %d b %u c %f d %x e %%') == 'a %d b %d c %f d %x e %%'
 
 
+def test_a_percent_sign_without_arguments():
+    t = PrintfTable()
+    site = t.callsite(t.register_callsite('demo', 3, '100%% done\n', []))
+    assert format_record(site, ()) == 'demo:3  100% done'
+
+
 def test_dedup_collapses_only_consecutive_identical_lines_with_a_count():
     lines = ['a', 'a', 'a', 'b', 'a']
     assert PrintfStream._dedup(lines) == ['a  (x3)', 'b', 'a']

@@ -209,8 +209,7 @@ def format_record(callsite: PrintfCallSite, values: tuple) -> str:
     """One decoded record -> the line a caller sees: `module:line  message`, trailing
     newline(s) from the format string stripped (the sink -- `print` by default -- adds its
     own)."""
-    py_fmt = to_python_format(callsite.format)
-    msg = (py_fmt % tuple(values)) if values else py_fmt
+    msg = to_python_format(callsite.format) % tuple(values)
     return f'{callsite.location}  {msg.rstrip(chr(10))}'
 
 
