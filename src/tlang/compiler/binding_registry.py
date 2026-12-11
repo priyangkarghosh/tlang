@@ -15,7 +15,7 @@ from typing import Any
 from moderngl import ComputeShader, Context, Program, StorageBlock, Uniform, UniformBlock
 from OpenGL.GL import (
     GL_ACTIVE_RESOURCES, GL_ATOMIC_COUNTER_BUFFER, GL_BUFFER_BINDING,
-    glGetProgramInterfaceiv, glGetProgramResourceiv, glProgramUniform1i,
+    glGetProgramInterfaceiv, glGetProgramResourceiv, glProgramUniform1iv,
 )
 import regex as re
 
@@ -497,7 +497,7 @@ class BindingRegistry():
 
     @staticmethod
     def assign_opaque_units(
-        linked: ComputeShader | Program, texture_canon: dict[str, int], image_canon: dict[str, int],
+        linked: ComputeShader | Program, texture_canon: dict[str, int | tuple[int, ...]], image_canon: dict[str, int],
     ) -> None:
         """Push each canon's unit into the linked artifact's reflected uniform, post-link.
 
@@ -514,14 +514,34 @@ class BindingRegistry():
         unbound-at-dispatch check fire on artifacts that never had a bug, which trains people
         to suppress it. The driver's own reflection is authoritative here, so the narrow set
         is free.
+
+        A sampler array takes a unit per element: its canon's, then the lowest free ones, so its entry becomes
+        a tuple. Only the linked program knows how long it is.
         """
         for canon in (texture_canon, image_canon):
             reflected = {n: u for n in list(canon) if isinstance(u := linked.get(n, None), Uniform)}
             for name in [n for n in canon if n not in reflected]: del canon[name]
-            for name, unit in canon.items():
+
+            taken = set(canon.values())
+            for name in canon if canon is texture_canon else ():
+                length = getattr(reflected[name], 'array_length', 1)
+                if length == 1: continue
+                max_pool, pool_source = BindingRegistry._max_pool(linked.ctx, 'texture')
+                free = [unit for unit in range(max_pool) if unit not in taken][:length - 1]
+                if len(free) < length - 1:
+                    raise TlangBindingError(
+                        f"out of sampler units for the {length} elements of '{name}' "
+                        f"(unit ceiling {max_pool}, from {pool_source})"
+                    )
+                canon[name] = (canon[name], *free)
+                taken.update(free)
+
+            for name, held in canon.items():
                 # not through moderngl: its `Uniform.value` ignores the image types it doesn't know
                 # (integer images, image arrays), which then all stay at unit 0
-                gl_raw.call(glProgramUniform1i, linked.glo, reflected[name].location, unit)
+                units = held if isinstance(held, tuple) else (held,)
+                values = (ctypes.c_int * len(units))(*units)
+                gl_raw.call(glProgramUniform1iv, linked.glo, reflected[name].location, len(units), values)
 
     @staticmethod
     def _allocate_counter_canon(

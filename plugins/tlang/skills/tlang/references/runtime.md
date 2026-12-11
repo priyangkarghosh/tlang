@@ -208,7 +208,9 @@ in turn would: tlang finds the order, overlaps what it can and places every barr
 * A kernel takes a resource from its dispatch, then `graph.bind()`, then `buffer_source`, **never from
   earlier `kernel.bind()` calls**. A missing one raises at the next launch.
 * A uniform that one pass of a kernel gives, every pass of it must give (or `bind()`/`launch()` must).
-* `graph.call(f)` without `reads` is a full barrier on both sides. `f` binds what it uses itself.
+* `graph.call(f)` without `reads` is a full barrier on both sides. The graph binds
+  only kernels, so a draw in `f` must `pipeline.bind(**graph.bindings)`. Without it nothing raises for a
+  missing uniform, and the picture is wrong.
 * `graph.swap(a, b)` exchanges two resources every other launch. Outside the graph, read
   `graph.current(a)`.
 * `alias(texture, view)` is **required** for a `glTextureView` a graph uses. GL can't be asked, and
@@ -327,7 +329,7 @@ the strict method for its kind, and every name it doesn't use is ignored:
 | name is this artifact's... | routed to | value |
 |---|---|---|
 | SSBO block (`kernel.bindings`) | `bind_ssbo` | `Buffer` or `(buffer, offset, size)` |
-| sampler (`kernel.texture_units`) | `bind_texture` | `Texture` |
+| sampler (`kernel.texture_units`) | `bind_texture` | `Texture`, or for a sampler array a tuple of one per element |
 | image (`kernel.image_units`) | `bind_image` | `Texture` or `(texture, read, write, level, format)` |
 | atomic counter (`kernel.atomic_counters`) | `bind_counter` | `Buffer` or `(buffer, offset)` |
 | plain uniform the linked program still has | `set_uniform` | the value |

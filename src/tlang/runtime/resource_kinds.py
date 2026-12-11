@@ -69,7 +69,7 @@ def glsl_type(uniform: Uniform) -> str:
 
 
 def declarations(
-    mglo: Any, bindings: Mapping[str, Any], texture_units: Mapping[str, int],
+    mglo: Any, bindings: Mapping[str, Any], texture_units: Mapping[str, Any],
     image_units: Mapping[str, int], counters: Mapping[str, Any],
 ) -> dict[str, Declaration]:
     """Every name `bind()` routes for one linked artifact -> its kind and GLSL type. Only names
@@ -103,6 +103,23 @@ def fits(kind: str, value: Any) -> bool:
     verdict = _fits(kind, value)
     if not isinstance(value, (tuple, list)): _fit_by_type[kind, type(value)] = verdict
     return verdict
+
+
+def fits_declared(decl: Declaration, value: Any) -> bool:
+    """`fits`, given the whole declaration: a sampler array takes a texture per element."""
+    kind, glsl = decl
+    if kind != SAMPLER or not glsl.endswith(']'): return fits(kind, value)
+    return (
+        isinstance(value, (tuple, list)) and len(value) == int(glsl[glsl.index('[') + 1:-1])
+        and all(isinstance(v, TEXTURE_TYPES) for v in value)
+    )
+
+
+def use_texture(value: Any, units: int | tuple[int, ...]) -> None:
+    """Bind a sampler's texture to its unit, or a sampler array's to theirs."""
+    if isinstance(units, tuple):
+        for texture, unit in zip(value, units, strict=True): texture.use(unit)
+    else: value.use(units)
 
 
 def _fits(kind: str, value: Any) -> bool:
@@ -153,5 +170,5 @@ def route(target: Any, name: str, kind: str, value: Any) -> None:
 
 __all__ = [
     'BUFFER', 'SAMPLER', 'IMAGE', 'COUNTER', 'UNIFORM', 'Declaration', 'TEXTURE_TYPES',
-    'declarations', 'describe', 'fits', 'glsl_type', 'mismatch_error', 'route',
+    'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type', 'mismatch_error', 'route', 'use_texture',
 ]

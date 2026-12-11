@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.
   `alias()` tells it that one texture is a `glTextureView` of another.
+- Sampler arrays (`uniform sampler2D maps[4];`) get a texture unit per element, and take a tuple or list of
+  that many textures in `bind()` and `bind_texture()`.
 - `ShaderManager(dir=...)` takes a list of folders as well as one. Module names stay relative to their own
   folder, includes reach across folders, and a module name found in two folders raises.
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass

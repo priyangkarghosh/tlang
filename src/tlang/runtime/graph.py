@@ -21,13 +21,17 @@ from tlang.runtime import kernel as kernels
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
-from tlang.runtime.resource_kinds import BUFFER, IMAGE, SAMPLER, UNIFORM, fits, mismatch_error
+from tlang.runtime.resource_kinds import (
+    BUFFER, IMAGE, SAMPLER, UNIFORM, fits_declared, mismatch_error,
+)
 
 # what the passes' writes are visible to after a launch, and either side of a call
 END_BARRIER_BITS = (
     mgl.SHADER_STORAGE_BARRIER_BIT | mgl.COMMAND_BARRIER_BIT | mgl.ATOMIC_COUNTER_BARRIER_BIT
     | mgl.BUFFER_UPDATE_BARRIER_BIT | IMAGE_WRITE_BARRIER_BITS
 )
+# options of a kernel's dispatch that a graph's doesn't have
+KERNEL_OPTIONS = {'barrier', 'barrier_bits', 'allow_unbound', 'elems_per_thread'}
 INDIRECT_BYTES = 12  # three uints
 IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
 _IMAGE_ACCESS = {
@@ -108,7 +112,7 @@ class _Dispatch(_Pass):
     bindings: dict[str, Any] = field(default_factory=dict)  # what the dispatch was given
     # what the kernel takes of those and of the graph's, by kind
     buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
-    textures: dict[str, Any] = field(default_factory=dict)
+    textures: dict[int, Any] = field(default_factory=dict)  # per unit
     images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
     uniforms: dict[str, Any] = field(default_factory=dict)
 
@@ -229,6 +233,14 @@ class Graph:
         self._bindings |= values
         self._changed()
 
+    @property
+    def bindings(self) -> dict[str, Any]:
+        """What `bind()` and the last launch gave, with swapped resources in their places.
+
+        A draw in `call()` binds its pipeline with it, as the graph binds only kernels.
+        """
+        return {n: self.current(v) for n, v in self._bindings.items()} | self._values
+
     def dispatch(self, kernel: Kernel, x: int = 1, y: int = 1, z: int = 1, /,
                  **bindings: Any) -> None:
         """Adds `kernel.dispatch(x, y, z, **bindings)`.
@@ -249,6 +261,9 @@ class Graph:
         self._add(kernel, bindings, indirect=(buffer, offset))
 
     def _add(self, kernel: Kernel, bindings: dict[str, Any], **size: Any) -> None:
+        # it would otherwise pass for a binding that the kernel doesn't use
+        if options := KERNEL_OPTIONS & bindings.keys():
+            raise TlangError(f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}'")
         if kernel.atomic_counters or kernel.uniform_blocks:
             raise TlangError(
                 f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
@@ -317,7 +332,8 @@ class Graph:
                     f"kernel '{k.name}' needs the {kind} '{name}', which neither its dispatch in "
                     f"the graph nor graph.bind() gives", SourceLocation(module=k.name))
 
-            if not fits(kind, value): raise mismatch_error('Kernel', k.name, name, declared, value)
+            if not fits_declared(declared, value):
+                raise mismatch_error('Kernel', k.name, name, declared, value)
             first, *rest = value if isinstance(value, tuple) else (value,)
             if hasattr(first, 'alive'):
                 raise TlangBindingError(
@@ -326,7 +342,10 @@ class Graph:
             if kind == BUFFER:
                 offset, size = (*rest, *(0, -1)[len(rest):])
                 p.buffers[name] = first, offset, size, k._resolve_ssbo_binding(name)
-            elif kind == SAMPLER: p.textures[name] = first
+            elif kind == SAMPLER:
+                units = k.texture_units[name]
+                if isinstance(units, tuple): p.textures |= zip(units, value, strict=True)
+                else: p.textures[units] = first
             elif kind == IMAGE: p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
             else: p.uniforms[name] = value
 
@@ -337,7 +356,7 @@ class Graph:
             for lo, hi, write in usage.blocks.get(name, ()):
                 out.append(_Access(_resource(buffer), offset + lo, min(offset + hi, end), write,
                                    mgl.SHADER_STORAGE_BARRIER_BIT))
-        for name, tex in p.textures.items():
+        for tex in p.textures.values():
             out.append(_Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
         for name, (tex, _, _, level, _) in p.images.items():
             out.append(_Access(_resource(tex), level, level + 1, name in usage.images,
@@ -409,8 +428,9 @@ class Graph:
         self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
         self._writes = -1
 
-        held: dict[int, Any] = {}
+        held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in dispatches:
+            if p.indirect is not None: held[id(p.indirect[0])] = p.indirect[0]
             held |= {id(tex): tex for tex in p.textures.values()}
             held |= {id(r): r for r, *_ in (*p.images.values(), *p.buffers.values())}
         self._held = list(held.values())
@@ -446,7 +466,7 @@ class Graph:
 
                 k = p.kernel
                 take = lambda value: swapped.get(id(value), value)
-                units = {k._texture_units[n]: take(t).glo for n, t in p.textures.items()}
+                units = {u: take(t).glo for u, t in p.textures.items()}
                 stale = {u: glo for u, glo in units.items() if bound.get(('texture', u)) != glo}
                 if len(stale) > 2:
                     first, end = min(stale), max(stale) + 1
@@ -524,8 +544,9 @@ class Graph:
         graph was released.
         """
         due = self._ready(values)
-        for fn, args in self._ops[due]: fn(*args)
-        self._done()
+        try:
+            for fn, args in self._ops[due]: fn(*args)
+        finally: self._done()
 
     def profile(self, **values: Any) -> list[tuple[str, float]]:
         """Launches with the passes one at a time, and returns each one's name and GPU ms.

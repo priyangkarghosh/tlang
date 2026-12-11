@@ -703,12 +703,13 @@ class Shader:
     def _link_kernel_gl(self, plan: KernelPlan) -> None:
         shader = self._ctx.compute_shader(plan.source)
         BindingRegistry.verify_link(shader, plan.canon, plan.name, plan.uniform_canon)
-        BindingRegistry.assign_opaque_units(shader, plan.texture_units, plan.image_units)
+        texture_units, image_units = dict(plan.texture_units), dict(plan.image_units)
+        BindingRegistry.assign_opaque_units(shader, texture_units, image_units)
         active_bindings = BindingRegistry.active_atomic_counter_bindings(shader)
         counters = {n: pos for n, pos in plan.counters.items() if pos[0] in active_bindings}
         kernel = self._kernels[plan.name] = Kernel(
             self._ctx, plan.name, shader, bindings=self._to_handles(plan.canon),
-            texture_units=dict(plan.texture_units), image_units=dict(plan.image_units),
+            texture_units=texture_units, image_units=image_units,
             atomic_counters=counters,
         )
         kernel._scan_writes = partial(scan_writes, plan.source)
@@ -726,13 +727,14 @@ class Shader:
             tess_evaluation_shader=plan.sources.get(ShaderStage.TESE),
         )
         BindingRegistry.verify_link(program, plan.canon, plan.name, plan.uniform_canon)
-        BindingRegistry.assign_opaque_units(program, plan.texture_units, plan.image_units)
+        texture_units, image_units = dict(plan.texture_units), dict(plan.image_units)
+        BindingRegistry.assign_opaque_units(program, texture_units, image_units)
         active_bindings = BindingRegistry.active_atomic_counter_bindings(program)
         counters = {n: pos for n, pos in plan.counters.items() if pos[0] in active_bindings}
         self._programs[plan.name] = program
         pipeline = self._pipelines[plan.name] = Pipeline(
             self._ctx, plan.name, program, bindings=self._to_handles(plan.canon),
-            texture_units=dict(plan.texture_units), image_units=dict(plan.image_units),
+            texture_units=texture_units, image_units=image_units,
             atomic_counters=counters,
         )
         self._attach_printf_log(pipeline)

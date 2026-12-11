@@ -8,7 +8,7 @@ import random
 import numpy as np
 import pytest
 
-from tlang import BufferPool, Graph, alias
+from tlang import BufferPool, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
 
 pytestmark = pytest.mark.gl
@@ -52,6 +52,14 @@ void store() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(_out, p, uv
 
 [shader('compute'), numthreads(8, 8, 1)]
 void sampled() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); dst[p.y * 8 + p.x] = texelFetch(_tex, p, 0).x; }
+
+uniform usampler2D maps[2];
+
+[shader('compute'), numthreads(8, 8, 1)]
+void mapped() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    dst[p.y * 8 + p.x] = texelFetch(maps[0], p, 0).x * 100u + texelFetch(maps[1], p, 0).x;
+}
 
 [shader('compute'), numthreads(8, 8, 1)]
 void down() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(_out, p, texelFetch(_tex, p * 2, step - 1)); }
@@ -170,6 +178,17 @@ def test_textures(gl_ctx, k, buf, tex):
     assert held(b)[:8] == list(range(7, 15))
 
 
+@pytest.mark.parametrize('swapped', [False, True])
+def test_a_sampler_array(gl_ctx, k, buf, tex, swapped):
+    s, t, b, g = tex(), tex(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.store, 8, 8, _out=s, amount=1)
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=2)
+    g.dispatch_for(k.mapped, 8, 8, maps=(t, s) if swapped else [s, t], dst=b)
+    assert epochs(g) == [['store', 'store'], ['mapped']]
+    g.launch()
+    assert held(b)[0] == (201 if swapped else 102)
+
+
 def test_swap_takes_turns(gl_ctx, k, buf):
     a, b, g = buf(1), buf(0), Graph(gl_ctx)
     g.swap(a, b)
@@ -177,6 +196,16 @@ def test_swap_takes_turns(gl_ctx, k, buf):
     for want in (4, 13, 40, 121):
         g.launch()
         assert held(g.current(b))[0] == want
+
+
+def test_bindings_are_this_launchs(gl_ctx, k, buf):
+    a, b, g, seen = buf(1), buf(0), Graph(gl_ctx), []
+    g.bind(src=a, dst=b)
+    g.swap(a, b)
+    g.dispatch_for(k.mix3, N)
+    g.call(lambda: seen.append(g.bindings))
+    for amount in (1, 2): g.launch(amount=amount)
+    assert seen == [dict(src=a, dst=b, amount=1), dict(src=b, dst=a, amount=2)]
 
 
 def test_clear_keeps_whose_turn_it_is(gl_ctx, k, buf):
@@ -290,14 +319,49 @@ def test_a_graph_refuses_a_uniform_only_some_passes_give(gl_ctx, k, buf):
     assert (held(b)[0], held(c)[0]) == (5, 5)
 
 
-@pytest.mark.parametrize('what', ['buffer', 'texture'])
+@pytest.mark.parametrize('what', ['buffer', 'texture', 'indirect', 'swapped'])
 def test_launch_refuses_what_was_released(gl_ctx, k, buf, tex, what):
-    a, t, g = buf(1), tex(), Graph(gl_ctx)
+    a, t, args, other, g = buf(1), tex(), buf(), buf(), Graph(gl_ctx)
+    g.dispatch(k.args_a, args=buf())
+    g.dispatch_indirect(k.mix3, args, 0, src=a, dst=buf(), amount=1)
+    g.swap(a, other)
     g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
     g.dispatch_for(k.mix3, N, src=a, dst=buf(), amount=1)
     g.launch()
-    (a if what == 'buffer' else t).release()
+    dict(buffer=a, texture=t, indirect=args, swapped=other)[what].release()
     with pytest.raises(TlangBindingError, match='released'): g.launch()
+
+
+@pytest.mark.parametrize('option', ['barrier', 'elems_per_thread'])
+def test_a_graph_refuses_a_kernels_options(gl_ctx, k, buf, option):
+    with pytest.raises(TlangError, match=option):
+        Graph(gl_ctx).dispatch_for(k.mix3, N, src=buf(), dst=buf(), amount=1, **{option: 1})
+
+
+def test_a_dispatch_after_a_call_that_failed_binds_its_own(gl_ctx, k, buf):
+    a, b, c, g = buf(1), buf(), buf(9), Graph(gl_ctx)
+    k.bump.bind(dst=c, amount=0)
+    k.bump.dispatch_for(N)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.call(lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError): g.launch()
+    k.bump.dispatch_for(N)
+    assert (held(b)[0], held(c)[0]) == (4, 225)
+
+
+def test_printf(gl_ctx, make_shader_dir):
+    shaders = make_shader_dir({'p.tlang': """
+[uniforms] struct Frame { int amount; };
+[shader('compute'), numthreads(1, 1, 1)]
+void say() { printf("amount %d", amount); }
+"""})
+    sm = ShaderManager(ctx=gl_ctx, version='460 core', dir=str(shaders), debug=True)
+    g = Graph(gl_ctx)
+    g.dispatch(sm.p.say)
+    for amount in (3, 4): g.launch(amount=amount)
+    gl_ctx.finish()
+    said = '\n'.join(map(str, sm.stdout.drain()))
+    assert 'amount 3' in said and 'amount 4' in said
 
 
 def test_a_graph_refuses_a_temp_buffer(gl_ctx, k, buf):

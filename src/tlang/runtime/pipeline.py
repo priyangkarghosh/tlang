@@ -10,7 +10,7 @@
 import ctypes
 import difflib
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from moderngl import Buffer, Context, Program, StorageBlock, Texture, UniformBlock, Uniform, VertexArray
 from OpenGL.GL import (
@@ -22,7 +22,9 @@ from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released, shadow_for
 from tlang.runtime.buffer_pool import TempHandle
-from tlang.runtime.resource_kinds import BUFFER, Declaration, declarations, fits, mismatch_error, route
+from tlang.runtime.resource_kinds import (
+    BUFFER, Declaration, declarations, fits, fits_declared, mismatch_error, route, use_texture,
+)
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.kernel import (
     bump_counter_table_generation, bump_image_table_generation, bump_ssbo_table_generation,
@@ -50,7 +52,7 @@ class Pipeline:
 
     def __init__(
         self, ctx: Context, name: str, program: Program, bindings: Mapping[str, int] | None = None,
-        texture_units: Mapping[str, int] | None = None, image_units: Mapping[str, int] | None = None,
+        texture_units: Mapping[str, int | tuple[int, ...]] | None = None, image_units: Mapping[str, int] | None = None,
         atomic_counters: Mapping[str, tuple[int, int]] | None = None,
     ):
         self._ctx = ctx
@@ -69,7 +71,7 @@ class Pipeline:
         self._buffer_source: Mapping[str, Buffer] | None = None
         # name -> assigned texture/image unit, the sampler/image counterpart of `_bindings` --
         # see `Kernel.texture_units`/`Kernel.image_units`, which this mirrors.
-        self._texture_units: dict[str, int] = dict(texture_units) if texture_units is not None else {}
+        self._texture_units: dict[str, int | tuple[int, ...]] = dict(texture_units) if texture_units is not None else {}
         self._image_units: dict[str, int] = dict(image_units) if image_units is not None else {}
         # name -> (binding, offset-within-binding), pruned to counters this program's linked
         # GL_ATOMIC_COUNTER_BUFFER interface actually reports active -- see
@@ -113,7 +115,7 @@ class Pipeline:
     def bindings(self) -> Mapping[str, int]: return self._bindings # handle -> assigned SSBO binding
 
     @property
-    def texture_units(self) -> Mapping[str, int]: return self._texture_units # name -> assigned texture unit
+    def texture_units(self) -> Mapping[str, int | tuple[int, ...]]: return self._texture_units # name -> assigned texture unit, or an array's
 
     @property
     def image_units(self) -> Mapping[str, int]: return self._image_units # name -> assigned image unit
@@ -284,7 +286,7 @@ class Pipeline:
         if len(explicit) <= len(routed): hits = routed.intersection(explicit)
         else: hits = [name for name in routed if name in explicit]
         for name in hits:
-            if not fits(decls[name][0], explicit[name]):
+            if not fits_declared(decls[name], explicit[name]):
                 raise mismatch_error('Pipeline', self._name, name, decls[name], explicit[name])
 
         for buffer_name, value in buffers:
@@ -325,11 +327,11 @@ class Pipeline:
             self._ubo_cache[block_name] = binding = block.binding
         buffer.bind_to_uniform_block(binding, offset=offset, size=size)
 
-    def bind_textures(self, **textures: Texture) -> None:
+    def bind_textures(self, **textures: Texture | Sequence[Texture]) -> None:
         loc = self.bind_texture
         for k, v in textures.items(): loc(k, v)
 
-    def bind_texture(self, name: str, texture: Texture) -> None:
+    def bind_texture(self, name: str, texture: Texture | Sequence[Texture]) -> None:
         """Bind `texture` to `name`'s texture unit IMMEDIATELY, unlike `Kernel.bind_texture` --
         and record it, so `render()` can re-assert it later. Same reasoning as `bind_ssbo` above:
         immediate binding keeps a direct `vao.render()` caller working unchanged, `render()`
@@ -342,7 +344,7 @@ class Pipeline:
         """
         if (unit := self._texture_units.get(name)) is None:
             raise TlangBindingError(f"'{name}' is not a declared texture (sampler) uniform", SourceLocation(module=self._name))
-        texture.use(unit)
+        use_texture(texture, unit)
         self._texture_bindings[name] = texture
         was_current = self._bound_texture_generation == texture_table_generation()
         generation = bump_texture_table_generation()
@@ -500,7 +502,7 @@ class Pipeline:
             return  # nothing else has touched the global texture-unit table since our last assert
 
         for name, texture in self._texture_bindings.items():
-            texture.use(self._texture_units[name])
+            use_texture(texture, self._texture_units[name])
 
         self._bound_texture_generation = (
             bump_texture_table_generation() if self._texture_bindings else texture_table_generation()
