@@ -35,9 +35,10 @@ has it only if built with `ShaderManager(..., keep_sources=True)`.
 demo:2: Unknown attribute 'vertx'. Did you mean 'vertex'?
 ```
 
-**What plain GLSL says, as an attribute:**
+**What tlang has another way to write:**
 ```
 demo:2: Unknown attribute 'uniforms'. Write each uniform as GLSL, at module scope: 'uniform int count;', or 'layout(std140) uniform Frame { ... };' for a block.
+demo:2: Unknown attribute 'numthreads'. Write [compute(8, 8, 1)].
 ```
 
 **Two stages on one function:**

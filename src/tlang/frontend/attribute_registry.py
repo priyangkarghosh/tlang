@@ -209,6 +209,8 @@ def bind_params(params: tuple[Param, ...], attr: Attribute, variadic: bool = Fal
 
     bound: dict[str, Any] = {}
     for p in params:
+        if p.name in attr.kwargs and p.positional is not None and p.positional < len(attr.args):
+            raise TlangAttributeError(f"{label}: '{p.name}' is given twice", loc)
         if p.name in attr.kwargs: raw = attr.kwargs[p.name]
         elif p.positional is not None and p.positional < len(attr.args): raw = attr.args[p.positional]
         elif p.default is _MISSING:
@@ -241,11 +243,18 @@ def parse_glsl_block(raw: str) -> tuple[dict[Direction, dict[str, str | None]], 
     return claims, remainder
 
 
-# what isn't an attribute, as GLSL already says it
-_PLAIN_GLSL = {
+# what to write instead of what isn't an attribute
+_INSTEAD = {
     'uniforms': "Write each uniform as GLSL, at module scope: 'uniform int count;', or "
                 "'layout(std140) uniform Frame { ... };' for a block.",
     'shared': "Write shared memory as GLSL, at module scope: 'shared uint total;'.",
+    'shader': 'Write the stage itself: [compute(8, 8)], [vertex], [fragment] or the like.',
+    'numthreads': 'Write [compute(8, 8, 1)].',
+    'kernel': 'Write [compute(8, 8)].',
+    'uses': 'Write [in(Name)] or [out(Name)].',
+    'export': 'A function needs none to be included.',
+    'link': 'A function needs none to call those that its module includes.',
+    'import': 'Write [include(module)].',
 }
 
 
@@ -264,7 +273,7 @@ class AttrRegistry:
         if (spec := self.get(attr.name)) is not None: return spec
         close = difflib.get_close_matches(attr.name, self._specs, n=1)
         hint = f"Did you mean '{close[0]}'?" if close else ''
-        hint = _PLAIN_GLSL.get(attr.name, hint)
+        hint = _INSTEAD.get(attr.name, hint)
         diagnostics.fail(f"Unknown attribute '{attr.name}'. {hint}".strip(), attr.location)
         return None
 

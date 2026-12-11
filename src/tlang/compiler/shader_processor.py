@@ -178,6 +178,8 @@ class ShaderProcessor:
         referenced: set[str] = set()
 
         for attr in self.glob_attrs:
+            if attr.name != 'program' and (attr.kwargs or not attr.args):
+                problems.append(f"{attr.location}: [{attr.name}] takes names, as in {REGISTRY.get(attr.name).example}")
             match attr.name:
                 case 'program':
                     self._process_program_attr(attr, program_locs, referenced, problems)
@@ -206,20 +208,20 @@ class ShaderProcessor:
     ) -> None:
         """Checks a `[program(...)]`, recording it or adding what is wrong to `problems`."""
         loc = attr.location
-        if not attr.args:
-            problems.append(f"{loc}: Missing program name in [program(...)]")
-            return
-        name = attr.args[0]
+        stage_args = dict(attr.kwargs)
+        name, *unnamed = attr.args or [stage_args.pop('name')]
+        for arg in unnamed:
+            problems.append(f"{loc}: Program '{name}': '{arg}' needs its stage's name, as in vertex='{arg}'")
 
         if (prev := program_locs.get(name)) is not None:
             problems.append(f"{loc}: Program '{name}' is already defined (first defined at {prev})")
             return
         program_locs[name] = loc
 
-        ok = True
+        ok = not unnamed
         stages: dict[ShaderStage, FunctionDef] = {}
         state: dict[str, str] = {}
-        for token, entry_name in attr.kwargs.items():
+        for token, entry_name in stage_args.items():
             if (choices := DRAW_CHOICES.get(token)) is not None:
                 state[token] = entry_name
                 if entry_name in choices: continue
@@ -260,7 +262,7 @@ class ShaderProcessor:
 
             stages[stage] = fn
 
-        if ShaderStage.VERT.value not in attr.kwargs:
+        if ShaderStage.VERT.value not in stage_args and not unnamed:
             problems.append(f"{loc}: Program '{name}' requires a vertex stage entry point (vertex=...); none was given")
             ok = False
         if ShaderStage.TESC in stages and ShaderStage.TESE not in stages:
