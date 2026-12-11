@@ -161,11 +161,14 @@ class Shader:
             tess_evaluation_shader=sources.get(ShaderStage.TESE),
         )
         bindings = finish_link(linked, plan.name, plan.bindings)
+        handle = lambda name: self._handles.get(name, name)
         artifact = (Kernel if plan.is_kernel else Pipeline)(
-            self._ctx, plan.name, linked, texture_units=bindings.textures, image_units=bindings.images,
-            bindings={self._handles.get(name, name): at for name, at in bindings.buffers.items()},
+            self._ctx, plan.name, linked, texture_units=bindings.textures,
+            image_units={handle(name): at for name, at in bindings.images.items()},
+            bindings={handle(name): at for name, at in bindings.buffers.items()},
             atomic_counters=bindings.counters,
         )
+        artifact._image_names = {name: handle(name) for name in bindings.images if handle(name) != name}
         artifact._defaults = frozenset().union(*map(_uniform_defaults, sources.values()))
         if plan.is_kernel:
             artifact._scan_writes = partial(scan_writes, sources[ShaderStage.COMP])
