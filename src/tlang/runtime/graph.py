@@ -21,7 +21,7 @@ from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
-    BUFFER, IMAGE, SAMPLER, UNIFORM, fits_declared, mismatch_error,
+    BUFFER, IMAGE, SAMPLER, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
 )
 
 # after a launch, and around a call
@@ -69,9 +69,19 @@ def alias(texture: Any, view: Any) -> None:
 
 
 def _resource(value: Any) -> Resource:
-    if isinstance(value, (mgl.Texture, mgl.TextureArray, mgl.Texture3D, mgl.TextureCube)):
-        return 'texture', _viewed.get(value.glo, value.glo)
+    if isinstance(value, TEXTURE_TYPES): return 'texture', _viewed.get(value.glo, value.glo)
+    if isinstance(value, mgl.Renderbuffer): return 'renderbuffer', value.glo
     return 'buffer', value.glo
+
+
+def _resources_of(value: Any) -> list[Resource]:
+    # a framebuffer is what it draws into
+    if isinstance(value, mgl.Framebuffer):
+        held = [*(value.color_attachments or ()), value.depth_attachment]
+        return [_resource(r) for r in held if r is not None] or [('framebuffer', value.glo)]
+    is_buffer = hasattr(value, 'bind_to_storage_buffer')
+    if is_buffer or isinstance(value, (*TEXTURE_TYPES, mgl.Renderbuffer)): return [_resource(value)]
+    raise TlangError(f'graph.call() uses textures, buffers and framebuffers, not {value!r}')
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -298,7 +308,8 @@ class Graph:
         name = getattr(run, '__name__', 'call')
         node = _Call(name, part=self._part, run=run, everything=reads is None)
         for held, write in ((reads or (), False), (writes, True)):
-            node.accesses += [_Access(_resource(r), 0, inf, write, END_BARRIER_BITS) for r in held]
+            node.accesses += [_Access(r, 0, inf, write, END_BARRIER_BITS)
+                              for value in held for r in _resources_of(value)]
         self._passes.append(node)
         self._changed()
 

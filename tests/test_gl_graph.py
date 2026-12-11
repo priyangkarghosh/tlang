@@ -543,6 +543,22 @@ def test_a_call_that_says_nothing_waits_for_all_and_all_wait_for_it(gl_ctx, k, b
     assert epochs(g) == [['mix3'], ['<lambda>'], ['mix3']]
 
 
+@pytest.mark.parametrize('depth', [False, True])
+def test_a_call_that_draws_into_a_framebuffer_writes_its_textures(gl_ctx, k, buf, depth):
+    t = gl_ctx.depth_texture((8, 8)) if depth else gl_ctx.texture((8, 8), 4)
+    fbo = gl_ctx.framebuffer([] if depth else [t], t if depth else None)
+    g = Graph(gl_ctx)
+    g.call(lambda: None, reads=[t])
+    g.call(lambda: None, reads=[], writes=[fbo])
+    assert len(epochs(g)) == 2
+
+
+def test_a_call_refuses_what_is_no_resource(gl_ctx, k, buf):
+    for given in (gl_ctx.query(), [buf()], 3):
+        with pytest.raises(TlangError, match=r'graph.call\(\)'):
+            Graph(gl_ctx).call(lambda: None, reads=[given])
+
+
 def test_the_narrow_go_first(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
