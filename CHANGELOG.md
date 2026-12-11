@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source. It
+  raised `TlangLinkError`, which named only the program.
 - With `strict=False`, an entry point with a wrong `printf`, a missing `[export]` or no `[numthreads]` no
   longer takes its module's other kernels with it.
 - Calling one of GLSL's functions no longer fails when an included module has a private function of that name.

@@ -44,6 +44,13 @@ DRIVER_LOCATION_PATTERN = re.compile(
     r'|"(?P<colon_module>[^"]+)"\s*:\s*(?P<colon_line>\d+)'
 )
 
+# how moderngl names the stage of a program that failed to compile
+_FAILED_STAGE = re.compile(r'GLSL Compiler failed\s+(\w+)_shader\b')
+_MODERNGL_STAGE = {
+    'vertex': ShaderStage.VERT, 'fragment': ShaderStage.FRAG, 'geometry': ShaderStage.GEOM,
+    'tess_control': ShaderStage.TESC, 'tess_evaluation': ShaderStage.TESE,
+}
+
 
 @dataclass(frozen=True)
 class KernelPlan:
@@ -540,9 +547,9 @@ class Shader:
             if self._strict: raise
 
         except Exception as e:
-            logger.error("Failed to compile %s shader '%s': %s", stage, name, e)
+            logger.error("Failed to compile %s shader '%s': %s", stage.value, name, e)
             err = TlangCompileError(
-                f"Failed to compile {stage} shader '{name}': {e}",
+                f"Failed to compile {stage.value} shader '{name}': {e}",
                 self._parse_error_location(str(e)),
                 stage=str(stage), entry_point=name, source=plan.source if plan else error_source,
             )
@@ -551,6 +558,7 @@ class Shader:
             if self._strict: raise err from e
 
     def _program_artifact(self, prog_name: str, make_plan, entry_names: list[str], failed_entries: set[str]) -> None:
+        plan = None
         try:
             plan = make_plan()
             self._plans.append(plan)
@@ -563,11 +571,15 @@ class Shader:
             if self._strict: raise
 
         except Exception as e:
-            logger.error("Failed to link program '%s': %s", prog_name, e)
-            err = TlangLinkError(
-                f"Failed to link program '{prog_name}': {e}",
-                self._parse_error_location(str(e)),
-            )
+            location = self._parse_error_location(str(e))
+            if plan and (m := _FAILED_STAGE.search(str(e))) and (stage := _MODERNGL_STAGE.get(m.group(1))):
+                err = TlangCompileError(
+                    f"Failed to compile {stage.value} shader '{plan.entries[stage]}' of program '{prog_name}': {e}",
+                    location, stage=str(stage), entry_point=plan.entries[stage], source=plan.sources[stage],
+                )
+            else:
+                err = TlangLinkError(f"Failed to link program '{prog_name}': {e}", location)
+            logger.error(str(err))
             self._failures.append(err)
             failed_entries.update(entry_names)
             if self._strict: raise err from e

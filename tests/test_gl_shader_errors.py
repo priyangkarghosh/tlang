@@ -103,3 +103,20 @@ void fs_good() { gl_FragDepth = 0.5; }
     assert not shader.ok and list(shader.kernels) == ['cs_good'] and list(shader.pipelines) == ['good']
     with pytest.raises(TlangAttributeError, match='demo:4:'):
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+
+
+def test_a_programs_stage_that_fails_to_compile_is_named(gl_ctx, make_shader_dir):
+    from tlang import ShaderManager
+    from tlang.errors import TlangCompileError
+
+    d = make_shader_dir({'demo.tlang': """[program('p', vertex='vs', fragment='fs')]
+[shader('vertex')]
+void vs() { gl_Position = vec4(0); }
+[shader('fragment')]
+void fs() { gl_FragDepth = broken_ident; }
+"""})
+    with pytest.raises(TlangCompileError, match="demo:5: Failed to compile frag shader 'fs' of program 'p'") as exc_info:
+        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    err = exc_info.value
+    assert err.entry_point == 'fs' and 'FRAG' in err.stage
+    assert 'broken_ident' in err.source
