@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A .tlang file saved with a byte order mark keeps the attribute on its first line, one with a form feed keeps
+  its attributes, and one that isn't UTF-8 is named.
 - Two constants whose `repr` is the same but whose values differ, such as long numpy arrays, no longer share a
   cached build.
 - A program that doesn't configure `logging` sees tlang's warnings and errors during a build again. The build

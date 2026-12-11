@@ -22,7 +22,7 @@ from moderngl import Buffer, Context
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.errors import (
     SourceLocation, TlangAttributeError, TlangBindingError, TlangBuildError, TlangCompileError,
-    TlangDependencyError, TlangError, TlangLinkError,
+    TlangDependencyError, TlangError, TlangLinkError, TlangSyntaxError,
 )
 from tlang.frontend.function_manager import param_type_signature
 from tlang.frontend.interface_registry import InterfaceDecl, InterfaceTable, extern_literal
@@ -177,7 +177,10 @@ class ShaderManager:
                         f"Duplicate module name '{name}' (from '{found[name]}' and '{fp}')", SourceLocation(module=name)
                     )
                 found[name] = fp
-                sources.append((name, fp, fp.read_text(encoding='utf-8')))
+                try: text = fp.read_text(encoding='utf-8-sig')  # an editor may write a BOM
+                except UnicodeDecodeError as e:
+                    raise TlangSyntaxError(f"'{fp}' is not UTF-8: {e}", SourceLocation(module=name)) from None
+                sources.append((name, fp, text))
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}

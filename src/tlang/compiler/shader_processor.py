@@ -10,6 +10,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 import difflib
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,7 +67,7 @@ class ShaderProcessor:
         self.name, self.src, self.strict = name, src, strict
         self.src_map: dict[int, ShaderSourceLine] = {
             index: ShaderSourceLine(name, line)
-            for index, line in enumerate(src.splitlines(keepends=True), start=1)
+            for index, line in enumerate(re.findall(r'[^\n]*\n|[^\n]+', src), start=1)
         }
 
         self.dps: set[str] = set()
