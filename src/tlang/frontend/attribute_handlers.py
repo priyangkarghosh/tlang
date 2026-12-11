@@ -48,20 +48,6 @@ class AttributeHandlers:
         location = SourceLocation(ctx.shader_name, line) if ctx.attr.args_line else None
         ctx.config.add_decl(text.rstrip('\n'), origin, location)
 
-    _SHARED_RE = re.compile(r'^\s*(\w+)\s+(\w+\s*(?:\[[^\]]*\])?(?:\s*,\s*\w+\s*(?:\[[^\]]*\])?)*)\s*;?\s*$')
-
-    @staticmethod
-    def shared(ctx: FuncCtx, args: dict[str, Any]) -> None:
-        if (stage := ctx.func.stage) not in (None, ShaderStage.COMP):
-            raise TlangAttributeError(f"[shared]: shared memory is only for compute kernels (this one is {stage.value})", ctx.attr.location)
-        text = mask_comments_and_strings(ctx.attr.raw_args)
-        if not (m := AttributeHandlers._SHARED_RE.match(text)):
-            raise TlangAttributeError(
-                f"[shared]: expected 'Type name' (or 'Type a, b[N]'), found '{ctx.attr.raw_args.strip()}'",
-                ctx.attr.location,
-            )
-        ctx.config.add_decl(f'shared {m.group(1)} {m.group(2).strip()};', f"[shared] at {ctx.attr.location}")
-
     @staticmethod
     def _expected_after_desc(ctx: AttrCtx) -> str:
         if ctx.attr.name == 'buffer':
@@ -479,12 +465,6 @@ SPECS: list[AttrSpec] = [
         summary="Escapes into raw GLSL: injects the text verbatim immediately before this function's body. "
                 "The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine.",
         example="[glsl(out vec4 fragColor;)]",
-    ),
-    AttrSpec(
-        name='shared', deferred=True, raw=True, handler=AttributeHandlers.shared,
-        summary="Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits "
-                "'shared Type name;' before its body. Type may be a struct (read as name.member).",
-        example="[shared(uint groupTotal)]\n[shared(Reduction reduction)]",
     ),
 
     AttrSpec(

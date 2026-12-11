@@ -15,7 +15,7 @@ from moderngl import Context
 
 from tlang.compiler.binding_registry import Bindings, allocate
 from tlang.compiler.call_graph import CallGraph
-from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_opaque
+from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_globals
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
@@ -173,7 +173,7 @@ class Planner:
         # before the blocks, as functions that go may use some
         src = remove_dead_functions(src)
         src = remove_dead_blocks(src)
-        src = remove_dead_opaque(src)
+        src = remove_dead_globals(src)
 
         src, needed = rewrite_texels(src, name)
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}

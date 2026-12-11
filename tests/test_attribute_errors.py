@@ -20,11 +20,12 @@ def kernels(source: str) -> list[str]:
 @pytest.mark.parametrize('source, message', [
     ("[compute(8)\n" + KERNEL, "no closing ']'"),
     ("[compute(8] // ]\n" + KERNEL, 'Unbalanced parentheses'),
-    ("[compute(8)] [shared(uint x)\n" + KERNEL, "no closing ']'"),
+    ("[compute(8)] [glsl(uint x;)\n" + KERNEL, "no closing ']'"),
     ("[compute] void f(float x);\n", 'not on a declaration'),
     ("[compute]\nvoid f(float x);\n", 'no function follows it'),
     ("[compute]\n", 'no function follows it'),
-    ('[shared(uint x)]\n', 'no function follows it'),
+    ('[glsl(uint x;)]\n', 'no function follows it'),
+    ('[compute(8)]\n[shared(uint x[4])]\n' + KERNEL, "at module scope: 'shared uint total;'"),
     ("[computee]\n" + KERNEL, "Did you mean 'compute'"),
     ('[vertex(3)]\n' + KERNEL, "unexpected argument '3'"),
     ('[compute] [vertex]\n' + KERNEL, 'already a compute stage'),
@@ -38,9 +39,9 @@ def test_an_attribute_mistake_is_an_error_at_its_line(source, message):
 
 
 @pytest.mark.parametrize('source', [
-    "[compute(8), // [ not a bracket\n shared(uint x)]\n" + KERNEL,
+    "[compute(8), // [ not a bracket\n glsl(uint x;)]\n" + KERNEL,
     "[compute(N[A[0]])]\n" + KERNEL,
-    "[compute(8)] // a comment (\n[shared(uint x)]\n" + KERNEL,
+    "[compute(8)] // a comment (\n[glsl(uint x;)]\n" + KERNEL,
 ])
 def test_brackets_in_comments_and_nested_ones_are_fine(source):
     assert kernels(source) == ['k']
@@ -52,8 +53,8 @@ def test_a_function_returning_an_array_is_one():
 
 
 @pytest.mark.parametrize('source, names', [
-    ("[compute(8), shared(uint x)] void a() {}\n[compute(8),\n shared(uint x)] void b() {}\n", ['a', 'b']),
-    ("void a() {}\n  [compute(8)] [shared(uint x)] void b()\n{\n}\n", ['b']),
+    ("[compute(8), glsl(uint x;)] void a() {}\n[compute(8),\n glsl(uint x;)] void b() {}\n", ['a', 'b']),
+    ("void a() {}\n  [compute(8)] [glsl(uint x;)] void b()\n{\n}\n", ['b']),
 ])
 def test_attributes_may_share_their_functions_line(source, names):
     assert kernels(source) == names

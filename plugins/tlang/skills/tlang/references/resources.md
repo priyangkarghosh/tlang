@@ -6,7 +6,8 @@ dead-block stripping, `#line` accounting) runs — an unreferenced one is stripp
 like a hand-written `buffer`/`uniform` block.
 
 Uniforms are plain GLSL, at module scope: `uniform int _jump;`, or
-`layout(std140) uniform Lights { vec4 positions[16]; };` for a block.
+`layout(std140) uniform Lights { vec4 positions[16]; };` for a block. So is a compute kernel's
+shared memory, `shared uint total;`. A stage gets only what it uses of them.
 
 | Attribute | Declares | Emits |
 |---|---|---|

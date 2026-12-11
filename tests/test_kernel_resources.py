@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          test_kernel_resources.py
-# @description   Images declared as plain GLSL uniforms, and a kernel's own work-group
-#                shared memory through [shared(Type name)].
+# @description   Images declared as plain GLSL uniforms, and a kernel's work-group
+#                shared memory.
 # -------------------------------------------------------------
 
 import struct
@@ -18,9 +18,10 @@ uniform int _scale;
 
 struct Reduction { uint most; uint seen; };
 
+shared Reduction reduction;
+shared uint perLane[4], spare;
+
 [compute(2, 2)]
-[shared(Reduction reduction)]
-[shared(uint perLane[4], spare)]
 void cs_scale() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (gl_LocalInvocationIndex == 0u) { reduction.most = 0u; reduction.seen = 0u; }
@@ -32,6 +33,29 @@ void cs_scale() {
     imageStore(_outValues, q, vec4(v * float(_scale) + float(reduction.seen) * 0.0 + float(perLane[0])));
 }
 '''
+
+
+@pytest.mark.gl
+def test_gl_shared_memory_beside_a_program(gl_ctx, make_shader_dir):
+    # GLSL takes shared memory in no stage but compute
+    d = make_shader_dir({'main.tlang': '''
+shared uint total;
+
+[compute(4)]
+void k() { atomicAdd(total, 1u); }
+
+[program('default', vertex='vs', fragment='fs')]
+
+[vertex]
+void vs() { gl_Position = vec4(0.0); }
+
+[fragment]
+[glsl(out vec4 color;)]
+void fs() { color = vec4(1.0); }
+'''})
+    from tlang import ShaderManager
+
+    assert set(ShaderManager(d)['main'].pipelines) == {'default'}
 
 
 @pytest.mark.gl

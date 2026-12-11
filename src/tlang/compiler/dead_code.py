@@ -2,8 +2,8 @@
 # @file          dead_code.py
 # @author        Priyangkar Ghosh
 # @created       2025-07-13
-# @description   Removes the functions, blocks, samplers and images `main` never uses. The driver
-#                counts the ones a shader declares, so unused ones can fail the link.
+# @description   Removes the functions, blocks, samplers, images and shared memory `main` never uses.
+#                The driver counts what a shader declares, so what isn't used can fail the link.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -13,13 +13,16 @@ import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.glsl_scan import (
-    function_spans, mask, match_brace, splice, split_top_level, statement_field_names, used_macros, words,
+    declarator_names, function_spans, mask, match_brace, splice, split_top_level, statement_field_names,
+    used_macros, words,
 )
 
 logger = logging.getLogger(__name__)
 
 # the rest of a block after its '}'
 INSTANCE_TAIL_PATTERN = re.compile(r"\s*(\w+)?(?:\s*\[[^\]]*\])?\s*;")
+
+SHARED_PATTERN = re.compile(r'\bshared\s+\w+\s+([^;{}()]+);')
 
 # a call, a function's header or a type's constructor
 CALL_SITE_PATTERN = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
@@ -66,8 +69,8 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
     return splice(src, removable)
 
 
-def remove_dead_opaque(src: str) -> str:
-    """Removes the samplers and images nothing names."""
+def remove_dead_globals(src: str) -> str:
+    """Removes the samplers, images and shared variables nothing names."""
     masked = mask(src)
     uses = words(f'{masked} {used_macros(src, masked)}')
     removable: list[tuple[int, int, str]] = []
@@ -76,6 +79,8 @@ def remove_dead_opaque(src: str) -> str:
             if uses[m.group(2)] > 1: continue
             prefix = OPAQUE_PREFIX_PATTERN.search(masked, 0, m.start())
             removable.append((prefix.start() if prefix else m.start(), m.end(), ''))
+    for m in SHARED_PATTERN.finditer(masked):
+        if all(uses[name] <= 1 for name in declarator_names(m.group(1))): removable.append((*m.span(), ''))
     return splice(src, removable)
 
 

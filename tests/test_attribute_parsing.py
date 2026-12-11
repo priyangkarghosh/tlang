@@ -36,8 +36,8 @@ def test_parameterless_attribute_parses():
 
 
 def test_split_attr_block_multiple_attrs_with_args():
-    attrs = AttributeManager.split_attr_block("compute(256, 1, 1), shared(uint x)")
-    assert [a.name for a in attrs] == ['compute', 'shared']
+    attrs = AttributeManager.split_attr_block("compute(256, 1, 1), glsl(uint x;)")
+    assert [a.name for a in attrs] == ['compute', 'glsl']
     assert attrs[0].args == ['256', '1', '1']
 
 
@@ -201,7 +201,7 @@ def test_digit_prefixed_name_parses_then_fails_as_unknown():
 @pytest.mark.parametrize("block,count", [
     ("vertex", 1),
     ("compute(64)", 1),
-    ("compute, shared(uint x)", 2),
+    ("compute, glsl(uint x;)", 2),
     ("compute(BLOCK_SIZE)", 1),
     ("program('d', vertex='vs', fragment='fs')", 1),
     ("glsl(\n  out vec4 c;\n)", 1),

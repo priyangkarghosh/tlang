@@ -6,7 +6,7 @@
 
 import pytest
 
-from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_opaque
+from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_globals
 from tlang.shader_source_line import source_text
 from tlang.compiler.shader_processor import ShaderProcessor
 
@@ -16,7 +16,7 @@ HELPER = 'float square(float x) { return x * x; }\n'
 
 
 def stripped(src: str) -> str:
-    return remove_dead_opaque(remove_dead_blocks(remove_dead_functions(src)))
+    return remove_dead_globals(remove_dead_blocks(remove_dead_functions(src)))
 
 
 @pytest.mark.parametrize('define, used', [

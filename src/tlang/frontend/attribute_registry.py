@@ -247,6 +247,7 @@ def parse_glsl_block(raw: str) -> tuple[dict[Direction, dict[str, str | None]], 
 _PLAIN_GLSL = {
     'uniforms': "Write each uniform as GLSL, at module scope: 'uniform int count;', or "
                 "'layout(std140) uniform Frame { ... };' for a block.",
+    'shared': "Write shared memory as GLSL, at module scope: 'shared uint total;'.",
 }
 
 

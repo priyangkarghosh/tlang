@@ -7,7 +7,7 @@
 import pytest
 
 from tlang.compiler.binding_registry import allocate
-from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_opaque
+from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_globals
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.errors import TlangBindingError
 from tlang.shader_stages import ShaderStage
@@ -56,8 +56,16 @@ def test_a_sampler_gets_a_unit(declared):
 def test_a_removed_declaration_takes_its_qualifiers():
     src = ('readonly layout(std430) buffer A { uint a[]; };\n'
            'readonly uniform image2D img;\nlayout(std430) buffer B { uint b[]; };\nvoid main() { b[0] = 1u; }\n')
-    src = remove_dead_opaque(remove_dead_blocks(normalize_declarations(src)))
+    src = remove_dead_globals(remove_dead_blocks(normalize_declarations(src)))
     assert 'readonly' not in src
+
+
+def test_shared_memory_goes_where_nothing_names_it():
+    src = ('shared uint total;\nshared vec3 each[8], spare;\nshared uint unused[4], other;\n'
+           'void main() { total = uint(each[0].x); }\n')
+    out = remove_dead_globals(src)
+    assert 'shared uint total;' in out and 'shared vec3 each[8], spare;' in out and 'unused' not in out
+    assert out.count('\n') == src.count('\n')
 
 
 @pytest.mark.parametrize('define', ['#define SLOT 3\n', 'const int SLOT = 3;\n'])

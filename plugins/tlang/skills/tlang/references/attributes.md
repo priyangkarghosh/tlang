@@ -20,7 +20,6 @@ Arguments are coerced to the declared type, and values outside
 | `include` | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
 | `out` | name: str | Gives the next function, a stage, the members of a varyings struct as outputs. | `[out(VertexOut)]` |
 | `program` | name: str | Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval. | `[program('default', vertex='vs_main', fragment='fs_main')]` |
-| `shared` | raw GLSL (verbatim, not parsed as arguments) | Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits 'shared Type name;' before its body. Type may be a struct (read as name.member). | `[shared(uint groupTotal)]`<br>`[shared(Reduction reduction)]` |
 | `tess_control` | vertices: int = 0 | Makes the next function a tessellation control stage. | `[tess_control(vertices=3)]` |
 | `tess_eval` | in: str ∈ {triangles,quads,isolines} = 'triangles'; spacing: str ∈ {equal_spacing,fractional_even_spacing,fractional_odd_spacing} = 'equal_spacing'; order: str ∈ {cw,ccw} = 'ccw'; point_mode: bool = False | Makes the next function a tessellation evaluation stage. | `[tess_eval(in='quads', spacing='fractional_odd_spacing')]` |
 | `varyings` | locations: bool = True | Declares a flat varying interface from the following struct; a stage takes it with [in(...)] or [out(...)]. | `[varyings]`<br>`struct VertexOut { vec3 color; vec2 uv; };` |

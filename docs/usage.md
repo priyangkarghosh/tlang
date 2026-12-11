@@ -259,7 +259,8 @@ never.
 | `[buffer(std430)]` (or `std140`) | an SSBO block | `layout(std430) buffer Name { ... };` |
 
 Uniforms are plain GLSL, at module scope: `uniform int count;`, or
-`layout(std140) uniform Name { ... };` for a block.
+`layout(std140) uniform Name { ... };` for a block. So is a compute kernel's shared memory,
+`shared uint total;`. A stage gets only what it uses of them.
 
 `[buffer(...)]` desugars to ordinary module-scope GLSL as soon as the attribute is
 attached — everything downstream (binding assignment, dead-block stripping, `#line`

@@ -106,8 +106,8 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
 - **The declaration follows its attribute directly** — on the same line or the next,
   with nothing between: `[varyings] struct VertexOut { vec3 color; };` and the two-line
   form are equivalent.
-- **Uniforms, samplers and images are plain GLSL at module scope**: `uniform int _jump;`. Group them by blank
-  lines and comments.
+- **Uniforms, samplers, images and shared memory are plain GLSL at module scope**: `uniform int _jump;`,
+  `shared uint total;`. Group them by blank lines and comments. A stage gets the ones it uses.
 - **`[buffer] vec2 ptcPositions[];` declares a one-member SSBO block**, and you bind by
   the name you wrote (`kernel.bind(ptcPositions=buf)`). GLSL forbids a block sharing its
   member's name, so tlang synthesises the block name and hides it — like a binding index.
