@@ -139,10 +139,10 @@ def parse_extern_default(type_name: str, raw: str) -> Any:
             raise ValueError(f"'{text}' is not a valid uint default (must be non-negative)")
         return n
     if type_name == 'float':
-        try:
-            return float(text.rstrip('fF'))  # as in 0.5f
-        except ValueError:
-            raise ValueError(f"'{text}' is not a valid float default") from None
+        try: value = float(text.rstrip('fF'))  # as in 0.5f
+        except ValueError: value = math.nan
+        if not math.isfinite(value): raise ValueError(f"'{text}' is not a valid float default")
+        return value
     raise AssertionError(f"unreachable: unknown [extern] type {type_name!r}")
 
 

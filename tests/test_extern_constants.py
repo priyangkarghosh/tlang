@@ -374,3 +374,4 @@ def test_a_default_may_be_any_glsl_integer(type_name, text, value):
 @pytest.mark.parametrize('value', [float('inf'), float('nan')])
 def test_a_float_constant_glsl_has_no_literal_for_is_rejected(value):
     assert 'finite' in check_extern_value('float', value)
+    with pytest.raises(ValueError): parse_extern_default('float', str(value))

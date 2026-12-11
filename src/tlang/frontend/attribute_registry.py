@@ -154,11 +154,8 @@ class AttrCtx:
     index: int
     end_index: int
 
-    # what follows the attribute on its line, if it is the last one there
+    # what follows the attribute on its line, if it is the last one there. A handler may replace it
     line_tail: str = ''
-    # set by the handler: what replaces the attribute, and whether that includes `line_tail`
-    result: str = ''
-    tail_consumed: bool = False
 
 
 @dataclass(slots=True)

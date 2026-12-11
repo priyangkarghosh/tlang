@@ -170,7 +170,6 @@ class AttributeManager:
                 f"('{tail.strip().splitlines()[0]}')", location, TlangSyntaxError,
             )
 
-        result, tail_consumed = '', False
         for attr in attrs:
             if (spec := REGISTRY.find(attr, diagnostics)) is None: continue
             if spec.deferred:
@@ -187,9 +186,8 @@ class AttributeManager:
             ctx = AttrCtx(shader_name, diagnostics, attr, funcs, src_map, index, end_index,
                           line_tail=tail if attr is attrs[-1] else '')
             spec.handler(ctx, args)
-            result += ctx.result
-            tail_consumed = ctx.tail_consumed
+            if attr is attrs[-1]: tail = ctx.line_tail
 
         for i in range(index, end_index): src_map[i].data = '\n'
-        src_map[end_index].data = result if tail_consumed else result + tail
+        src_map[end_index].data = tail
         return end_index

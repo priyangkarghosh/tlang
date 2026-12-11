@@ -211,7 +211,21 @@ def test_same_line_non_struct_content_is_rejected_for_varyings():
     with pytest.raises(TlangAttributeError) as exc_info:
         _processor('demo', "[varyings] vec2 x;\n")
     msg = str(exc_info.value)
-    assert 'same line' in msg
+    assert "found 'vec2 x;'" in msg
+
+
+@pytest.mark.parametrize('before', [' ', '\n'])
+@pytest.mark.parametrize('declaration', [
+    '[varyings]{}struct X {{ vec3 a; }};', '[buffer]{}struct X {{ vec3 a; }};',
+    '[buffer]{}struct X {{\n vec3 a;\n}};', '[buffer]{}uint x[];', '[extern]{}int X = 1;',
+])
+def test_the_rest_of_a_declarations_line_is_kept(declaration, before):
+    text = declaration.format(before)
+    proc = _processor('demo', f'{text} uniform float gain;\nuniform float after;\n')
+    lines = text.count('\n') + 1
+    if proc.externs: proc.resolve_externs({})
+    assert 'uniform float gain;' in ''.join(proc.src_map[n].data for n in range(1, lines + 1))
+    assert proc.src_map[lines + 1].data == 'uniform float after;\n'
 
 
 # ---------------------------------------------------------------------------
