@@ -350,6 +350,7 @@ def rewrite_printf_calls(src: str, module: str, table: PrintfTable) -> tuple[str
     the replacement text is padded with the same number of newlines the original call span
     contained, so every `#line` directive further down the assembled unit stays accurate.
     """
+    if 'printf' not in src: return src, False
     masked = mask_comments_and_strings(src, mask_strings=False)  # strings visible, comments blanked
     line_index = _LineIndex(src, module)
     out: list[str] = []

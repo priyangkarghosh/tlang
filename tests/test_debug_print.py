@@ -707,3 +707,28 @@ def test_mixed_type_calls_produce_correct_values_at_every_arity(gl_ctx, make_sha
     # so they come back in program order.
     messages = [line.split('  ', 1)[1] for line in lines]
     assert messages == EXPECTED_MIXED_ARITY_MESSAGES
+
+
+_PRINTING_TREE = {
+    'lib.tlang': '[export]\nfloat shown(float x) {\n    printf("x %f\\n", x);\n    return x;\n}\n',
+    'use.tlang': (
+        "[include(lib)]\n"
+        "[shader('compute'), numthreads(1)]\nvoid prints() {\n    float x = shown(2.0);\n    printf(\"done\\n\");\n}\n"
+        "[shader('compute'), numthreads(1)]\nvoid silent() {}\n"
+    ),
+}
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('debug', [False, True])
+def test_an_exported_helper_may_print(gl_ctx, make_shader_dir, debug):
+    from tlang import ShaderManager
+
+    directory = str(make_shader_dir(_PRINTING_TREE))
+    sm = ShaderManager(gl_ctx, '430 core', directory, debug=debug, debug_log_capacity=64, keep_sources=True)
+    shader = sm.get_shader('use')
+    shader.get_kernel('prints').dispatch(1)
+    gl_ctx.finish()
+    if debug: assert sm.stdout.drain() == ['lib:3  x 2.000000', 'use:5  done']
+    assert 'printf' not in shader.get_source('silent')
+    assert BUFFER_HANDLE not in shader.get_kernel('silent').bindings

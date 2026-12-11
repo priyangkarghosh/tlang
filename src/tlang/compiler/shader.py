@@ -503,7 +503,13 @@ class Shader:
         t0 = time.perf_counter()
         logger.info("Starting build for %s...", self._name)
 
+        def printf_module() -> str:
+            capacity = self._printf_log.capacity if self._printf_log is not None else DEFAULT_LOG_CAPACITY
+            return render_printf_module(debug=self._debug, capacity=capacity, used=True)
+
+        module, module_prints = rewrite_printf_calls(module, self._name, self._printf_table)
         ext_lines = [f"#extension {ext}" for ext in sorted(process.ext)]
+        if module_prints: module = printf_module() + module  # dead-code removal takes it out where it isn't called
         base = '\n'.join(['#line 1 "VCTX_EXTENSION_LIST"', *ext_lines, module]) + '\n'
 
         # Pass 1: assemble + dead-code-eliminate every stage entry point's source. Bindings are
@@ -541,10 +547,8 @@ class Shader:
             # nothing at all, release or debug (see render_printf_module's docstring: this
             # mirrors v1's `print`, where unconditionally injecting every artifact in release
             # measurably cost real driver-side parse time across a many-kernel project).
-            capacity = self._printf_log.capacity if self._printf_log is not None else DEFAULT_LOG_CAPACITY
             body_text, used = rewrite_printf_calls(body_text, self._name, self._printf_table)
-            if (printf_text := render_printf_module(debug=self._debug, capacity=capacity, used=used)):
-                src += printf_text
+            if used and not module_prints: src += printf_module()
             src += body_text
 
             # buffers declared from a struct ending in a runtime-sized array become that

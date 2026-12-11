@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- `printf` works in an `[export]`ed helper, which failed to build.
 - Attributes work on the line their function starts on, above a function that returns an array, and with a
   comment between them; each was silently dropped. A missing `]`, an attribute with no function after it, an
   argument too many and an unknown shader stage are errors at their line.
