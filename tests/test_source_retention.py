@@ -158,3 +158,22 @@ void cs_bad() { data[0] = broken_ident; }
     [err] = sh.failures
     assert 'binding = ' in err.source
     assert err.source == sh.get_source('cs_bad')
+
+
+def test_a_stage_of_two_programs_keeps_the_source_of_the_one_that_failed(gl_ctx, make_shader_dir):
+    from tlang import ShaderManager
+
+    d = make_shader_dir({'demo.tlang': """layout(std140) uniform Early { vec4 early; };
+layout(std140) uniform Late { vec4 late; };
+[program('bad', vertex='vs', fragment='fs_bad')]
+[program('good', vertex='vs', fragment='fs_good')]
+[shader('vertex')]
+void vs() { gl_Position = late; }
+[shader('fragment')]
+void fs_bad() { gl_FragDepth = early.x + broken_ident; }
+[shader('fragment')]
+void fs_good() { gl_FragDepth = late.x; }
+"""})
+    sh = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False).get_shader('demo', allow_failed=True)
+    assert 'good' in sh.pipelines and 'bad' not in sh.pipelines
+    assert 'binding = 1' in sh.get_source('vs')

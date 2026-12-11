@@ -484,7 +484,9 @@ class Shader:
                 patched, canon, uniform_canon = BindingRegistry.allocate_artifact(self._ctx, prog_name, stage_srcs, pref_rank)
                 texture_canon, image_canon = BindingRegistry.allocate_opaque_units(self._ctx, prog_name, patched)
                 patched, counter_canon = BindingRegistry.allocate_atomic_counters(self._ctx, prog_name, patched)
-                for stage, entry in entries.items(): self._sources[entry] = patched[stage]
+                # a stage may be in several programs, and one that failed is the one to read
+                for stage, entry in entries.items():
+                    if entry not in failed_entries: self._sources[entry] = patched[stage]
                 return ProgramPlan(
                     prog_name, dict(patched), entries, canon, uniform_canon, texture_canon, image_canon, counter_canon,
                 )
