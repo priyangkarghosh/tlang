@@ -1,5 +1,3 @@
-// Shared helpers, importable by other .tlang modules via [include(math)].
-
 uint add(uint x, uint y) {
     return x + y;
 }

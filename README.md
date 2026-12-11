@@ -90,7 +90,7 @@ frame.launch(exposure=1.5)  # every frame
 pip install git+https://github.com/priyangkarghosh/tlang.git
 ```
 
-tlang needs Python 3.13+, moderngl 5.12+ and OpenGL 4.3+. It builds shaders inside your program, so
+tlang needs Python 3.13+, moderngl 5.12+ and OpenGL 4.5+. It builds shaders inside your program, so
 it has no command line and writes no GLSL files.
 
 ## Documentation
@@ -103,7 +103,8 @@ it has no command line and writes no GLSL files.
 | [plugins/tlang/skills/tlang/](plugins/tlang/skills/tlang/) | A skill that teaches coding agents tlang |
 | [editors/vscode-tlang/](editors/vscode-tlang/) | Syntax highlighting for VS Code |
 
-In Claude Code, install the skill with `/plugin install tlang@priyangkarghosh/tlang`.
+In Claude Code, install the skill with `/plugin marketplace add priyangkarghosh/tlang`, then
+`/plugin install tlang@tlang`.
 
 ## Development
 

@@ -1,193 +1,163 @@
 # Patterns
 
-Every shader on this page was built for real against a live GL context
-(`moderngl.create_context(require=460, standalone=True)`, RTX 3090) via
-`ShaderManager(..., strict=True)` and, where noted, dispatched/linked and its output
-read back. Copy and adapt rather than starting from scratch.
+Whole shaders to copy. All of them build.
 
-## Compute kernel
+## Compute over a buffer
 
 ```glsl
-layout(std430) buffer Data { uint data[]; };
+// shaders/sums.tlang
+[buffer] uint data[];
 
 [compute(256)]
-void cs_add_one() {
-    uint gid = gl_GlobalInvocationID.x;
-    data[gid] = data[gid] + 1u;
+void add_one() {
+    data[gl_GlobalInvocationID.x] += 1u;
 }
 ```
 
 ```python
-shaders = ShaderManager('shaders')
-
 n = 64
-buf = ctx.buffer(array.array('I', range(n)).tobytes())
-shaders.kernel.cs_add_one.dispatch_for(n, Data=buf)   # shaders/kernel.tlang
-
-out = array.array('I'); out.frombytes(buf.read())
-# out == [1, 2, 3, ..., 64] -- verified
+buf = tlang.Buffer(np.arange(n, dtype=np.uint32))
+shaders.sums.add_one.dispatch_for(n, data=buf)
+out = np.frombuffer(buf.read(), np.uint32)      # 1, 2, 3 ...
 ```
 
-## Vertex + fragment with structured varyings
+`dispatch_for` rounds up to whole work groups, so a thread past `n` may run: it must write nothing that matters. Here
+the buffer's end stops it.
 
-Vertex attributes and inter-stage varyings, each declared once, and a uniform:
+## A mesh, from a vertex buffer
 
 ```glsl
-// Vertex attributes from the vertex buffer.
+// shaders/mesh.tlang
+uniform mat4 camera;
+
 [varyings]
 struct MeshVertex { vec3 position; vec3 normal; };
 
-// Varyings passed vertex -> fragment.
 [varyings]
-struct VertexOut { vec3 color; vec2 uv; };
+struct VertexOut { vec3 color; };
 
-// Set with pipeline.bind(time=...).
-uniform float time;
+[program('lit', vertex='vs_main', fragment='fs_main', depth='less')]
 
-[program('default', vertex='vs_main', fragment='fs_main')]
-
-[vertex]
-[in(MeshVertex)]
-[out(VertexOut)]
+[vertex] [in(MeshVertex)] [out(VertexOut)]
 void vs_main() {
     color = normal * 0.5 + 0.5;
-    uv = position.xy;
-    gl_Position = vec4(position + vec3(0.0, 0.0, sin(time)), 1.0);
+    gl_Position = camera * vec4(position, 1.0);
 }
 
-[fragment]
-[in(VertexOut)]
-[glsl(
-    out vec4 fragColor;
-)]
+[fragment] [in(VertexOut)] [glsl(out vec4 fragColor;)]
 void fs_main() {
-    fragColor = vec4(color, uv.x);
+    fragColor = vec4(color, 1.0);
 }
 ```
 
 ```python
-shaders.pipe.default.render(vao, time=1.5)   # shaders/pipe.tlang
+pipeline = shaders.mesh.lit
+vao = ctx.vertex_array(pipeline.mglo, [(vbo, '3f 3f', 'position', 'normal')])
+pipeline.render(vao, camera=tuple(matrix.T.flat))      # of a numpy matrix: GLSL wants its columns
 ```
 
-`member_locations(...)` for each interface after this build: `MeshVertex` ->
-`{'position': 0, 'normal': 1}`, `VertexOut` -> `{'color': 0, 'uv': 1}`.
-
-## Cross-module `[include]`
+## Another module's functions
 
 ```glsl
-// shaders/mathlib.tlang
+// shaders/maths.tlang
 float square(float x) { return x * x; }
 
-float cube(float x) { return x * x * x; }
+float cube(float x) { return x * square(x); }
 ```
 
 ```glsl
 // shaders/user.tlang
-[include(mathlib)]
+[include(maths)]
 
-layout(std430) buffer Out { float results[]; };
+[buffer] float results[];
 
 [compute(64)]
-void cs_eval() {
+void evaluate() {
     uint gid = gl_GlobalInvocationID.x;
     results[gid] = square(float(gid)) + cube(float(gid));
 }
 ```
 
-`[include(mathlib)]` makes its functions, buffers, constants and `#define`s usable. The kernel is
-`shaders.user.cs_eval`.
-
-## Geometry stage: automatic input arraying
+## A geometry stage
 
 ```glsl
+// shaders/wire.tlang
 [varyings]
-struct VOut { vec3 color; };
+struct Corner { vec3 color; };
 
 [varyings]
-struct GOut { vec3 gcolor; };
+struct Edge { vec3 edgeColor; };
 
-[program('default', vertex='vs_main', geometry='gs_main', fragment='fs_main')]
+[program('wire', vertex='vs_main', geometry='gs_main', fragment='fs_main')]
 
-[vertex]
-[out(VOut)]
+[vertex] [out(Corner)]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[geometry(in='triangles', out='triangle_strip', max_verts=3)]
-[in(VOut)]
-[out(GOut)]
+[geometry(in='triangles', out='triangle_strip', max_verts=3)] [in(Corner)] [out(Edge)]
 void gs_main() {
     for (int i = 0; i < 3; i++) {
-        gcolor = color[i];              // `color` is `in vec3 color[];` here -- arrayed automatically
+        edgeColor = color[i];    // one for each vertex, with no [] in the struct
         gl_Position = gl_in[i].gl_Position;
         EmitVertex();
     }
     EndPrimitive();
 }
 
-[fragment]
-[in(GOut)]
-[glsl(
-    out vec4 fragColor;
-)]
+[fragment] [in(Edge)] [glsl(out vec4 fragColor;)]
 void fs_main() {
-    fragColor = vec4(gcolor, 1.0);
+    fragColor = vec4(edgeColor, 1.0);
 }
 ```
 
-Note `gs_main` does not add `[]` itself — `[in(VOut)]` on a geometry
-stage already emits `in vec3 color[];`; the shader indexes `color[i]`.
-
-## UBO bound by name
+## A uniform block
 
 ```glsl
+// shaders/lights.tlang
 layout(std140) uniform Lights { vec4 positions[16]; int count; };
 
-layout(std430) buffer Out { vec4 results[]; };
+[buffer] vec4 results[];
 
 [compute(16)]
-void cs_sum() {
-    uint gid = gl_GlobalInvocationID.x;
-    vec4 acc = vec4(0.0);
-    for (int i = 0; i < count; i++) acc += positions[i];
-    results[gid] = acc;
+void sum() {
+    vec4 total = vec4(0.0);
+    for (int i = 0; i < count; i++) total += positions[i];
+    results[gl_GlobalInvocationID.x] = total;
 }
 ```
 
 ```python
-k = shaders.ubo.cs_sum
-k.dispatch(1, Lights=lights_buf, Out=out_buf)
-# verified: 3 light positions of (1,2,3,4) summed -> [3, 6, 9, 12] read back correctly
-print(dict(k.uniform_blocks))             # {'Lights': 0}
-print(dict(k.bindings))                   # {'Out': 0} -- SSBO pool, unaffected by the UBO
+layout = shaders.layout('Lights')
+lights = np.zeros((), layout.dtype)
+lights['positions'][:3], lights['count'] = (1, 2, 3, 4), 3
+shaders.lights.sum.dispatch_for(16, Lights=tlang.Buffer(lights), results=out)
 ```
 
-## `{{ CONSTANT }}`-sized varying (requires `locations=false`)
+## A frame, with what the last one left
 
 ```glsl
-[varyings(locations=false)]
-struct Batch { vec4 items[{{ N }}]; };
+// shaders/trail.tlang
+uniform sampler2D _scene;
+uniform sampler2D _trailLast;
+uniform sampler2D _trail;
+uniform float fade;
 
-[program('default', vertex='vs_main', fragment='fs_main')]
-
-[vertex]
-[out(Batch)]
-void vs_main() {
-    for (int i = 0; i < {{ N }}; i++) items[i] = vec4(float(i));
-    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
-}
-
-[fragment]
-[in(Batch)]
-[glsl(
-    out vec4 fragColor;
-)]
-void fs_main() {
-    fragColor = items[0];
+[compute(8, 8)]
+void blend() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    _trail[q] = max(_scene[q], _trailLast[q] * fade);
 }
 ```
 
-Built with `constants={'N': 8}`. Omitting `[varyings(locations=false)]` here is a
-build-time error — see `references/errors.md`.
+```python
+trail = Double(lambda: Texture((w, h), 'rgba16f'))
+
+graph = Graph()
+graph.swap(trail)
+graph.dispatch_for(shaders.trail.blend, w, h, _scene=scene, _trailLast=trail.last, _trail=trail.now)
+graph.rasterize(present, 3, to=tlang.screen, _screen=trail.now)
+
+graph.launch(fade=0.95)     # every frame
+```

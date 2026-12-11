@@ -14,6 +14,8 @@ from pathlib import Path
 import moderngl
 import pytest
 
+from tlang import ShaderManager
+
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = [
     *ROOT.glob('*.md'),
@@ -75,15 +77,24 @@ def test_the_smoke_example_passes(gl_ctx):
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+def write_shaders(text: str, folder: Path) -> None:
+    folder.mkdir()
+    for name, block in re.findall(r'```glsl\n// shaders/(\S+)\n(.*?)```', text, re.S):
+        (folder / name).write_text('\n' + block, encoding='utf-8')
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('page', ['SKILL.md', 'references/patterns.md'])
+def test_the_shaders_of_the_skill_build(gl_ctx, tmp_path, page):
+    text = (ROOT / 'plugins/tlang/skills/tlang' / page).read_text(encoding='utf-8')
+    write_shaders(text, tmp_path / 'shaders')
+    assert len(list(ShaderManager(tmp_path / 'shaders', {'RADIUS': 4}, ctx=gl_ctx))) > 1
+
+
 @pytest.mark.gl
 def test_the_readme_example_runs(gl_ctx, tmp_path, monkeypatch):
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
-
-    (tmp_path / 'shaders').mkdir()
-    for block in re.findall(r'```glsl\n(.*?)```', text, re.S):
-        name = re.match(r'// shaders/(\S+)', block).group(1)
-        (tmp_path / 'shaders' / name).write_text(block, encoding='utf-8')
-
+    write_shaders(text, tmp_path / 'shaders')
     monkeypatch.setattr(moderngl, 'create_context', lambda **_: gl_ctx)
 
     # shader folders are found from the file that names them

@@ -262,8 +262,9 @@ void cs_go() { ... }
 shaders = ShaderManager('shaders', {'TILE': 16})
 ```
 
-A struct is declared above its `[extern]`, and given as a mapping of its members. With `[extern(precompile=[...])]` the module is
-built once for each value, and Python picks one when it runs:
+A struct is declared above its `[extern]`, and given as a mapping of its members.
+
+With `[extern(precompile=[...])]` the module is built once for each value, and Python picks one:
 
 ```glsl
 [extern(precompile=[false, true])] bool fancy;
@@ -310,7 +311,7 @@ light.clear(1)
 items = Buffer(shaders.layout('items').size(n))     # so many bytes, of zeros
 items = Buffer(array)                               # or what it holds
 items.fit(bytes)                                    # grows it if it's smaller, losing what it held
-late = items.read_late()                            # its bytes from 3 calls ago, or None. doesn't wait
+late = items.read_late()                            # its bytes from 2 calls ago, or None. doesn't wait
 ```
 
 They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` are the moderngl objects.
@@ -341,7 +342,7 @@ The vertices have no attributes: the shader makes them from `gl_VertexID`, or re
 | `blend` | `off`, `over` (colours multiplied by their alpha), `alpha` (those that aren't) or `add` |
 | `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
 
-For vertex attributes, make a vertex array and draw with `pipeline.render(vao, vertices=3)`,
+For vertex attributes, make a vertex array of `pipeline.mglo` and draw with `pipeline.render(vao, vertices=3)`,
 `render_indirect()` or `transform()`, which are its own with the pipeline's resources bound first. Don't call
 `vao.render()`, which draws with whatever is bound.
 

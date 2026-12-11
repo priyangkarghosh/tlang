@@ -1,45 +1,36 @@
-[include(math)]
-
-#define BLOCK_SIZE {{ BLOCK_SIZE }}
-
-// Raw GLSL buffer declarations still work exactly as before.
-layout(std430) buffer Data { uint data[]; };
-
-// The structured form declares the same thing, with a binding assigned the
-// same way. Both styles can coexist in one file.
-[buffer(std430)]
-struct Scratch { uint scratch[]; };
-
-// Set it with pipeline.bind(tint=...).
+uniform sampler2D _pattern;
+uniform sampler2D _invert;
 uniform vec4 tint;
 
-// Declared once; both stages reference it, so locations match by construction
-// and a rename on one side is a build error rather than a link failure.
 [varyings]
-struct VertexOut { vec3 color; vec2 uv; };
+struct VertexOut { vec2 uv; };
 
-[program('default', vertex='vs_main', fragment='fs_main')]
+[program('picture', vertex='corner', fragment='paint')]
+
+[compute(8, 8)]
+void pattern() {
+    // a chequerboard
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    _pattern[q] = float((q.x ^ q.y) & 1);
+}
+
+[compute(8, 8)]
+void invert() {
+    ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+    _invert[q] = 1.0 - _pattern[q];
+}
 
 [vertex]
 [out(VertexOut)]
-void vs_main() {
-    color = vec3(1.0, 0.0, 0.0);
-    uv = vec2(0.0);
-    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+void corner() {
+    // of a triangle over the whole target
+    uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
+    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
 [fragment]
 [in(VertexOut)]
-[glsl(
-    out vec4 fragColor;
-)]
-void fs_main() {
-    fragColor = vec4(color, uv.x) * tint;
-}
-
-[compute(BLOCK_SIZE)]
-void cs_go() {
-    uint gid = gl_GlobalInvocationID.x;
-    scratch[gid] = add(mul(gid, 2u), 1u);
-    data[gid] = scratch[gid];
+[glsl(out vec4 colour;)]
+void paint() {
+    colour = texture(_invert, uv) * tint;
 }

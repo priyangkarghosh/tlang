@@ -1,73 +1,33 @@
-// Compute-side feature coverage. Everything here is exercised and asserted by
-// examples/smoke.py, so a regression in any of it fails that script.
-
 [include(math)]
 
-// ---------------------------------------------------------------------------
-// host-supplied constants: declared here, valued by ShaderManager(constants=...)
-// ---------------------------------------------------------------------------
-
-// Used as the work-group size below, so it must resolve before the layout
-// qualifier that consumes it.
 [extern] int BLOCK;
-
-// A default makes it optional -- supply it to override.
 [extern] float GAIN = 1.0;
 
-// ---------------------------------------------------------------------------
-// buffer declarations -- all three forms coexist in one file
-// ---------------------------------------------------------------------------
+uniform uint elementCount;
 
-// Shorthand: one member, and you bind by the name written here. tlang
-// synthesises the GLSL block name, which GLSL requires to differ from the
-// member's.
 [buffer] uint counts[];
-
-// Same-line struct form, for a block with several members. Here the struct
-// name is both the handle and the emitted block name.
 [buffer] struct Totals { uint hits; uint misses; };
-
-// Raw GLSL still works untouched, and binds by the name written.
 layout(std430) buffer Scratch { uint scratch[]; };
-
-// ---------------------------------------------------------------------------
-// a private helper: only `accumulate` calls it, so only `accumulate` gets it
-// ---------------------------------------------------------------------------
 
 uint weigh(uint v) {
     return mul(v, 2u);
 }
 
-// ---------------------------------------------------------------------------
-// entry points
-// ---------------------------------------------------------------------------
-
 [compute(BLOCK)]
-[glsl(
-    uniform uint elementCount;
-)]
 void tally() {
     uint gid = gl_GlobalInvocationID.x;
     if (gid >= elementCount) return;
-
-    for (uint i = 0u; i < 2u; ++i) {
-        counts[gid] = add(counts[gid], uint(GAIN));
-    }
+    for (uint i = 0u; i < 2u; ++i) counts[gid] = add(counts[gid], uint(GAIN));
 }
 
 [compute(64)]
-[glsl(
-    uniform uint elementCount;
-)]
 void accumulate() {
     uint gid = gl_GlobalInvocationID.x;
     if (gid >= elementCount) return;
     scratch[gid] = weigh(counts[gid]);
 }
 
-// Touches only Totals, so DCE strips every other block from this artifact --
-// kernel.bindings is what main() reaches, not what the file declares.
-[compute(1)]
+[compute]
 void summarise() {
     hits = 1u;
     misses = 2u;

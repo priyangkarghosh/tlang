@@ -7,22 +7,15 @@ How the compiler works, for contributors. For using tlang see
 
 ```
 src/tlang/
-├── errors.py, shader_stages.py,     shared leaves -- no internal dependencies
-│   shader_source_line.py, shader_utils.py
-├── frontend/   .tlang text -> IR
-│     attribute, attribute_registry, attribute_handlers, attribute_manager,
-│     interface_registry, function_manager
-├── compiler/   IR -> GLSL -> linked GL objects
-│     shader_processor, dependency_manager, plan, tree, shader, shader_manager,
-│     binding_registry, call_graph, dead_code, build_cache, compile_ahead
-└── runtime/    GL wrappers used at run time, not build time
-      kernel, pipeline, graph, buffer_pool
+├── errors.py, draw_state.py, shader_source_line.py,     used by all of the others
+│   shader_stages.py, shader_utils.py
+├── frontend/   a file's attributes and functions
+├── compiler/   the plan of a tree of files, and its GL programs
+└── runtime/    what runs them
 ```
 
-Dependencies run one way: `compiler → frontend → leaves`. `runtime` imports nothing but
-`errors`, which is what makes the compile path separable from GL (see the constraints at
-the end of this document). The public API is re-exported from `tlang/__init__.py`, so
-`from tlang import ShaderManager` is unaffected by where a module lives.
+`compiler` imports `frontend`, and `runtime` imports neither (`tests/test_layers.py`). The public names
+are in `tlang/__init__.py`.
 
 ## The pipeline
 
@@ -75,10 +68,8 @@ code. This is why:
 directives mapping back to the original `.tlang` file and line, so driver errors are
 reported against your source rather than against generated output.
 
-Note the ordering constraint this creates: because function bodies leave `src_map`
-before the module text is assembled, anything that must apply to *all* emitted text —
-constant substitution, most notably — has to be applied to `src_map`, every
-`func.line_body`, and every `func.config` separately. `TreePlanner` does exactly that.
+As function bodies leave `src_map`, anything that applies to all of the text, such as constant
+substitution, is done to `src_map`, every `func.line_body` and every `func.config`.
 
 ## Attributes: the registry
 
@@ -123,17 +114,10 @@ flattened to the `list[str]` that `func.config` exposes.
 
 `resolve_dependencies(name)` returns a module's full transitive dependency list in
 topological order, memoised, raising `TlangDependencyError` on cycles and missing
-modules. It is the **single source of truth** for the dependency relation — extension
-propagation consults it rather than walking direct includes, which previously made
-`[extend(...)]` inheritance depend on filesystem ordering.
+modules. Nothing else walks the includes.
 
-`render(text, module, line)` is the single choke point for constant substitution.
-`StrictUndefined` means a missing constant is a located error, not a silently emitted
-identifier.
-
-Templating renders Jinja directly over GLSL, which is why `mat2({{1.0, 0.0}, ...})`
-breaks. Migrating to `${NAME}` delimiters (`$` is not a valid GLSL character) is the
-planned fix.
+`render(text, module, line)` does all constant substitution, with Jinja. A missing constant is an
+error with a line.
 
 ## Resource interfaces
 
@@ -142,13 +126,10 @@ planned fix.
 
 Each declaration does two things: it **desugars to ordinary GLSL** written back into the
 same `src_map` slots it occupied, and it **records an `InterfaceDecl`** that drives
-validation and reflection. Because the desugared text is what a raw declaration would
-have produced, DCE, binding and `#line` accounting needed no changes.
+validation and reflection. After that it is as if the GLSL had been written by hand.
 
-The line-slot discipline keeps `#line` exact: all generated text goes into the first
-consumed slot and the remaining slots become `'
-'`, so `source_text` brackets the blob
-with `#line N` / `#line N+1` and everything after it stays line-accurate.
+All of the GLSL of a declaration goes on its first line and the other lines it took become empty, so every line after it
+keeps its number.
 
 `[buffer]` desugars into module text. **`[varyings]` does not** — the same declaration
 is `out` in one stage and `in` in the next, so there is no correct module-scope form.
@@ -156,14 +137,12 @@ Varyings reach a stage only through an `[in(...)]` or `[out(...)]` reference, wh
 into `func.config`.
 
 Emission is **flat**, not GLSL interface blocks: blocks are illegal for vertex inputs and
-fragment outputs, so flat is the only form covering all three directions, and it lets one
-stage migrate while the other keeps its raw declarations.
+fragment outputs.
 
 Locations need no allocator. Both stages reference the same declaration, so member index
 determines the location and the sides agree by construction. `location_span` maps a GLSL
-builtin type to the number of slots it consumes — `mat4` is 4, `dvec3` is 2 — which is
-what stops `mat4 m; vec3 c;` from silently aliasing. An unmeasurable type is a located
-error, with `[varyings(locations=false)]` as the opt-out.
+builtin type to the number of slots it consumes: `mat4` is 4, `dvec3` is 2. A type it doesn't know
+is an error, unless `[varyings(locations=false)]`.
 
 Resolution is a second pass (`ShaderProcessor.resolve_interfaces`), driven by
 `TreePlanner` after every module is registered — an interface may be declared in a
@@ -193,29 +172,22 @@ SSBO blocks and uniform blocks are separate GL namespaces, so each allocates
 from its own pool through the same code path, and `finish_link` reflects both.
 `Kernel.bindings` stays SSBO-only; `Kernel.uniform_blocks` is the uniform counterpart.
 
-Two limits are checked, and they are different: the binding *index* ceiling
-(`GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS`, typically 96) and the per-stage *block count*
-(`GL_MAX_<STAGE>_SHADER_STORAGE_BLOCKS`, often 16). The latter is the one that actually
-bites, and exceeding it is a hard link failure.
+Two limits are checked: the binding index (`GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS`, often 96) and the
+count of blocks of a stage (`GL_MAX_<STAGE>_SHADER_STORAGE_BLOCKS`, often 16).
 
-The preference rank preserves a useful property: a widely-shared block like `Globals`
-lands on the same low binding in every artifact that uses it, without spending the global
-budget on blocks that never coexist.
-
-`verify_link` matters more than it looks. GL silently accepts two blocks aliased onto one
-binding — no error, just wrong data. Reflecting and asserting turns any future gap in the
-textual analysis into a build failure instead of silent corruption.
+GL accepts two blocks on one binding, and reads wrong data. So `finish_link` finds what the
+analysis of the text missed.
 
 ## Dead-code elimination
 
 The whole module goes into every stage, so `dead_code.py` removes what a stage doesn't use: first
-functions, then blocks, samplers and images. Without it, a tree with many includes would pass the
-limit of blocks per stage.
+functions, then blocks, samplers and images. A tree with many includes would otherwise pass the limit
+of blocks per stage.
 
 It reads text, not a syntax tree, and keeps whatever may be used: a block kept for nothing costs one
 binding, while one removed by mistake is a confusing compile error.
 
-`call_graph.py` does the opposite for private functions, adding the ones an entry point calls.
+`call_graph.py` finds the functions of other files that an entry point calls.
 
 ## Errors
 
@@ -227,12 +199,10 @@ The design principle is that a preprocessor's job is to fail where the mistake i
 diagnostic should name the file, the line, and — where a set of valid options exists —
 what would have been correct.
 
-`strict=False` downgrades build failures to logs. It exists for iteration; it leaves a
-`Shader` missing kernels, which surfaces later as a `KeyError`.
+`strict=False` logs build failures instead. A kernel that failed raises an `AttributeError` when it is
+first asked for.
 
 ## Runtime layer
-
-`runtime/` touches GL at run time rather than build time, and imports nothing of the compiler.
 
 - `artifact.py`: `Artifact`, a linked program and what is bound to it by name. `Kernel` adds
   dispatching, and `Pipeline` adds drawing.
@@ -245,16 +215,11 @@ what would have been correct.
 - `buffer_pool.py`: `BufferPool`, which recycles buffers in power-of-two size classes, with scope
   guards and use-after-free detection.
 
-A `Kernel` binds when it is dispatched. A `Pipeline` also binds at once, as a caller may draw with
-`vao.render()`, which tlang doesn't see.
+`bind()` sets uniforms, and keeps the rest for the next dispatch or draw to bind.
 
 ## Design constraints worth preserving
 
-- **The compiler needs GL for one integer plus the driver.** Everything from parsing
-  through GLSL assembly is pure text manipulation; only the binding limits
-  (`ctx.info`) and the final `compute_shader`/`program` calls need a context. Separating
-  those would make the preprocessor unit-testable without a GPU — the largest remaining
-  structural improvement.
+- **The compiler needs GL only for the binding limits and to link.** All before that is text.
 - **No GLSL parser.** tlang needs to locate attributes, function headers and buffer
   blocks. It does not need to understand types, expressions or scope. Every design here
   stays inside that boundary, and that boundary is what keeps the codebase small.

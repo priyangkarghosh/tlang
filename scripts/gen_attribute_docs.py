@@ -18,15 +18,11 @@ TARGETS = {
 
 {banner}
 
-Every attribute tlang understands, generated from the registry that also drives
-parsing and validation, so this table cannot drift from the implementation.
-
 An attribute is written at file level. One for a function goes above it, or at the
 start of its line.
 
 **Params** shows each argument's name, type, permitted values (`∈ {{...}}`) and
-default. Values are coerced to the declared type, so `[fragment(early_tests=false)]`
-is a real boolean `False`, not the truthy string `"false"`.
+default.
 
 {table}
 """,
@@ -35,24 +31,18 @@ is a real boolean `False`, not the truthy string `"false"`.
 {banner}
 
 Attributes are written at file level. One for a function attaches to the **next** function.
-
-Arguments are coerced to the declared type, and values outside
-`∈ {{...}}` are rejected with the legal set listed.
+`∈ {{...}}` are an argument's permitted values.
 
 {table}
 
 ## Notes that the table cannot express
 
 - `[compute]`, `[vertex]`, `[fragment]`, `[geometry]`, `[tess_control]` and `[tess_eval]` make a function an
-  entry point. A compute one is a kernel, and `[program(...)]` names the others, which are compiled and then
-  discarded if none does.
+  entry point. A compute one is a kernel. The others do nothing until a `[program(...)]` names them.
 - Any other function is a helper. Entry points get the ones they reach, of their own file and of
   those that it `[include]`s.
-- `[glsl(...)]` takes raw GLSL. Its text is never
-  split into attribute arguments, so `layout(rgba16f, binding=0) uniform image2D x;`
-  and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
-  conflict-check against the stage's generated layout, so you cannot silently
-  emit two contradictory qualifiers.
+- `[glsl(...)]` takes raw GLSL, which reaches the driver as written. Its `layout(...) in;` and `out;` lines may
+  not contradict the stage's own.
 """,
 }
 
