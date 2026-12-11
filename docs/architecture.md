@@ -13,8 +13,8 @@ src/tlang/
 │     attribute, attribute_registry, attribute_handlers, attribute_manager,
 │     interface_registry, function_manager
 ├── compiler/   IR -> GLSL -> linked GL objects
-│     shader_processor, shader, shader_manager, binding_registry, dependency_manager,
-│     access_scan
+│     shader_processor, dependency_manager, plan, tree, shader, shader_manager,
+│     binding_registry, call_graph, dead_code, build_cache, compile_ahead
 └── runtime/    GL wrappers used at run time, not build time
       kernel, pipeline, graph, buffer_pool
 ```
@@ -44,13 +44,18 @@ the end of this document). The public API is re-exported from `tlang/__init__.py
      │
      ├─ BindingRegistry        project-wide block popularity → preference ranks
      │
-     └─ Shader._build          per entry point: assemble → DCE → allocate
-            │                  bindings → compile → verify → wrap
+     ├─ Planner                per entry point: assemble → DCE → allocate bindings,
+     │                         for one ShaderPlan per module
+     │
+     ├─ compiled_ahead         all of them at once, on the driver's threads
+     │
+     └─ Shader                 per kernel and program: link → verify → wrap
             ├─ Kernel          compute entry points
             └─ Pipeline        [program(...)] declarations
 ```
 
-`ShaderManager.__init__` drives all of it. Everything happens at construction time.
+`TreePlanner` drives it as far as the plans, and `ShaderManager` links those. All of it happens
+when a `ShaderManager` is made. The cache keeps the plans, so a hit only links.
 
 ## The core data structure
 
@@ -63,7 +68,7 @@ map into `FunctionDef.line_body`. What remains in `src_map` is the file's module
 code. This is why:
 
 - a stage function's body is not part of the module text other files can include, and
-- `Shader.build_map` can detect gaps (`index - prev_index != 1`) and emit a `#line`
+- `source_text` can detect gaps (`index - prev_index != 1`) and emit a `#line`
   directive to resynchronise the driver's view.
 
 `#line` accounting is the reason for the whole structure. Every generated stage carries
@@ -73,8 +78,7 @@ reported against your source rather than against generated output.
 Note the ordering constraint this creates: because function bodies leave `src_map`
 before the module text is assembled, anything that must apply to *all* emitted text —
 constant substitution, most notably — has to be applied to `src_map`, every
-`func.line_body`, and every `func.config` separately. `ShaderManager` does exactly that,
-and the comment there explains why.
+`func.line_body`, and every `func.config` separately. `TreePlanner` does exactly that.
 
 ## Attributes: the registry
 
@@ -153,7 +157,7 @@ have produced, DCE, `BindingRegistry` and `#line` accounting needed no changes.
 
 The line-slot discipline keeps `#line` exact: all generated text goes into the first
 consumed slot and the remaining slots become `'
-'`, so `build_map` brackets the blob
+'`, so `source_text` brackets the blob
 with `#line N` / `#line N+1` and everything after it stays line-accurate.
 
 `[buffer]` and `[uniforms]` desugar into module text. **`[varyings]` does not** — the
@@ -172,7 +176,7 @@ what stops `mat4 m; vec3 c;` from silently aliasing. An unmeasurable type is a l
 error, with `[varyings(locations=false)]` as the opt-out.
 
 Resolution is a second pass (`ShaderProcessor.resolve_interfaces`), driven by
-`ShaderManager` after every module is registered — an interface may be declared in a
+`TreePlanner` after every module is registered — an interface may be declared in a
 dependency, so the include graph must be known first — and before constant substitution,
 so a `{{ N }}` in an emitted array suffix is rendered rather than passed to the driver.
 
@@ -180,10 +184,9 @@ so a `{{ N }}` in an emitted array suffix is rendered rather than passed to the 
 
 Allocation happens **per compiled artifact**, after dead-code elimination:
 
-1. `ShaderManager` scans all rendered modules once for block *popularity* and reduces it
+1. `TreePlanner` scans all rendered modules once for block *popularity* and reduces it
    to a `preference_rank` map. This is advisory, not authoritative.
-2. `Shader._build` assembles an entry point's source, then runs
-   `remove_unused_buffers` on it.
+2. `Planner` assembles an entry point's source, and removes what it doesn't use.
 3. `BindingRegistry.allocate_artifact` reserves explicit `layout(binding = N)` pins
    first, then gives each remaining live SSBO block a context-wide index from its
    preference rank, so one name sits on one index in every artifact. Ranks past the
@@ -215,30 +218,14 @@ textual analysis into a build failure instead of silent corruption.
 
 ## Dead-code elimination
 
-`remove_dead_blocks` strips buffer *and* uniform blocks an entry point does not
-reference (`remove_unused_buffers` is the older name, kept as a delegating alias). It is
-load-bearing rather than an optimisation: the whole module is concatenated into every
-stage, so an include-heavy project would blow the per-stage block limit without it — and
-the uniform-block limit (~14) is lower than the SSBO one (16).
+The whole module goes into every stage, so `dead_code.py` removes what a stage doesn't use: first
+functions, then blocks, samplers and images. Without it, a tree with many includes would pass the
+limit of blocks per stage.
 
-It is textual, not a GLSL parse. It masks comments, string literals and preprocessor
-lines before scanning; brace-matches block bodies; takes the trailing identifier of each
-declarator after stripping array suffixes, qualifiers and precision; and follows the
-instance name for instance-named blocks.
+It reads text, not a syntax tree, and keeps whatever may be used: a block kept for nothing costs one
+binding, while one removed by mistake is a confusing compile error.
 
-The analysis is deliberately biased toward **keeping** a block when uncertain: a wrongly
-kept block costs one binding slot, while a wrongly removed one is a compile error whose
-message points at a use whose declaration has vanished. That asymmetry drives the design.
-
-Its known limit: an unrelated identifier of the same name elsewhere in the file keeps a
-block alive. Restricting the search to reachable code from the entry point would fix it,
-and needs a call graph.
-
-Structured declarations do **not** currently feed this pass — a `[buffer]` desugars to
-text and is then rediscovered textually like any other block. Liveness could instead work
-from the recorded `InterfaceDecl`, which would tighten the analysis considerably. That is
-deliberately not done here: it belongs with the entry-point-granular DCE described in the
-roadmap, which needs the same call graph.
+`call_graph.py` does the opposite for private functions, adding the ones an entry point calls.
 
 ## Errors
 

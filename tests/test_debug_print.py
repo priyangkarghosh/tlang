@@ -439,7 +439,7 @@ def test_two_threads_polling_get_each_record_once(gl_ctx, debug_shader, monkeypa
     shader.get_kernel('cs_printf_single').dispatch(8, OutB=gl_ctx.buffer(reserve=32))
     gl_ctx.finish()
 
-    fetch, log, polled = PrintfLog._fetch, sm._printf_log, []
+    fetch, log, polled = PrintfLog._fetch, sm._options.printf_log, []
     monkeypatch.setattr(PrintfLog, '_fetch', lambda *a, **kw: (time.sleep(0.05), fetch(*a, **kw))[1])
     threads = [threading.Thread(target=lambda: polled.extend(log.poll(use_mapping=True))) for _ in range(2)]
     for t in threads: t.start()
