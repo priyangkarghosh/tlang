@@ -9,7 +9,9 @@ import regex as re
 
 from tlang.compiler.binding_registry import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.dead_code import INSTANCE_TAIL_PATTERN
-from tlang.compiler.glsl_scan import mask, match_brace, split_top_level, statement_field_names
+from tlang.compiler.glsl_scan import (
+    macro_bodies, mask, match_brace, split_top_level, statement_field_names,
+)
 
 _ASSIGN = re.compile(r'\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)')
 _WORD = re.compile(r'\s*[A-Za-z_]')
@@ -20,7 +22,6 @@ _CLOSE = re.compile(r'\s*\)')
 _READONLY = re.compile(r'\breadonly\b')
 _IMAGE_READS = frozenset({'imageLoad', 'imageSize'})
 
-_DEFINE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)((?:\\\r?\n|.)*)', re.M)
 _OUT = re.compile(r'\b(?:out|inout)\b')
 _PARAMS = re.compile(r'\b(\w+)\s*(?P<args>\((?:[^()]|(?&args))*\))')
 _COMMA = re.compile(r'(?P<args>\((?:[^()]|(?&args))*\))|,')
@@ -36,9 +37,8 @@ class _Source:
 
     def __init__(self, src: str) -> None:
         self.text = mask(src)
-        defines = list(_DEFINE.finditer(src))
-        self.macros = {m.group(1) for m in defines}
-        self.macro_text = ' '.join(m.group(2) for m in defines)
+        self.macros = macro_bodies(src)
+        self.macro_text = ' '.join(self.macros.values())
 
         self.outs = {name: set(args) for name, args in _BUILTIN_OUTS.items()}
         for m in _PARAMS.finditer(self.text):

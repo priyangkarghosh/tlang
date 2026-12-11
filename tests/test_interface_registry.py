@@ -464,3 +464,13 @@ def test_table_merge_does_not_mutate_originals():
     a.merged_with(b)
     assert 'B' not in a
     assert 'A' not in b
+
+
+@pytest.mark.parametrize('declared, array, span', [
+    ('float x[2][3]', '[2][3]', 6), ('float[4] x', '[4]', 4), ('mat4[2] x[3]', '[3][2]', 24),
+])
+def test_an_array_member_in_any_form(declared, array, span):
+    decl, _ = parse_struct_at(f'struct A {{ {declared}; }};', 0, 'm', InterfaceKind.VARYINGS)
+    (member,) = decl.members
+    assert (member.name, member.array) == ('x', array)
+    assert location_span(member.type_name, member.array) == span

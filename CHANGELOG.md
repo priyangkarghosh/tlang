@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- tlang needs Python 3.13.
+- `bitarray` is no longer a dependency.
+
 ### Added
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.
@@ -44,6 +48,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source. It
+  raised `TlangLinkError`, which named only the program.
+- With `strict=False`, an entry point with a wrong `printf`, a missing `[export]` or no `[numthreads]` no
+  longer takes its module's other kernels with it.
+- Calling one of GLSL's functions no longer fails when an included module has a private function of that name.
+- A compile error in `[glsl(...)]` points at its function's line, and one with warnings before it at its own
+  line. A compute shader with no `[numthreads]` is an error that says so.
+- An `[include]` of a module that isn't there names its line and suggests a close name.
+- An interface member may be `float[4] x` or `float x[2][2]`, and an `[extern]` default may be `16u` or
+  `0xFF`. An infinite or NaN `[extern]` float is an error, where it made invalid GLSL.
+- `Graph` sees a write made through a macro's argument, through a GLSL function's out argument such as
+  `modf`'s, to an image only a macro names, and to an element of a block array. Each left out a barrier.
+- A block declared without a `layout`, a `binding` that is a named number, `uniform sampler2D a, b;` and a
+  precision qualifier on a sampler work: such blocks shared binding 0, and the rest failed to link or to bind.
+  Removing an unused `readonly layout(...) buffer` no longer leaves its `readonly` to the next declaration.
+  Compile errors below a block declared over several lines have the right line.
+- A `const` or a block declared twice is reported wherever it is in its file, where one after the first
+  function reached the driver. The alternatives of an `#if` are no longer duplicates of each other.
+- `printf` works in an `[export]`ed helper, which failed to build.
+- Attributes work on the line their function starts on, above a function that returns an array, and with a
+  comment between them; each was silently dropped. A missing `]`, an attribute with no function after it, an
+  argument too many and an unknown shader stage are errors at their line.
+- `get_kernel`, `get_program` and `get_pipeline` say which names the module has when they raise `KeyError`.
+- A .tlang file saved with a byte order mark keeps the attribute on its first line, one with a form feed keeps
+  its attributes, and one that isn't UTF-8 is named.
+- Two constants whose `repr` is the same but whose values differ, such as long numpy arrays, no longer share a
+  cached build.
+- A program that doesn't configure `logging` sees tlang's warnings and errors during a build again. The build
+  cache hid them, so with `strict=False` a failed kernel was silent.
+- A module that fails while its interfaces or constants are resolved raises its own error, where a module that
+  includes it made the build raise `KeyError`. A template error outside a function names its module and line,
+  once, however many modules include it.
+- A buffer, sampler or function that only a macro names is no longer stripped, which failed the build with an
+  undefined variable. A macro that defines a function over several lines works, and an apostrophe in an
+  `#error` no longer hides the rest of the file.
+- A parameter or a local named like a struct constant is no longer read as that constant, and a local `const S
+  s = S(...);` no longer replaces the members of every other `s`.
 - `invalidate_bindings()` covers textures, images, counters and uniform blocks as well as buffers.
 - A uniform given as a list, vector or array that was changed in place is sent again, and so is a sampler
   array's list of textures.

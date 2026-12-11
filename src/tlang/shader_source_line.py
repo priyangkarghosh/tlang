@@ -2,7 +2,7 @@
 # @file          shader_source_line.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-10
-# @description   Essentially just one line of the shader
+# @description   One line of a .tlang file.
 # @license       MIT
 # -------------------------------------------------------------
 

@@ -26,7 +26,7 @@ def images(head: str, body: str) -> set[str]:
     'atomicAdd(data[i], 1u);', 'x = atomicMax(data[i], 4u);', 'atomicCompSwap(data[g(i, 2)], 0u, 1u);',
     'data[i]\n    = 1u;', '(data[i]) = 1u;', '((data[i]).p).x = 1.0;', 'uaddCarry(a, b, data[i]);',
     'umulExtended(a, b, hi, (data[i]));', 'x = frexp(v, data[i]);', 'x = modf(v, data[i]);',
-    '(' + ' ' * 100 + 'data[i]) = 1u;', '++' + ' ' * 20 + 'data[i];',
+    '( ( data[i] ).x )++;', '(' + ' ' * 100 + 'data[i]) = 1u;', '++' + ' ' * 20 + 'data[i];',
 ])
 def test_writes(body):
     assert 'data' in writes(body)
@@ -36,7 +36,7 @@ def test_writes(body):
     'x = data[i];', 'if (data[i] == 1u) x = 2;', 'x = data[i] + 1u;', 'bool b = data[i] <= 3u;', 'x = f(data[i]);',
     '// data[i] = 1u;', '/* data[i] = 1u; */', 'x[data[i]] = 1u;', 'atomicAdd(other[data[i]], 1u);',
     'x = data.length();', 'thing.data = 1;', 'x = (data[i]) + 1u;', 'if ((data[i]) == 1u) x = 2;',
-    'x = min((data[i]), 2u);',
+    'x = min((data[i]), 2u);', 'if (a) (x) = data[i];', 'x = (data[i]);', 'uaddCarry(data[i], 2u, y);',
 ])
 def test_reads(body):
     assert 'data' not in writes(body)
@@ -66,6 +66,14 @@ def test_out_arguments_are_writes():
 
 def test_a_macro_that_names_it_is_a_write():
     assert 'data' in writes('PUT(i)', before='#define PUT(i) data[i] = 1u\n')
+
+
+def test_an_argument_of_a_macro_is_a_write():
+    assert writes('INC(count);', before='#define INC(x) \\\n    x += 1u\n') == {'count'}
+
+
+def test_a_macro_over_several_lines_that_names_it_is_a_write():
+    assert writes('INC;', before='#define INC \\\n    count += 1u\n') == {'count'}
 
 
 @pytest.mark.parametrize('define', [

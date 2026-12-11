@@ -173,3 +173,19 @@ def test_raised_error_is_a_tlang_error_not_a_raw_driver_message(gl_ctx, make_sha
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
 
     assert 'C1503' not in str(exc_info.value)
+
+
+@pytest.mark.gl
+def test_glsls_own_function_is_not_an_includes_private_one(gl_ctx, make_shader_dir):
+    from tlang import ShaderManager
+
+    d = make_shader_dir({
+        'lib.tlang': 'float mix(float a) { return a; }\n',
+        'demo.tlang': """[include('lib')]
+layout(std430) buffer Out { float o[]; };
+[shader('compute')]
+[numthreads(1, 1, 1)]
+void cs() { o[0] = mix(1.0, 3.0, 0.5); }
+""",
+    })
+    assert ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))['demo'].get_kernel('cs')

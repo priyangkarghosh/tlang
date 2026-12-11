@@ -2,7 +2,7 @@
 # @file          __init__.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-18
-# @description   tlang's public API.
+# @description   Initializes the tlang package
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -19,9 +19,9 @@ except _metadata.PackageNotFoundError:
 
 
 def build_info() -> dict:
-    """Which tlang this is: its version, its folder, and whether it is a checkout.
+    """The version, the folder tlang was imported from, and whether that is its source.
 
-    Two installs can have the same version, so the folder tells them apart.
+    An old copy may have the same version, so the folder tells which one is running.
     """
     package_dir = _Path(__file__).parent.resolve()
     editable = 'site-packages' not in package_dir.parts

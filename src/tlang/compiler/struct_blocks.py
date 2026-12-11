@@ -1,16 +1,9 @@
 # -------------------------------------------------------------
 # @file          struct_blocks.py
-# @description   Buffers declared from a plain struct that ends in a runtime-sized array.
-#                GLSL allows a runtime-sized array only as a buffer block's last member, so
-#                `struct S { uint count; uvec4 items[]; };` is not GLSL on its own. tlang lets
-#                it be written in the structs part of a file anyway and declared as a buffer
-#                with the shorthand, `[buffer] S name;`. At link time, when the whole unit's
-#                text is known (the struct may come from an [include]d module), every such
-#                struct definition is blanked and every shorthand block holding one is
-#                rewritten to the block of the struct's members with the instance `name`:
-#                `layout(std430) buffer name__blk { uint count; uvec4 items[]; } name;`.
-#                Code reads it as `name.count`, the same as a buffer of a struct without a
-#                runtime-sized array, and Python binds it by `name`, the shorthand's handle.
+# @description   `[buffer] S name;` where S ends in a runtime-sized array, which GLSL allows only a
+#                block to have. The block takes the members of S, and S goes:
+#                `layout(std430) buffer name__blk { uint count; uvec4 items[]; } name;`
+# @license       MIT
 # -------------------------------------------------------------
 
 import regex as re
@@ -30,8 +23,7 @@ def _depth_at(masked: str, offset: int) -> int:
 
 
 def _runtime_structs(src: str, masked: str) -> tuple[dict[str, list[str]], list[tuple[int, int]]]:
-    """Top-level plain structs whose last member is a runtime-sized array: name -> member
-    statements as written, and the spans of their definitions (through the ';')."""
+    """The members of each struct that ends in a runtime-sized array, and where it is."""
     structs: dict[str, list[str]] = {}
     spans: list[tuple[int, int]] = []
 
@@ -46,7 +38,7 @@ def _runtime_structs(src: str, masked: str) -> tuple[dict[str, list[str]], list[
         for stmt in split_top_level(body):
             offsets.append((cursor, cursor + len(stmt)))
             cursor += len(stmt) + 1
-        # members as written, without their comments: they are joined onto one line, where a `//` would end it
+        # without comments, as they go on one line, which a `//` would end
         statements = [_COMMENT_PATTERN.sub(' ', src[open_brace + 1 + a:open_brace + 1 + b]).strip() for a, b in offsets]
         statements = [s for s in statements if s]
 
@@ -58,9 +50,7 @@ def _runtime_structs(src: str, masked: str) -> tuple[dict[str, list[str]], list[
 
 
 def expand_struct_buffers(src: str) -> str:
-    """Rewrite `[buffer] S name;` blocks whose S ends in a runtime-sized array into the block of
-    S's members with the instance `name`, and blank every such struct's definition. Line
-    count is kept, so #line-based diagnostics stay accurate."""
+    """Gives each block of such a struct the struct's members, and blanks the struct."""
     masked = mask(src)
     structs, spans = _runtime_structs(src, masked)
     if not structs: return src

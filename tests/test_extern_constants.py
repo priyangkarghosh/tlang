@@ -31,6 +31,7 @@ import pytest
 
 from tlang.errors import TlangAttributeError
 from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.frontend.interface_registry import check_extern_value, parse_extern_default
 
 GLSL_VERSION_FOR_CONST_LAYOUT = '440 core'
 
@@ -371,3 +372,15 @@ def test_gl_array_sized_by_extern_constant_compiles(gl_ctx, make_shader_dir):
     assert shader is not None
     assert shader.ok
     assert 'cs_array' in shader.kernels
+
+
+@pytest.mark.parametrize('type_name, text, value', [
+    ('uint', '16u', 16), ('uint', '0xFFU', 255), ('int', '-0x10', -16), ('int', '017', 15), ('int', '0', 0),
+])
+def test_a_default_may_be_any_glsl_integer(type_name, text, value):
+    assert parse_extern_default(type_name, text) == value
+
+
+@pytest.mark.parametrize('value', [float('inf'), float('nan')])
+def test_a_float_constant_glsl_has_no_literal_for_is_rejected(value):
+    assert 'finite' in check_extern_value('float', value)
