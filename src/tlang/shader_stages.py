@@ -2,7 +2,7 @@
 # @file          shader_stages.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-10
-# @description   Enum for the different types/stages of shader
+# @description   The stages of a shader, and the names `[shader(...)]` takes for them.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -28,22 +28,16 @@ class ShaderStage(str, Enum):
 
 
 _SHADER_STAGE_ALIASES: dict[str, ShaderStage] = {
-    # vertex
     "vert":        ShaderStage.VERT,
     "vertex":      ShaderStage.VERT,
-    # fragment
     "frag":        ShaderStage.FRAG,
     "fragment":    ShaderStage.FRAG,
-    # geometry
     "geom":        ShaderStage.GEOM,
     "geometry":    ShaderStage.GEOM,
-    # compute
     "comp":        ShaderStage.COMP,
     "compute":     ShaderStage.COMP,
-    # tessellation control
     "tesc":        ShaderStage.TESC,
     "tess_control":ShaderStage.TESC,
-    # tessellation evaluation
     "tese":        ShaderStage.TESE,
     "tess_eval":   ShaderStage.TESE,
 }

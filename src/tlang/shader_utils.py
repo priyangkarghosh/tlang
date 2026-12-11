@@ -2,8 +2,7 @@
 # @file          shader_utils.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-10
-# @description   Extension-group constants plus comment/string-aware text-scanning helpers
-#                shared by the attribute and function extraction passes.
+# @description   Extension groups, and blanking the comments and strings of a text.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -38,25 +37,12 @@ def mask_directives(masked: str) -> str:
     return _DIRECTIVE.sub(_blank, masked)
 
 
-# Tlang-defined convenience aliases for `#extension` sets, expanded by
-# [extend(...)]/[require(...)] (see ShaderProcessor._process_global_attrs). Each
-# group name below is a single token a shader can request; the listed GL
-# extensions are what actually gets emitted as `#extension ... : enable/require`
-# lines. Keeping the exact membership documented here means "I asked for group X
-# and feature Y doesn't resolve" is a debuggable statement instead of a driver
-# mystery -- see the int64 group's comment below for the case that prompted this.
+# the names `[extend]` and `[require]` take for a set of extensions
 EXTENSION_GROUPS: dict[str, list[str]] = {
     'vulkan_glsl': [
         'GL_KHR_vulkan_glsl',
     ],
-    # NVIDIA gates the 64-bit atomic builtin overloads (e.g. atomicCompSwap on a
-    # uint64_t/u64vec2 in an SSBO) behind GL_NV_gpu_shader5 -- its int64 *type*
-    # extension -- not behind GL_NV_shader_atomic_int64, despite the name.
-    # Verified empirically (RTX 3090, NVIDIA 616.64, GL 4.6): with GL_NV_gpu_shader5
-    # absent, atomicCompSwap(uint64_t, u64vec2) fails to compile with
-    # "error C1115: unable to find compatible overloaded function", which reads
-    # like a hardware limitation but isn't. Do not remove this as a "duplicate"
-    # of GL_ARB_gpu_shader_int64.
+    # NVIDIA has the 64-bit atomics in GL_NV_gpu_shader5, not in GL_NV_shader_atomic_int64: C1115
     'int64': [
         'GL_ARB_gpu_shader_int64',
         'GL_EXT_shader_atomic_int64',
