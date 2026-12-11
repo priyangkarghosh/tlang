@@ -7,69 +7,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Removed
-- `bind_ssbo`, `bind_texture`, `bind_image`, `bind_ubo`, `bind_counter`, `bind_atomic_counter`, `set_uniform`,
-  their plurals, and setting and getting uniforms with `kernel['name']`. `bind()` takes everything.
-- `get_shader`, `get_kernel`, `get_pipeline`, `get_program` and `get_source`. Kernels and pipelines are attributes,
-  `shaders.fx.blur`. A module is `shaders['fx.blur']`, and its GLSL is in `sources`.
-- `declared_blocks`, `Shader.programs`, `Shader.buffer_source`, `dispatch_timed`, `elems_per_thread`, and
-  `bump_*_table_generation`, whose place `invalidate_bindings()` takes.
+### Added
+- `Graph`: a frame's dispatches, draws and other calls, added once and launched every frame. It finds which may
+  overlap, places the barriers and replays the GL calls, so a frame costs far less CPU time. `alias()` tells it that
+  one texture is a `glTextureView` of another.
+- `Texture` and `Buffer`: zeros when made, by GLSL's names for the formats, with uploads and reads that don't wait
+  for the GPU. A `Buffer` may grow without being bound again.
+- `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
+- `pipeline.rasterize()` and `rasterize_indirect()` draw to textures or `tlang.screen`, with no vertex array or
+  framebuffer. The `shape`, `blend` and `depth` test are settings of `[program(...)]`.
+- `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one. A texture needs no image
+  declared beside its sampler to be written, and has one name in Python.
+- `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
+- `kernel.bound` and `pipeline.bound`: what is bound to them, by name.
+- `bind()` and the dispatches take uniform blocks.
+- `pipeline.render()`, `render_indirect()` and `transform()` take bindings, as a dispatch does.
 
 ### Changed
-- Running a kernel, pipeline or graph with a uniform that was never set is an error, as it is with a buffer or
-  texture. It was silently zero. `uniform float gain = 1.0;` has a default, so needs no value.
-- `ShaderManager(dir, constants)` takes the folder first. The rest go by name, and `ctx` and `version` default to
-  the current context and the GLSL it has.
-- `bind()` may be given some of what a kernel needs. What is missing raises when it runs. A name that no
-  shader mentions raises.
-- A dispatch takes sizes by position only, and `barrier=` takes the bits that `barrier_bits=` did.
-- A pipeline binds its resources when it draws, so draw with `pipeline.render(vao)` and not `vao.render()`.
-- `buffer_source` is looked in each time a kernel runs, with no need for a `bind()`.
-- tlang needs Python 3.13.
-- `bitarray` is no longer a dependency.
-- A cold build compiles every shader at once, on the driver's threads.
-- Including a module makes its functions callable, with no `[export]`. An entry point gets only the functions
-  it reaches, in whatever order they are written, so a tree builds sooner. A call takes the function of its own
-  module first, and two that one entry point reaches with the same name and parameters are an error. One
-  named like a GLSL function gives a warning.
-- A function's stage is an attribute of its own, with the stage's settings: `[compute(16, 16)]`, `[vertex]`,
+- tlang needs Python 3.13, and no longer needs `bitarray`.
+- A stage is an attribute of its own, with its settings: `[compute(16, 16)]`, `[vertex]`,
   `[fragment(early_tests=true)]`, `[geometry(in='points')]`, `[tess_control(vertices=3)]` and `[tess_eval]`.
   `[program(...)]` takes the same names. A size that `[compute]` isn't given is 1.
-- A kernel that calls subgroup functions needs no `[extend]` for them. The groups `subgroup` and `subgroup_all`
-  are gone.
-- Uniforms are plain GLSL: `uniform int count;`, or `layout(std140) uniform Frame { ... };` for a block.
-- Shared memory is plain GLSL at module scope, `shared uint total;`, and goes to the kernels that use it.
+- Including a module makes its functions callable, with no `[export]` or `[link]`. An entry point gets only those it
+  reaches, in whatever order they are written. A call takes the function of its own module first. Two that one entry
+  point reaches with the same name and parameters are an error.
+- Uniforms and shared memory are plain GLSL at module scope: `uniform int count;`, `shared uint total;`, or
+  `layout(std140) uniform Frame { ... };` for a block.
 - `[in(VertexOut)]` and `[out(VertexOut)]` are `[uses(VertexOut, dir='in')]` and `[uses(VertexOut, dir='out')]`.
+- A kernel that calls subgroup functions needs no `[extend]` for them.
+- `ShaderManager(dir, constants)` takes the folder first. The rest go by name, and `ctx` and `version` default to the
+  current context and the newest GLSL it has.
+- Kernels and pipelines are attributes of the `ShaderManager`: `shaders.blur`, or `shaders.fx.blur` where several
+  have the name. `shaders['fx.blur']` is a module.
+- `bind()` may be given some of what a kernel needs. What is missing raises when it runs, uniforms among it: one that
+  was never set was silently zero. One with a default, `uniform float gain = 1.0;`, needs no value. A name that no
+  shader mentions raises.
+- A dispatch takes its sizes by position only, and `barrier=` takes the bits that `barrier_bits=` did.
+- A pipeline binds its resources when it draws, so draw with `pipeline.render(vao)` and not `vao.render()`.
+- `buffer_source` is looked in each time a kernel runs, with no need for a `bind()`.
+- A cold build compiles every shader at once, on the driver's threads.
 
 ### Removed
-- `[link(...)]`, `[export]`, `[shader(...)]`, `[numthreads(...)]`, `[uses(...)]`, `[uniforms]` and
-  `[shared(...)]`.
-- `[extend!(...)]` and `[require(...)]`: write `[extend(...)]`.
-- `[triangles]`, `[quads]`, `[max_verts(n)]`, `[cw]`, `[early_fragment_tests]` and the other attributes that
-  were one setting of a stage, and `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` and `[frag(...)]`.
+- `bind_ssbo`, `bind_texture`, `bind_image`, `bind_ubo`, `bind_counter`, `bind_atomic_counter`, `set_uniform`, their
+  plurals, and uniforms set and read with `kernel['name']`. `bind()` takes everything.
+- `get_shader`, `get_kernel`, `get_pipeline`, `get_program` and `get_source`.
+- `declared_blocks`, `Shader.programs`, `Shader.buffer_source`, `dispatch_timed`, `elems_per_thread`, and
+  `bump_*_table_generation`, whose place `invalidate_bindings()` takes.
+- `[shader(...)]`, `[numthreads(...)]`, `[link(...)]`, `[export]`, `[uses(...)]`, `[uniforms]` and `[shared(...)]`.
+- The attributes that were one setting of a stage, such as `[triangles]`, `[max_verts(n)]`, `[cw]` and
+  `[early_fragment_tests]`, and the stages' short names: `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` and `[frag(...)]`.
+- `[extend!(...)]` and `[require(...)]` for `[extend(...)]`, and its groups `subgroup` and `subgroup_all`.
 - `[unroll]`, `[loop]`, `[branch]`, `[flatten]`, `[fastopt]` and `[noopt]`, which drivers ignore.
 - `#name<args>` for an attribute, and `[resourceblock(...)]` for `[glsl(...)]`.
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
+### Fixed
+- What follows a `[buffer]`, `[varyings]` or `[extern]` declaration on its line is kept. It was dropped where the
+  attribute has a line of its own.
+- Two functions may share a line, and so may a function and the declaration after it, which was dropped with the
+  function.
+- A block that a macro declares is an error, where its kernel ran with nothing bound to it. The error for an array of
+  blocks says what to do.
+- A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source, where it
+  raised a `TlangLinkError` that named only the program. `TlangCompileError.stage` is the attribute's name, as
+  `'compute'`, where it was `'ShaderStage.COMP'`.
+- With `strict=False`, an entry point with a wrong `printf` no longer takes its module's other kernels with it.
+- A compile error in `[glsl(...)]`, below a block declared over several lines, or with warnings before it, points at
+  its own line.
+- An `[include]` of a module that isn't there names its line and suggests a close name.
+- An interface member may be `float[4] x` or `float x[2][2]`, and an `[extern]` default may be `16u` or `0xFF`. An
+  infinite or NaN `[extern]` float is an error, where it made invalid GLSL.
+- A block declared without a `layout`, a `binding` that is a named number, `uniform sampler2D a, b;` and a precision
+  qualifier on a sampler work: such blocks shared binding 0, and the rest failed to link or to bind. Removing an
+  unused `readonly layout(...) buffer` no longer leaves its `readonly` to the next declaration.
+- A `const` or a block declared twice is reported wherever it is in its file, where one after the first function
+  reached the driver. The alternatives of an `#if` are no longer duplicates of each other.
+- `printf` works in a helper of an included module, which failed to build.
+- Attributes work on the line their function starts on, above a function that returns an array, and with a comment
+  between them; each was silently dropped. A missing `]`, an attribute with no function after it, an argument too many
+  and an unknown shader stage are errors at their line.
+- A .tlang file saved with a byte order mark keeps the attribute on its first line, one with a form feed keeps its
+  attributes, and one that isn't UTF-8 is named.
+- Two constants whose `repr` is the same but whose values differ, such as long numpy arrays, no longer share a cached
+  build.
+- A program that doesn't configure `logging` sees tlang's warnings and errors during a build. The build cache hid
+  them, so with `strict=False` a failed kernel was silent.
+- A module that fails while its interfaces or constants are resolved raises its own error, where a module that includes
+  it made the build raise `KeyError`. A template error outside a function names its module and line, once, however many
+  modules include it.
+- A buffer, sampler or function that only a macro names is no longer stripped, which failed the build with an undefined
+  variable. A macro that defines a function over several lines works, and an apostrophe in an `#error` no longer hides
+  the rest of the file.
+- A parameter or a local named like a struct constant is no longer read as that constant, and a local `const S s =
+  S(...);` no longer replaces the members of every other `s`.
+- `invalidate_bindings()` covers textures, images, counters and uniform blocks as well as buffers.
+- A uniform given as a list, vector or array that was changed in place is sent again, and so is a sampler array's list
+  of textures.
+- A uniform value that doesn't fit raises every time, not only the first. So does a buffer that fails to bind, where
+  the next dispatch ran without it.
+- `dispatch_indirect()` takes a pinned buffer.
+- `shaders.stdout`: `drain()`, `dropped` and `clear()` wait for the GPU, so `drain()` gives every line of the dispatches
+  before it. `printf("100%%")` prints one percent sign, `drain()` and `stream()` don't give a line twice, and `stop()`
+  says how many lines the rate limit withheld.
+- `BufferPool`: `alloc_temp()` with a tag already in use doesn't lose a buffer, `free_temp()` leaves another pool's
+  handle alone, and `clear()` works inside `frame()`.
+- `PinnedBuffer.write()` takes any array, such as a numpy one.
+
+## [1.3.26]
+
 ### Added
-- `Texture` and `Buffer`: zeros when made, by GLSL's format names, with uploads and reads that don't wait for the
-  GPU. A `Buffer` may grow without being bound again.
-- `pipeline.rasterize()` and `graph.rasterize()` draw to textures or `tlang.screen`, with the shape, blending and depth test
-  set in `[program(...)]`.
-- `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
-- `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
-- `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one, of 1 to 4 channels. So a
-  texture needs no image beside its sampler to be written, and has one name in Python.
-- `pipeline.render()` and the like take bindings, as a dispatch does.
-- `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
-  overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.
-  `alias()` tells it that one texture is a `glTextureView` of another.
-- `kernel.bound` and `pipeline.bound` give what is bound to them: buffers, textures, images, counters,
-  uniform blocks and uniforms, by name.
-- `bind()` and the dispatches take uniform blocks. A kernel or pipeline keeps the ones it was given when
-  another binds to the same index.
 - Sampler arrays (`uniform sampler2D maps[4];`) get a texture unit per element, and take a tuple or list of
-  that many textures in `bind()`.
+  that many textures in `bind()` and `bind_texture()`.
 - `ShaderManager(dir=...)` takes a list of folders as well as one. Module names stay relative to their own
   folder, includes reach across folders, and a module name found in two folders raises.
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass
@@ -84,69 +132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in declaration order: `shaders.cascade.reciprocal[3]` is that variant's group. `Shader.variants` is public.
 - `Kernel.default_barrier_bits` is settable, for kernels whose later readers need more bits than the
   derived default.
+- `[uniforms]` struct members may be images with their own `layout(...)` (format, binding) and memory
+  qualifiers (`readonly`, `writeonly`, ...), emitted as loose uniforms; rejected in std140 blocks.
+- `[shared(Type name)]` on a compute kernel declares work-group shared memory for that kernel only
+  (a struct type reads as `name.member`), replacing raw `[glsl(shared ...)]`.
 - A buffer can be declared from a plain struct that ends in a runtime-sized array: write
   `struct Segments { uint count; uvec4 items[]; };` with the other structs, then
   `[buffer] Segments segments;`. GLSL allows such an array only in a block, so at link time tlang
   drops the struct and emits `layout(std430) buffer segments__blk { uint count; uvec4 items[]; }
   segments;`. Code reads `segments.count`, Python binds `segments`, and one struct can back several
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
-
-### Fixed
-- Two functions may share a line, and so may a function and the declaration after it, which was dropped with
-  the function.
-- A block that a macro declares is an error, where its kernel ran with nothing bound to it. The error for an
-  array of blocks says what to do.
-- A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source. It
-  raised `TlangLinkError`, which named only the program.
-- With `strict=False`, an entry point with a wrong `printf` no longer takes its module's other kernels with it.
-- A compile error in `[glsl(...)]`, or with warnings before it, points at its own line.
-- An `[include]` of a module that isn't there names its line and suggests a close name.
-- An interface member may be `float[4] x` or `float x[2][2]`, and an `[extern]` default may be `16u` or
-  `0xFF`. An infinite or NaN `[extern]` float is an error, where it made invalid GLSL.
-- `Graph` sees a write made through a macro's argument, through a GLSL function's out argument such as
-  `modf`'s, to an image only a macro names, and to an element of a block array. Each left out a barrier.
-- A block declared without a `layout`, a `binding` that is a named number, `uniform sampler2D a, b;` and a
-  precision qualifier on a sampler work: such blocks shared binding 0, and the rest failed to link or to bind.
-  Removing an unused `readonly layout(...) buffer` no longer leaves its `readonly` to the next declaration.
-  Compile errors below a block declared over several lines have the right line.
-- A `const` or a block declared twice is reported wherever it is in its file, where one after the first
-  function reached the driver. The alternatives of an `#if` are no longer duplicates of each other.
-- `printf` works in a helper of an included module, which failed to build.
-- Attributes work on the line their function starts on, above a function that returns an array, and with a
-  comment between them; each was silently dropped. A missing `]`, an attribute with no function after it, an
-  argument too many and an unknown shader stage are errors at their line.
-- A .tlang file saved with a byte order mark keeps the attribute on its first line, one with a form feed keeps
-  its attributes, and one that isn't UTF-8 is named.
-- Two constants whose `repr` is the same but whose values differ, such as long numpy arrays, no longer share a
-  cached build.
-- A program that doesn't configure `logging` sees tlang's warnings and errors during a build again. The build
-  cache hid them, so with `strict=False` a failed kernel was silent.
-- A module that fails while its interfaces or constants are resolved raises its own error, where a module that
-  includes it made the build raise `KeyError`. A template error outside a function names its module and line,
-  once, however many modules include it.
-- A buffer, sampler or function that only a macro names is no longer stripped, which failed the build with an
-  undefined variable. A macro that defines a function over several lines works, and an apostrophe in an
-  `#error` no longer hides the rest of the file.
-- A parameter or a local named like a struct constant is no longer read as that constant, and a local `const S
-  s = S(...);` no longer replaces the members of every other `s`.
-- `invalidate_bindings()` covers textures, images, counters and uniform blocks as well as buffers.
-- A uniform given as a list, vector or array that was changed in place is sent again, and so is a sampler
-  array's list of textures.
-- A uniform value that doesn't fit raises every time, not only the first.
-- A dispatch raises again if its buffer failed to bind last time. It used to run without the buffer.
-- `dispatch_indirect()` takes a pinned buffer.
-- `shaders.stdout`: `drain()`, `dropped` and `clear()` wait for the GPU, so `drain()` gives every line of
-  the dispatches before it. `printf("100%%")` prints one percent sign, `drain()` and `stream()` don't give
-  a line twice, and `stop()` says how many lines the rate limit withheld.
-- `BufferPool`: `alloc_temp()` with a tag already in use doesn't lose a buffer, `free_temp()` leaves
-  another pool's handle alone, and `clear()` works inside `frame()`.
-- `PinnedBuffer.write()` takes any array, such as a numpy one.
-- Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
-  setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
-  alongside any other image wrote neither, with no GL error. tlang now sets their units with
-  `glProgramUniform1i`, the call GL specifies for every opaque type.
-
-### Added
 - `Kernel.bind(**resources)` / `Pipeline.bind(**resources)` take textures, images, atomic
   counters and uniform values as well as buffers. Each name the artifact uses is routed to
   `bind_texture`/`bind_image`/`bind_counter`/`set_uniform`; names it doesn't use (a sibling
@@ -214,6 +209,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   FRAMEBUFFER` barrier bits when the artifact uses an image uniform, the way a used atomic
   counter adds `ATOMIC_COUNTER_BARRIER_BIT`. Image-writing dispatches no longer need an
   explicit `barrier_bits=0x28`; an explicit value still wins.
+- `[link(...)]` helpers are emitted in dependency order (callees first, source order breaking
+  ties) instead of the order the attributes were written in. `[link]` stays non-transitive: a
+  linked helper calling an unlinked one is the "never emitted" diagnostic, which now names the
+  linked helper making the call.
 - `ShaderManager` isolates every build stage per module, not only compile/link: an error while
   a module is parsed, a missing/circular include, a missing `{{ CONSTANT }}`, and (under
   `strict=True`) a cross-module interface conflict or duplicate declaration fail only that
@@ -246,6 +245,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   64-bit atomics on NVIDIA.
 
 ### Fixed
+- Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
+  setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
+  alongside any other image wrote neither, with no GL error. tlang now sets their units with
+  `glProgramUniform1i`, the call GL specifies for every opaque type.
 - `[glsl(...)]`/`[resourceblock(...)]` text was split into attribute arguments, so legal GLSL
   such as `layout(rgba16f, binding=0) uniform writeonly image2D t;` failed with
   `unknown argument 'binding'`. The text is now raw; an explicit image/sampler `binding = N`

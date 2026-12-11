@@ -1,8 +1,7 @@
 # Using tlang
 
-A practical guide to building and running shaders with tlang. For the exhaustive
-attribute list see [attribute-reference.md](attribute-reference.md); for how the
-compiler works internally see [architecture.md](architecture.md).
+How to write, build and run shaders with tlang. Every attribute is in
+[attribute-reference.md](attribute-reference.md), and how tlang works in [architecture.md](architecture.md).
 
 ## Contents
 
@@ -12,20 +11,20 @@ compiler works internally see [architecture.md](architecture.md).
 - [Programs and kernels](#programs-and-kernels)
 - [Buffers and bindings](#buffers-and-bindings)
 - [Texels](#texels)
-- [Declaring resources as structs](#declaring-resources-as-structs)
+- [Varyings](#varyings)
+- [Uniforms and shared memory](#uniforms-and-shared-memory)
+- [Constants](#constants)
 - [Dispatching compute](#dispatching-compute)
 - [Textures and buffers](#textures-and-buffers)
 - [Rasterizing](#rasterizing)
 - [Laying out a frame](#laying-out-a-frame)
-- [Templating with constants](#templating-with-constants)
 - [Transient buffers](#transient-buffers)
 - [Errors and debugging](#errors-and-debugging)
 - [Known limitations](#known-limitations)
 
 ## Setting up
 
-tlang needs a live ModernGL context before anything else — it compiles and links
-through the driver at build time.
+tlang builds shaders with the driver, so it needs a moderngl context first:
 
 ```python
 import moderngl as mgl
@@ -36,32 +35,23 @@ ctx = mgl.create_context(require=460, standalone=True)   # or your window's cont
 shaders = ShaderManager('shaders', {'BLOCK_SIZE': 256})  # the folder, and the [extern]s' values
 ```
 
-**Path resolution.** A relative `dir` resolves against **the directory of the file that
-constructed the `ShaderManager`**, not the process working directory. This lets a
-library ship shaders next to its own source and keep working regardless of where the
-application was launched from. Absolute paths are used as-is. A missing directory, or
-one containing no `.tlang` files, raises `TlangDependencyError` rather than silently
-building nothing.
+A relative folder is relative to the file that makes the `ShaderManager`. One that is missing, or has no
+`.tlang` files, raises `TlangDependencyError`.
 
-**Several folders.** `dir` may be a list of folders, each resolved as above:
-`dir=[engine_shaders, 'shaders']`. Their modules form one tree, so `[include(...)]` reaches
-across folders. There is no overriding: a module name found in two folders raises
-`TlangDependencyError` naming both files.
+There may be several, as in `ShaderManager([engine_shaders, 'shaders'])`. Their modules form one tree, so
+`[include(...)]` reaches across them.
 
-**Module names** are the file's path relative to its own folder in `dir`, dotted, without the extension:
+A file is a module, named by its path in its folder:
 
 | File | Module name |
 |---|---|
 | `shaders/demo.tlang` | `demo` |
 | `shaders/fx/blur.tlang` | `fx.blur` |
 
-That dotted name is what `[include(...)]` takes. Two files that map to
-the same module name (`a/b.tlang` and `a.b.tlang`, or the same path in two folders) are rejected.
+That name is what `[include(...)]` takes. Two files with the same one, in two folders say, are an error.
 
-**`strict`.** With `strict=True` (the default) any compile, link, attribute or pipeline
-error raises. `strict=False` downgrades them to log messages and continues with a
-partial build — useful when iterating, risky in production, since a missing kernel then
-raises only when it is first used.
+A shader that fails raises, once the rest are built. With `strict=False` it is logged instead, and raises when it is
+first used. `shaders.failures` has the errors.
 
 ## Writing a .tlang file
 
@@ -75,15 +65,8 @@ void cs_accumulate() {
 }
 ```
 
-Attributes are **positional**: a global-scope attribute attaches to the *next* function
-in the file. Blank lines and comments between them are fine; another function in between
-is not.
-
-Several attributes can share one bracket, with commas between, or sit on their own lines.
-
-Each entry point becomes its own GLSL translation unit: tlang emits the shared module
-code, then that one function renamed to `main`. Functions belonging to other stages are
-excluded, so stages don't collide.
+An attribute belongs to the next function, or to the declaration after it. Blank lines and comments may come
+between. Several may share one bracket, with commas between, or be on lines of their own.
 
 ## Modules
 
@@ -102,8 +85,7 @@ uint add(uint x, uint y) { return x + y; }
 void cs_go() { data[0] = add(1u, 2u); }
 ```
 
-Includes are **transitive**. If `a` includes `b` and `b` includes `c`, then `a` has what is in `c`,
-its `[extend(...)]` extensions among it. Circular includes raise `TlangDependencyError`.
+If `a` includes `b` and `b` includes `c`, then `a` has what is in `c` too.
 
 Each entry point gets only the functions it calls, and those that these call, in whatever order
 they are written. A call takes the function of its own file before an include's. Two functions of
@@ -112,25 +94,15 @@ one of GLSL's own, such as `mix`, replaces it and gives a warning.
 
 ## Programs and kernels
 
-Two different things come out of a build:
-
-**Kernels** are compute entry points. They need no declaration beyond
-`[compute]` — they are dispatched directly.
-
-**Programs** are raster pipelines and must be declared:
+A `[compute]` function is a **kernel**. Vertex and fragment functions, and the rest, are made into a **pipeline** by
+naming them in a `[program(...)]`:
 
 ```glsl
 [program('default', vertex='vs_main', fragment='fs_main')]
 ```
 
-The stages are named as their attributes are: `vertex`, `fragment`, `geometry`, `tess_control` and
-`tess_eval`. Programs are checked at build time: an unknown stage, a missing entry point, a compute
-function named as a raster stage, or `tess_control` without `tess_eval` are all reported with
-the specific problem rather than an opaque driver error. All problems across all
-programs in a file are reported together.
-
-A raster stage function that no `[program(...)]` references is compiled and discarded,
-with a warning — usually a typo or a stale entry point.
+The stages are named as their attributes are: `vertex`, `fragment`, `geometry`, `tess_control` and `tess_eval`. A stage
+that no `[program(...)]` names gives a warning.
 
 ```python
 kernel = shaders.demo.cs_go        # the kernel cs_go in shaders/demo.tlang
@@ -141,18 +113,21 @@ A kernel is dispatched and a pipeline is drawn with `pipeline.rasterize(3, to=te
 
 ## Buffers and bindings
 
-Declare an SSBO normally; tlang assigns the binding point:
-
 ```glsl
-layout(std430) buffer Particles { vec4 pos[]; };             // auto-assigned
-layout(binding = 3, std430) buffer Fixed { uint counts[]; };  // pinned by you
+[buffer] vec4 positions[];              // one member, that Python binds as `positions`
+[buffer(std430)]
+struct Particles { uint count; vec4 pos[]; };   // several, that Python binds as `Particles`
 ```
 
-Bindings are allocated **per compiled artifact** — each compute kernel, and each
-`[program(...)]` as a unit across its stages — from only the blocks that artifact
-actually references. Explicit pins are reserved first and never moved.
+`[buffer(std140)]` is the other layout, and `[buffer(name='...')]` gives Python another name. Plain GLSL works too,
+and tlang chooses its binding unless you do:
 
-Bind by name, buffers and everything else:
+```glsl
+layout(std430) buffer Cells { uint cells[]; };
+layout(std430, binding = 3) buffer Fixed { uint counts[]; };
+```
+
+Bind everything by name:
 
 ```python
 kernel.bind(Particles=buf, Fixed=(buf2, 0, 1024), _scene=texture, time=t)   # (buffer, offset, size)
@@ -162,16 +137,8 @@ kernel.bound                                                                # wh
 Names that only other shaders use are ignored, so one dict can serve many kernels. One that no shader
 mentions is an error. So is running a kernel without something it needs.
 
-Binding numbers can change between builds, so don't use them.
-
-**Unused blocks are removed.** tlang strips buffer blocks an entry point does not
-reference. This is not an optimisation but a necessity: the per-stage block limit is far
-lower than the binding-index limit. On a typical card
-`GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS` is 96 while
-`GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS` is **16**, and exceeding the latter is a hard link
-failure. Include-heavy projects depend on this stripping to fit.
-
-Exceeding the per-stage limit raises a `TlangBindingError` naming the artifact and its blocks.
+A stage gets only the buffers and textures that it uses, so a module may declare any number. The driver has a limit for
+one stage, of 16 buffers on many cards, and going past it raises `TlangBindingError`.
 
 ### Sizing and filling buffers
 
@@ -225,26 +192,22 @@ through. Declare an image yourself for atomics, another mip level, or the texels
 Only `=` writes a texel. `_screen[q] += x` is an error: another thread could write the texel between the
 read and the write, which is what `imageAtomicAdd` is for.
 
-## Declaring resources as structs
+## Varyings
 
-Varyings and SSBOs can be declared once, as a struct, and referenced by name
-instead of hand-written and duplicated across stages:
+What one stage hands the next is declared once, as a struct:
 
 ```glsl
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-[vertex]
-[out(VertexOut)]
+[vertex] [out(VertexOut)]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     uv = vec2(0.0, 0.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[fragment]
-[in(VertexOut)]
-[glsl(out vec4 fragColor;)]
+[fragment] [in(VertexOut)] [glsl(out vec4 fragColor;)]
 void fs_main() {
     fragColor = vec4(color, 1.0);
 }
@@ -252,104 +215,20 @@ void fs_main() {
 [program('default', vertex='vs_main', fragment='fs_main')]
 ```
 
-Both stages reference the same declaration, so `layout(location = N)` is assigned once
-and matches on both sides by construction — a name mismatch is a build-time error
-instead of a driver link failure (see below).
+A stage takes at most one struct for each of `[in(...)]` and `[out(...)]`. A vertex stage's `[in(...)]` is its vertex
+attributes. `[glsl(...)]` is for anything else, as `fragColor` here.
 
-This is an alternative syntax, not a replacement. Raw GLSL declarations keep working
-exactly as before, and the two can be mixed freely — migrate one stage at a time, or
-never.
+The members have locations in order, from 0, and `tlang.member_locations(shaders['demo'].interfaces['VertexOut'])` gives
+them. A type whose size tlang can't tell, such as a struct or an array whose size isn't a number, needs
+`[varyings(locations=false)]`: GL then matches the members by name.
 
-**The declaration attributes:**
-
-| Attribute | Declares | Emits |
-|---|---|---|
-| `[varyings]` | a stage-to-stage interface | nothing at module scope — only through `[in(...)]` or `[out(...)]`, per stage (see below) |
-| `[buffer(std430)]` (or `std140`) | an SSBO block | `layout(std430) buffer Name { ... };` |
-
-Uniforms are plain GLSL, at module scope: `uniform int count;`, or
-`layout(std140) uniform Name { ... };` for a block. So is a compute kernel's shared memory,
-`shared uint total;`. A stage gets only what it uses of them.
-
-`[buffer(...)]` desugars to ordinary module-scope GLSL as soon as the attribute is
-attached — everything downstream (binding assignment, dead-block stripping, `#line`
-accounting) sees exactly the text it would have seen had you written the raw form. An
-unreferenced one is simply stripped, the same as an unreferenced raw `buffer`/`uniform`
-block.
-
-`[varyings]` is different: it has no single correct module-scope form (the same
-declaration is `out` in the vertex stage and `in` in the fragment stage), so it emits
-nothing until a stage brings it in with `[in(...)]` or `[out(...)]`.
-
-**`[in(Name)]` and `[out(Name)]`** tie one stage function to one declared `[varyings]`
-interface, in one direction:
+Where GLSL wants an array, an input of a geometry or a tessellation stage or an output of `[tess_control]`, it is one:
 
 ```glsl
-[vertex]
-[in(MeshVertex)]     // vertex attributes
-[out(VertexOut)]    // varyings out
-void vs_main() { ... }
-```
-
-A stage may reference at most one interface per direction — a second `[out(...)]`
-on the same function is a build error naming both interfaces and both lines. `[in(...)]` or `[out(...)]`
-only accepts a `[varyings]` declaration; naming a `[buffer]` struct is
-rejected, naming the kind it actually is. Compute stages have no stage in/out to attach
-to, so `[in(...)]` or `[out(...)]` on a `[compute]` function is also an error.
-
-**Locations come from member order, not an allocator.** The first member gets location
-0; each subsequent member's location is the previous one plus how many location slots
-the previous member's type consumes. A `vec3` or `mat2` each take a different number of
-slots, so inserting or reordering a member shifts every location after it:
-
-```glsl
-[varyings]
-struct Shifted { mat4 xform; vec3 color; };   // mat4 -> 4 locations
-```
-
-```
->>> member_locations(shaders['demo'].interfaces['Shifted'])
-{'xform': 0, 'color': 4}
-```
-
-`shaders['demo'].interfaces['Shifted']` returns the `InterfaceDecl`; `member_locations(decl)`
-(also importable from `tlang`) reports the assignment tlang actually used, rather than
-requiring you to work it out by hand. It returns `{}` when the interface can't be
-located (see next).
-
-**`[varyings(locations=false)]`** opts a declaration out of `layout(location = N)`
-entirely, emitting plain `out`/`in` members that GL matches by name instead. This is
-required, not optional, when a member's type has no measurable location span — an
-unsized array, or a member whose array size is a `{{ CONSTANT }}` rather than a literal
-digit at parse time:
-
-```glsl
-[varyings(locations=false)]
-struct Batch { vec4 items[{{ N }}]; };
-```
-
-Leaving `locations=true` (the default) on a declaration like this is a build-time error
-naming the offending member and its line, and pointing at `[varyings(locations=false)]`
-as the fix.
-
-**Geometry and tessellation stages array their per-vertex interfaces automatically.**
-GLSL requires `in vec3 color[];` (not `in vec3 color;`) for a per-vertex input on these
-stages — `[in(...)]` emits the arrayed form for you:
-
-| stage | `in` arrayed? | `out` arrayed? |
-|---|---|---|
-| vertex | no | no |
-| fragment | no | no |
-| geometry | yes | no |
-| tess control | yes | yes |
-| tess evaluation | yes | no |
-
-```glsl
-[geometry(in='triangles', out='triangle_strip', max_verts=3)]
-[in(VOut)]
+[geometry(in='triangles', out='triangle_strip', max_verts=3)] [in(VertexOut)]
 void gs_main() {
     for (int i = 0; i < 3; i++) {
-        gColor = color[i];              // `color` is `in vec3 color[];` here
+        gColor = color[i];
         gl_Position = gl_in[i].gl_Position;
         EmitVertex();
     }
@@ -357,67 +236,45 @@ void gs_main() {
 }
 ```
 
-Arraying does not add a location — a per-vertex array of `vec3` still occupies one
-location, the array dimension is separate from the location count.
+## Uniforms and shared memory
 
-**`[glsl(...)]` still works, unchanged.** It stays the escape hatch for
-anything the struct form doesn't cover — an interface block, a resource whose members
-mix directions, or GLSL the struct syntax has no way to express:
+They are plain GLSL, at module scope, and a stage gets those it uses:
 
 ```glsl
-[fragment]
-[glsl(out vec4 fragColor;)]
-void fs_main() { fragColor = vec4(1.0); }
+uniform float exposure = 1.0;                       // the 1.0 is if Python sets no value
+layout(std140) uniform Frame { mat4 view; vec4 eye; };  // a uniform block, bound like a buffer
+shared uint total;                                  // a work group's
 ```
 
-**Cross-stage validation.** Because both stages of a `[program(...)]` reference the
-declaration by name, a typo or a divergent struct is caught before the driver ever sees
-the GLSL. A one-character typo in one stage's `[in(...)]`:
+## Constants
 
+An `[extern]` is a constant that Python gives: an `int`, `uint`, `float` or `bool`, or a struct of them.
+
+```glsl
+[extern] int TILE;
+[extern] float SCALE = 1.0;     // with a default
+
+[compute(TILE, TILE)]
+void cs_go() { ... }
 ```
-demo:13: [in(VertexOu)]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
-demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:2) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:13). Did you mean 'VertexOut'?
-```
-
-Two modules declaring the same interface name with different members is also caught,
-at whichever point the conflicting declarations are merged into one file's dependency
-set — naming both modules, both lines, and the first differing member:
-
-```
-demo: 'VertexOut' is declared differently in two modules: b:2 has 'vec4 color' but a:2 has 'vec3 color'
-```
-
-Either way, `strict=False` downgrades these to logged warnings, like every other tlang
-diagnostic — the message names the fix either way.
-
-**Uniform block bindings work like SSBO bindings, but are a separate pool** —
-`GL_MAX_UNIFORM_BUFFER_BINDINGS` and the per-stage `GL_MAX_*_UNIFORM_BLOCKS` are
-distinct from the SSBO limits described above. tlang allocates and strips dead UBO
-blocks the same way it does SSBOs. Bind them by name, like buffers:
 
 ```python
-kernel.bind(Params=ubo_buffer, Lights=(lights_buf, 0, 256))   # (buffer, offset, size)
+shaders = ShaderManager('shaders', {'TILE': 16})
 ```
 
-A `std140` block needs its contents laid out to the std140 rules, which loose uniforms
-don't.
+A struct is declared above its `[extern]`, and given as a mapping of its members. With `[extern(precompile=[...])]` the module is
+built once for each value, and Python picks one when it runs:
 
-**Reflection.** A module has its declared interfaces:
+```glsl
+[extern(precompile=[false, true])] bool fancy;
+```
 
 ```python
-shader = shaders['demo']
-shader.interfaces               # Mapping[str, InterfaceDecl] -- this module + its includes
-shader.interfaces['VertexOut']  # -> InterfaceDecl(name='VertexOut', kind=VARYINGS, members=(...), ...)
+shaders.demo[True].cs_go.dispatch()
 ```
 
-`InterfaceDecl`, `InterfaceKind`, `InterfaceMember`, `location_span` and
-`member_locations` are all importable directly from `tlang`.
-
-**tlang has no type system.** Whether two interfaces "match" is a comparison of
-declared text (member order, qualifiers, type name, array suffix), not resolved GLSL
-types — a `float` member and an `int` member of the same name are a mismatch by this
-comparison the same as any other difference, and there is no coercion or aliasing
-check beyond that.
+`{{ TILE }}` is replaced by the constant's value anywhere in a file, attributes included. It's Jinja, so GLSL with two
+braces in a row, such as `mat2({{1.0, 0.0}, {0.0, 1.0}})`, needs a space between them.
 
 ## Dispatching compute
 
@@ -536,29 +393,9 @@ tlang can't see through a `glTextureView`. If passes write a texture and read a 
 once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
 blocks can't be in a graph. Dispatch those in `graph.call()`.
 
-## Templating with constants
-
-`{{ NAME }}` placeholders are substituted from the `constants` dict at build time,
-everywhere in the file — global scope, function bodies, and attribute arguments:
-
-```glsl
-#define TILE {{ BLOCK_SIZE }}
-
-[compute({{ BLOCK_SIZE }})]
-void cs_go() {
-    uint n = {{ BLOCK_SIZE }}u;
-}
-```
-
-A `{{ NAME }}` with no matching key raises `TlangDependencyError` naming the constant
-and its location, rather than emitting a bogus identifier.
-
-Substitution is Jinja-based, which has one sharp edge — see the limitation below.
-
 ## Transient buffers
 
-`BufferPool` recycles scratch GPU buffers. Prefer the scope guards: they return the
-buffer even when the body raises, which a manual `free_temp` cannot promise.
+`BufferPool` recycles scratch GPU buffers:
 
 ```python
 from tlang import BufferPool
@@ -578,14 +415,8 @@ print(pool.metrics())   # bytes pooled/checked out, high-water mark, hit/miss co
 pool.trim()             # release idle capacity
 ```
 
-**Recycled memory is undefined by default.** Pass `zero=True` when your shader assumes
-zeroed scratch, or you will silently read the previous pass's data — and it will appear
-to work until pool occupancy changes. `BufferPool(ctx, debug_poison=True)` fills recycled
-buffers with `0xCD` so stale reads fail loudly during development.
-
-Buffers are pooled in power-of-two size classes, so a small request can never consume a
-much larger pooled buffer. Using a handle after it is freed raises `TlangError` rather
-than corrupting a buffer that now belongs to something else.
+A recycled buffer holds what it did before, unless `zero=True`. `BufferPool(ctx, debug_poison=True)` fills it with
+`0xCD`, to find a shader that relies on zeros. Using a buffer after it is freed raises `TlangError`.
 
 ## Errors and debugging
 
@@ -593,14 +424,15 @@ Every exception derives from `TlangError` and carries a `module:line` location:
 
 | Exception | Raised when |
 |---|---|
-| `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated function body, malformed `[varyings]`/`[buffer]` struct |
-| `TlangAttributeError` | unknown or misapplied attribute, bad arguments, invalid `[program(...)]`, an interface that isn't there or doesn't match |
-| `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing constant |
-| `TlangBindingError` | binding conflict or exhaustion, unknown block name at runtime |
-| `TlangCompileError` | a stage failed to compile — carries `.stage`, `.entry_point`, `.source` |
+| `TlangSyntaxError` | a malformed attribute or struct, unbalanced brackets, a function with no end |
+| `TlangAttributeError` | an unknown or misplaced attribute, bad arguments, varyings that don't match, a missing constant |
+| `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing `{{ CONSTANT }}` |
+| `TlangBindingError` | a resource or uniform that is missing, unknown or of the wrong kind, or too many of them |
+| `TlangCompileError` | a stage failed to compile. It has `.stage`, `.entry_point` and `.source` |
 | `TlangLinkError` | a `[program(...)]` failed to link |
+| `TlangBuildError` | several modules failed. It has `.failures`, each one's errors |
 
-The generated GLSL is always reachable:
+The GLSL that the driver got is there to read:
 
 ```python
 from tlang import TlangCompileError
@@ -614,10 +446,7 @@ except TlangCompileError as e:
 print(shaders['demo'].sources['cs_go'])   # any stage, as it was built with keep_sources=True
 ```
 
-Because tlang emits `#line` directives, driver messages reference your `.tlang` file and
-line rather than generated output. When something is genuinely puzzling, dumping
-`sources` is the fastest way through — it shows exactly what the driver saw,
-including injected bindings and layout qualifiers.
+The driver's messages point at your `.tlang` file and line.
 
 tlang logs through the standard `logging` module under the `tlang.*` hierarchy:
 
@@ -628,36 +457,6 @@ logging.getLogger('tlang').setLevel(logging.INFO)   # build timings, per-stage p
 
 ## Known limitations
 
-**`{{ }}` collides with GLSL brace initializers.** Templating is Jinja-based, so legal
-GLSL can break the build:
-
-```glsl
-mat2 m = mat2({{1.0, 0.0}, {0.0, 1.0}});   // TemplateSyntaxError
-```
-
-Add a space (`{ {1.0, 0.0}, ... }`) or use constructor form. Nested brace initializers
-are the only common construct affected. Moving to `${NAME}` delimiters — `$` is not a
-valid GLSL character — is on the roadmap.
-
-**Buffer liveness analysis is textual, not a GLSL parse.** It is deliberately biased
-toward keeping blocks (a wrongly-kept block costs one binding slot; a wrongly-removed one
-is a confusing compile error), but an unrelated identifier of the same name elsewhere in
-the file will keep a block alive.
-
-**A stage references one `[varyings]` interface per direction.** A vertex stage can
-`[in(...)]` one interface and `[out(...)]` one interface, no
-more — there's no way to compose two structs into one stage's inputs short of putting
-every member in a single struct.
-
-**No interface-block form for `[varyings]` yet.** `[varyings]` always desugars to flat,
-individually-located members, never a GLSL interface block (`out Block { ... } name;`).
-Flat covers all three directions with one mechanism and lets you migrate one stage at a
-time; block emission is future work, not a current option.
-`[buffer(...)]` does emit block form, since blocks are legal (and required) there.
-
-**Only GLSL's builtin scalar/vector/matrix types can be auto-located.** `location_span`
-is a fixed lookup table over `bool`/`float`/`int`/`uint`/`vec*`/`ivec*`/`uvec*`/`bvec*`/
-`double`/`dvec*`/`mat*`/`dmat*` and their literal-sized arrays. A member of a user
-struct type, or an array sized by anything other than an integer literal (including a
-`{{ CONSTANT }}`), has no measurable span — declare that interface with
-`[varyings(locations=false)]`, or it's a build-time error.
+- `{{ }}` collides with GLSL's nested brace initializers: see [Constants](#constants).
+- What a shader uses is found by name, not by parsing the GLSL. So a buffer stays in a stage that has something else of
+  its name, and counts towards the driver's limit.
