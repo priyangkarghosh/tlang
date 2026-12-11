@@ -13,8 +13,7 @@ from typing import Any, Mapping
 
 from moderngl import Context
 
-from tlang.compiler.binding_registry import BindingRegistry
-from tlang.compiler.declarations import normalize_declarations
+from tlang.compiler.binding_registry import rank_buffers
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.compiler.plan import BuildOptions, Planner, ShaderPlan, VariantKey, describe_module
 from tlang.compiler.shader_processor import ShaderProcessor
@@ -181,8 +180,7 @@ class TreePlanner:
 
     def _plan_all(self, texts: dict[str, str]) -> dict[str, ShaderPlan]:
         # ranked over the whole tree, so that a block has the same binding in every kernel
-        usage = BindingRegistry.compute_usage({name: normalize_declarations(text) for name, text in texts.items()})
-        rank = BindingRegistry.preference_rank(usage)
+        rank = rank_buffers(texts.values())
 
         plans: dict[str, ShaderPlan] = {}
         for name, text in texts.items():

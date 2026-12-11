@@ -16,7 +16,7 @@ import regex as re
 from moderngl import Buffer, Context, Program
 
 from tlang.compiler.access_scan import scan_writes
-from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.binding_registry import finish_link
 from tlang.compiler.plan import ArtifactPlan, BuildOptions, ShaderPlan, VariantKey
 from tlang.errors import SourceLocation, TlangAttributeError, TlangCompileError, TlangError, TlangLinkError
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl
@@ -242,15 +242,11 @@ class Shader:
             tess_control_shader=sources.get(ShaderStage.TESC),
             tess_evaluation_shader=sources.get(ShaderStage.TESE),
         )
-        BindingRegistry.verify_link(linked, plan.buffers, plan.name, plan.uniform_blocks)
-        texture_units, image_units = dict(plan.texture_units), dict(plan.image_units)
-        BindingRegistry.assign_opaque_units(linked, texture_units, image_units)
-        active = BindingRegistry.active_atomic_counter_bindings(linked)
-
+        bindings = finish_link(linked, plan.name, plan.bindings)
         artifact = (Kernel if plan.is_kernel else Pipeline)(
-            self._ctx, plan.name, linked, texture_units=texture_units, image_units=image_units,
-            bindings={self._handles.get(name, name): binding for name, binding in plan.buffers.items()},
-            atomic_counters={name: at for name, at in plan.counters.items() if at[0] in active},
+            self._ctx, plan.name, linked, texture_units=bindings.textures, image_units=bindings.images,
+            bindings={self._handles.get(name, name): at for name, at in bindings.buffers.items()},
+            atomic_counters=bindings.counters,
         )
         if plan.is_kernel:
             artifact._scan_writes = partial(scan_writes, sources[ShaderStage.COMP])

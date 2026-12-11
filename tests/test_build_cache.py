@@ -15,6 +15,7 @@ import pytest
 
 from tlang.compiler import build_cache
 from tlang.compiler.build_cache import BuildCache
+from tlang.compiler.binding_registry import Bindings
 from tlang.compiler.plan import ArtifactPlan, ShaderPlan
 from tlang.shader_stages import ShaderStage
 
@@ -396,9 +397,9 @@ def _sample_record():
                             literal='true'),
     }
     kernel = ArtifactPlan('cs', {ShaderStage.COMP: '#version 430\nvoid main() {}\n'}, {ShaderStage.COMP: 'cs'},
-                          {'Out': 0}, {}, {'tex': 1}, {}, {'ctr': (0, 4)})
+                          Bindings({'Out': 0}, {}, {'tex': 1, 'maps': (2, 3)}, {}, {'ctr': (0, 4)}))
     program = ArtifactPlan('gfx', {ShaderStage.VERT: 'v', ShaderStage.FRAG: 'f'},
-                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, {'B': 2}, {'U': 0}, {}, {'img': 0}, {})
+                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, Bindings({'B': 2}, {'U': 0}, {}, {'img': 0}, {}))
     variant = ShaderPlan('axis', {}, dict(externs), {}, {'cs': 3}, (kernel,))
     shader = ShaderPlan('main', {'inVals': decl}, externs, {'TlangBuf_inVals': 'inVals'},
                         {'cs': 3, 'vs': 7, 'fs': 9}, (kernel, program), {'cs': 'src'},
@@ -417,7 +418,7 @@ def test_disk_encoding_round_trips_every_shape():
     externs = decoded.shaders['main'].externs
     assert type(externs['OFFSET'].value) is int and type(externs['SCALE'].value) is float
     assert type(externs['flag'].value) is bool and externs['flag'].precompile == (False, True)
-    assert decoded.shaders['main'].artifacts[0].counters == {'ctr': (0, 4)}
+    assert decoded.shaders['main'].artifacts[0].bindings.counters == {'ctr': (0, 4)}
 
 
 def test_disk_encoding_is_json_not_pickle():

@@ -13,7 +13,7 @@ from typing import Any, Iterator, Mapping
 import regex as re
 from moderngl import Context
 
-from tlang.compiler.binding_registry import BindingRegistry
+from tlang.compiler.binding_registry import Bindings, allocate
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dead_code import (
     find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque,
@@ -50,15 +50,11 @@ class BuildOptions:
 
 @dataclass(frozen=True)
 class ArtifactPlan:
-    """A kernel or a program to link: its GLSL, and the bindings in it."""
+    """A kernel or a program to link."""
     name: str
     sources: dict[ShaderStage, str]
     entries: dict[ShaderStage, str]  # the function that each stage is
-    buffers: dict[str, int]
-    uniform_blocks: dict[str, int]
-    texture_units: dict[str, int]
-    image_units: dict[str, int]
-    counters: dict[str, tuple[int, int]]
+    bindings: Bindings
 
     @property
     def is_kernel(self) -> bool:
@@ -99,7 +95,7 @@ class Planner:
 
     def __init__(
         self, ctx: Context, options: BuildOptions, process: ShaderProcessor, text: str,
-        rank: Mapping[str, int], private: Mapping[str, str],
+        rank: dict[str, int], private: Mapping[str, str],
     ) -> None:
         """`text` is the module's, with its includes'. `private` is what those don't export."""
         self._ctx, self._options, self._process = ctx, options, process
@@ -137,10 +133,12 @@ class Planner:
         for name, entries in to_link:
             if not sources.keys() >= set(entries.values()): continue
             try:
-                artifacts.append(self._artifact(name, entries, {s: sources[e] for s, e in entries.items()}))
+                # all stages of a program at once, so that they share bindings
+                bound, bindings = allocate(self._ctx, name, {s: sources[e] for s, e in entries.items()}, self._rank)
             except TlangError as e:
                 unbound.update(entries.values())
                 failed(f"'{name}' failed to build", e)
+            else: artifacts.append(ArtifactPlan(name, bound, entries, bindings))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         return replace(
@@ -149,13 +147,6 @@ class Planner:
             sources={e: s for e, s in sources.items() if e in unbound or keep and e not in used},
             errors=tuple(errors),
         )
-
-    def _artifact(self, name: str, entries: dict[ShaderStage, str], sources: dict[ShaderStage, str]) -> ArtifactPlan:
-        # all stages of a program at once, so that they share bindings
-        sources, buffers, uniform_blocks = BindingRegistry.allocate_artifact(self._ctx, name, sources, self._rank)
-        textures, images = BindingRegistry.allocate_opaque_units(self._ctx, name, sources)
-        sources, counters = BindingRegistry.allocate_atomic_counters(self._ctx, name, sources)
-        return ArtifactPlan(name, sources, entries, buffers, uniform_blocks, textures, images, counters)
 
     def _printf_module(self) -> str:
         log = self._options.printf_log

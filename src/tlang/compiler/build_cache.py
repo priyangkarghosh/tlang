@@ -75,12 +75,13 @@ _hint_table: dict[type, dict[str, Any]] = {}
 def _classes() -> dict[str, type]:
     global _class_table
     if _class_table is None:
+        from tlang.compiler.binding_registry import Bindings
         from tlang.compiler.plan import ArtifactPlan, ShaderPlan
         from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind, InterfaceMember
         from tlang.runtime.printf_log import PrintfCallSite
         from tlang.shader_stages import ShaderStage
         _class_table = {c.__name__: c for c in (
-            TreeRecord, LogLine, ShaderPlan, ArtifactPlan, InterfaceDecl, InterfaceMember,
+            TreeRecord, LogLine, ShaderPlan, ArtifactPlan, Bindings, InterfaceDecl, InterfaceMember,
             ExternConst, PrintfCallSite, InterfaceKind, ShaderStage,
         )}
     return _class_table
