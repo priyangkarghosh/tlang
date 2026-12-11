@@ -129,6 +129,12 @@ class _Dispatch(_Pass):
     uniforms: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def resources(self) -> list[Any]:
+        out = [r for r, *_ in (*self.images.values(), *self.buffers.values())]
+        if self.indirect is not None: out.append(self.indirect[0])
+        return out + list(self.textures.values())
+
+    @property
     def width(self) -> tuple[int, float]:
         # narrow passes first: a wide one fills the GPU and holds up the next
         if self.groups is None: return 1, 0
@@ -372,15 +378,17 @@ class Graph:
 
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
-        seen: dict[Resource, list[tuple[_Access, _Pass]]] = {}
-        floor, last = 0, -1
         for p in self._passes:
             if isinstance(p, _Dispatch):
                 self._resolve(p)
                 p.accesses = self._find_accesses(p)
+
+        seen: dict[Resource, list[tuple[_Access, _Pass]]] = {}
+        floor, last, merged = 0, -1, self._merged()
+        for p in self._passes:
             p.epoch = floor
             for a in p.accesses:
-                for b, q in seen.get(a.resource, ()):
+                for b, q in seen.get(merged.get(a.resource, a.resource), ()):
                     if p.part and p.part == q.part: continue
                     if (a.write or b.write) and a.lo < b.hi and b.lo < a.hi:
                         p.epoch = max(p.epoch, q.epoch + 1)
@@ -388,10 +396,22 @@ class Graph:
                 p.epoch = last + 1
                 floor = p.epoch + 1
             last = max(last, p.epoch)
-            for a in p.accesses: seen.setdefault(a.resource, []).append((a, p))
+            for a in p.accesses:
+                seen.setdefault(merged.get(a.resource, a.resource), []).append((a, p))
         self._epochs = [[] for _ in range(max(p.epoch for p in self._passes) + 1)]
         for p in self._passes: self._epochs[p.epoch].append(p)
         for passes in self._epochs: passes.sort(key=lambda p: p.width)
+
+    def _merged(self) -> dict[Resource, Resource]:
+        # swapping a texture and not its view changes which passes conflict, so all that is swapped
+        # then counts as one resource
+        swapped, place = self._swapped(), {}
+        for p in self._passes if swapped else ():
+            for r in p.resources if isinstance(p, _Dispatch) else ():
+                place.setdefault(_resource(r), set()).add(_resource(swapped.get(id(r), r)))
+        taken = [to for places in place.values() for to in places]
+        if len(taken) == len(place) == len(set(taken)): return {}
+        return {_resource(r): ('swapped', 0) for pair in self._swaps for r in pair}
 
     def _build(self, names: frozenset[str]) -> None:
         self._plans = []  # one that fails is tried again
@@ -434,10 +454,7 @@ class Graph:
         self._writes = -1
 
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
-        for p in dispatches:
-            if p.indirect is not None: held[id(p.indirect[0])] = p.indirect[0]
-            held |= {id(tex): tex for tex in p.textures.values()}
-            held |= {id(r): r for r, *_ in (*p.images.values(), *p.buffers.values())}
+        for p in dispatches: held |= {id(r): r for r in p.resources}
         self._held = list(held.values())
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],

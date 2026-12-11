@@ -589,6 +589,19 @@ def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, tex):
     assert order() == 2
 
 
+@pytest.mark.parametrize('both', [False, True])
+def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, tex, both):
+    s, s_view, t, t_view, b, g = tex(), tex(), tex(), tex(), buf(), Graph(gl_ctx)
+    alias(s, s_view)
+    alias(t, t_view)
+    g.swap(s, t)
+    if both: g.swap(s_view, t_view)
+    # writes s every other launch
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
+    g.dispatch_for(k.sampled, 8, 8, _tex=s_view, dst=b)
+    assert len(epochs(g)) == (1 if both else 2)
+
+
 def test_a_block_whose_name_a_local_takes_is_not_used(gl_ctx, k, buf):
     # the text mentions `other` and assigns it, but the kernel never touches the buffer
     a, b, c, d, g = buf(), buf(), buf(), buf(), Graph(gl_ctx)
