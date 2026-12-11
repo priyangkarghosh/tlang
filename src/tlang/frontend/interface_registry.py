@@ -14,6 +14,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 import difflib
+import math
 import regex as re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -159,6 +160,7 @@ def check_extern_value(type_name: str, value: Any) -> str | None:
         if isinstance(value, int): return f"a non-negative int (uint), got {value!r}"
         return f"a non-negative int (uint), got {type(value).__name__} ({value!r})"
     if type_name == 'float':
+        if isinstance(value, float) and not math.isfinite(value): return f"a finite float, got {value!r}"
         # a Python int widens harmlessly into a float constant
         return None if isinstance(value, (int, float)) else f"a float (int also accepted), got {type(value).__name__} ({value!r})"
     raise AssertionError(f"unreachable: unknown [extern] type {type_name!r}")
@@ -189,7 +191,7 @@ def parse_extern_default(type_name: str, raw: str) -> Any:
         raise ValueError(f"'{text}' is not a valid bool default (use true/false)")
     if type_name in ('int', 'uint'):
         try:
-            n = int(text)
+            n = int(text.rstrip('uU'), 8 if re.fullmatch(r'0[0-7]+[uU]?', text) else 0)
         except ValueError:
             raise ValueError(f"'{text}' is not a valid {type_name} default") from None
         if type_name == 'uint' and n < 0:
@@ -231,7 +233,7 @@ def parse_extern_precompile_list(type_name: str, raw: str) -> tuple[Any, ...]:
 _BARE_STRUCT_RE = re.compile(r'\bstruct\b')
 _STRUCT_HEADER_RE = re.compile(r'\bstruct\s+(\w+)\s*\{')
 _TAIL_RE = re.compile(r'\s*;')
-_DECLARATOR_RE = re.compile(r'^\s*(\w+)\s*(\[[^\]]*\])?\s*(?:=\s*(.+))?$')
+_DECLARATOR_RE = re.compile(r'^\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)(?:=\s*(.+))?$')
 
 # qualifiers recognised on an interface member; anything else in the leading
 # word run is treated as (part of) the type, not a qualifier
@@ -340,7 +342,7 @@ def _parse_member_statement(
         qualifiers.append(word)
         consumed += qm.end()
 
-    if not (type_m := re.match(r'\s*(\w+)', masked_stmt[consumed:])):
+    if not (type_m := re.match(r'\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)', masked_stmt[consumed:])):
         line = _line_at(src, stmt_offset)
         raise TlangSyntaxError(
             f"struct '{struct_name}': malformed member declaration '{masked_stmt.strip()}'",
@@ -369,7 +371,7 @@ def _parse_member_statement(
         member = InterfaceMember(
             type_name=type_name,
             name=src[name_offset:name_offset + len(dm.group(1))],
-            array=dm.group(2) or '',
+            array=dm.group(2).strip() + type_m.group(2).strip(),  # `T[2] x[3]` is `T x[3][2]`
             qualifiers=tuple(qualifiers),
             line=_line_at(src, name_offset),
             layout=layout,
@@ -547,7 +549,7 @@ _SINGLE_LOCATION_TYPES = frozenset({
 _DOUBLE_LOCATION_TYPES = frozenset({'dvec3', 'dvec4'})
 _MAT_RE = re.compile(r'^mat(\d)(?:x(\d))?$')
 _DMAT_RE = re.compile(r'^dmat(\d)(?:x(\d))?$')
-_SIZED_ARRAY_RE = re.compile(r'^\[(\d+)\]$')
+_SIZED_ARRAY_RE = re.compile(r'(?:\[(\d+)\])+')
 
 
 def _base_span(type_name: str) -> int | None:
@@ -566,9 +568,8 @@ def location_span(type_name: str, array: str) -> int | None:
     if it can't be measured (unsized array, unknown/user type, ...)."""
     if (base := _base_span(type_name)) is None: return None
     if not array: return base
-    if array == '[]': return None
-    if not (m := _SIZED_ARRAY_RE.match(array)): return None
-    return base * int(m.group(1))
+    if not (m := _SIZED_ARRAY_RE.fullmatch(array)): return None
+    return base * math.prod(map(int, m.captures(1)))
 
 
 # ---------------------------------------------------------------------------
