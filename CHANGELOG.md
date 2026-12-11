@@ -53,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
-- `field[q]` reads a texel of a sampler or an image, and `image[q] = v;` writes one, of 1 to 4 channels.
+- `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one, of 1 to 4 channels. So a
+  texture needs no image beside its sampler to be written, and has one name in Python.
 - `pipeline.render()` and the like take bindings, as a dispatch does.
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.

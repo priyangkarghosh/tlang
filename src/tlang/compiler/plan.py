@@ -99,6 +99,7 @@ class Planner:
         """`text` is the module's, with its includes'."""
         self._ctx, self._options, self._process = ctx, options, process
         self._rank, self._calls = rank, calls
+        self._handles: dict[str, str] = {}
 
         text, self._prints = rewrite_printf_calls(text, process.name, options.printf_table)
         if self._prints: text = self._printf_module() + text  # stripped where nothing calls it
@@ -138,8 +139,9 @@ class Planner:
             else: artifacts.append(ArtifactPlan(name, bound, entries, bindings))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
+        module = describe_module(self._process, externs)
         return replace(
-            describe_module(self._process, externs),
+            module, handles=module.handles | self._handles,
             entry_lines={f.name: f.line_start for f in stages}, artifacts=tuple(artifacts),
             sources={e: s for e, s in sources.items() if e in unbound or keep and e not in used},
             errors=tuple(errors),
@@ -173,9 +175,12 @@ class Planner:
         # before the blocks, as functions that go may use some
         src = remove_dead_functions(src)
         src = remove_dead_blocks(src)
+
+        # a sampler that is only written goes with the rest
+        src, needed, written = rewrite_texels(src, name)
+        self._handles |= written
         src = remove_dead_globals(src)
 
-        src, needed = rewrite_texels(src, name)
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
         extensions = ''.join(f'#extension {ext}\n' for ext in sorted(wanted))
         return f'#version {self._options.version}\n{extensions}{needed}{src}'

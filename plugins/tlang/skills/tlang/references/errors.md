@@ -86,9 +86,10 @@ demo:8: '_out' is an image, whose texels can't be changed in place, as another t
 demo:8: '_out' is an image, which takes a whole texel at a time: '_out[...] = v'
 ```
 
-**A sampler written:**
+**A sampler that can't be written:**
 ```
-demo:8: '_field' is a sampler2D, which can't be written
+demo:8: 'tex' is a sampler2D parameter, which can't be written: write the uniform by its name, or take an image
+demo:8: '_maps' is a sampler2D array, which can't be written
 ```
 
 ## `[varyings]`, `[in(...)]` and `[out(...)]` errors

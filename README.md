@@ -7,7 +7,7 @@ everything by name.
 ```glsl
 // shaders/post.tlang
 uniform sampler2D _scene;
-uniform writeonly image2D _screen;
+uniform sampler2D _screen;
 uniform float exposure;
 
 [compute(8, 8)]
@@ -33,7 +33,7 @@ void vs_present() {
 [in(Corner)]
 [glsl(out vec4 color;)]
 void fs_present() {
-    color = texture(_scene, uv);
+    color = texture(_screen, uv);
 }
 ```
 
@@ -50,7 +50,7 @@ screen = ctx.texture((1280, 720), 4, dtype='f2')
 triangle = ctx.vertex_array(present.mglo, [])
 
 tonemap.dispatch_for(1280, 720, _scene=scene, _screen=screen, exposure=1.5)
-present.render(triangle, mgl.TRIANGLES, vertices=3, _scene=screen)
+present.render(triangle, mgl.TRIANGLES, vertices=3, _screen=screen)
 ```
 
 For a frame of many passes, a `Graph` lays them out once. It places the barriers and runs the frame
@@ -60,7 +60,7 @@ with a fraction of the CPU time:
 from tlang import Graph
 
 def draw():
-    present.render(triangle, mgl.TRIANGLES, vertices=3, _scene=screen)
+    present.render(triangle, mgl.TRIANGLES, vertices=3, _screen=screen)
 
 frame = Graph(ctx)
 frame.dispatch_for(tonemap, 1280, 720, _scene=scene, _screen=screen)

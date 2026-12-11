@@ -200,18 +200,25 @@ tlang gets the layout from the driver, so don't count bytes, or write a dtype, b
 A sampler or an image is read and written like an array:
 
 ```glsl
+uniform sampler2D _scene, _screen, _maps[4];
+uniform usampler2D _mask;
+
 [compute(8, 8)]
 void shade() {
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     vec3 color = _scene[q].rgb;     // texelFetch(_scene, q, 0).rgb
     float depth = _maps[i][q].r;    // an array of samplers: its own index first
-    _screen[q] = color * depth;     // imageStore(_screen, q, vec4(color * depth, 0.0))
+    _screen[q] = color * depth;     // imageStore(..., q, vec4(color * depth, 0.0))
     _mask[q] = 1u;
 }
 ```
 
-An image may be given a scalar, which fills every channel, or a vector of any size, whose other channels become 0.
-It works on a function's sampler and image parameters too. For another mip level, write `texelFetch`.
+A texel may be given a scalar, which fills every channel, or a vector of any size, whose other channels become 0.
+A function's sampler parameters can be read like this, and its image parameters written too. For another mip
+level, write `texelFetch`.
+
+A texture has one name, as a sampler, whether it is read or written: tlang makes the image that GLSL writes it
+through. Declare an image yourself for atomics, another mip level, or the texels in another format.
 
 Only `=` writes a texel. `_screen[q] += x` is an error: another thread could write the texel between the
 read and the write, which is what `imageAtomicAdd` is for.

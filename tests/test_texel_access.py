@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_texel_access.py
-# @description   `field[q]` reads a texel, and `image[q] = v;` writes one.
+# @description   `field[q]` reads a texel, and `field[q] = v;` writes one.
 # -------------------------------------------------------------
 
 import struct
@@ -156,8 +156,9 @@ def test_macros():
     ('_outs[1][q] -= v;', 'in place'),
     ('_out[q].r = 1.0;', 'whole texel'),
     ('_out[q][0] = 1.0;', 'whole texel'),
-    ('_a[q] = v;', "'_a' is a sampler2D, which can't be written"),
-    ('_a[q].r += v;', "'_a' is a sampler2D, which can't be written"),
+    ('_a[q].r = v;', "'_a' is a sampler2D, which takes a whole texel"),
+    ('_a[q] *= v;', r"'_a' is a sampler2D, .* in place, .* write it with '='$"),
+    ('_shares[1][q] = v;', "'_shares' is a sampler2D array, which can't be written"),
 ])
 def test_a_write_that_cannot_be_says_why(code, words):
     src = f'#version 460\n#line 1 "lib"\n{UNITS}#line 7 "m"\nvoid main() {{\n    {code}\n}}\n'
@@ -173,7 +174,40 @@ def test_only_the_functions_that_a_write_needs_come_along():
 
 
 def test_no_access_leaves_the_source():
-    assert rewrite_texels(UNITS + 'void main() {}', 'm') == (UNITS + 'void main() {}', '')
+    assert rewrite_texels(UNITS + 'void main() {}', 'm') == (UNITS + 'void main() {}', '', {})
+
+
+@pytest.mark.parametrize('declared, image, vector', [
+    ('uniform sampler2D _f;', 'uniform writeonly image2D tlang_img_f;', 'vec4'),
+    ('layout(binding = 2) uniform sampler3D _f;', 'uniform writeonly image3D tlang_img_f;', 'vec4'),
+    ('uniform isampler2DArray _f;', 'uniform writeonly iimage2DArray tlang_img_f;', 'ivec4'),
+    ('uniform usampler2D _f;', 'uniform writeonly uimage2D tlang_img_f;', 'uvec4'),
+])
+def test_a_sampler_that_is_written_gets_an_image(declared, image, vector):
+    src, needed, written = rewrite_texels(f'{declared}\nvoid main() {{ _f[q] = _f[p] + 1; }}\n', 'm')
+    assert src == (f'{declared} {image}\n'
+                   f'void main() {{ imageStore(tlang_img_f, q, tlang_{vector}(texelFetch(_f, p, 0) + 1)); }}\n')
+    assert f'{vector} tlang_{vector}(' in needed and written == {'tlang_img_f': '_f'}
+
+
+def test_the_size_of_a_sampler_that_is_written():
+    code = ('vec4 f(sampler2D _a) { return _a[textureSize(_a, 0) - 1]; }\n'
+            'void main() { _a[q + textureSize( _a, 0)] = 1; p = textureSize(_a, 1) + textureSize(_b, 0); }\n')
+    assert rewrite_texels(UNITS + code, 'm').src.endswith(
+        'vec4 f(sampler2D _a) { return texelFetch(_a, textureSize(_a, 0) - 1, 0); }\n'
+        'void main() { imageStore(tlang_img_a, q + imageSize(tlang_img_a), tlang_vec4(1)); '
+        'p = textureSize(_a, 1) + textureSize(_b, 0); }\n')
+
+
+def test_a_macro_may_write_a_sampler():
+    code = '#define PUT(q, v) _a[q] = v\nvoid main() { PUT(p, w); }\n'
+    src, _, written = rewrite_texels(UNITS + code, 'm')
+    assert '#define PUT(q, v) imageStore(tlang_img_a, q, tlang_vec4(v))\n' in src and written == {'tlang_img_a': '_a'}
+
+
+def test_a_sampler_parameter_cannot_be_written():
+    with pytest.raises(TlangSyntaxError, match="'tex' is a sampler2D parameter, which can't be written"):
+        rewrite_texels('void f(sampler2D tex) { tex[q] = v; }\n', 'm')
 
 
 LIB = """\
@@ -231,3 +265,24 @@ def test_texels_on_the_gpu(gl_ctx, build_manager, make_shader_dir):
     assert struct.unpack('24f', result.read()) == (
         1, 1, 1, 1, 2, 3, 0, 0, 4, 4, 4, 0, 5, 5, 5, 5, 6, 7, 0, 0, 6, 6, 6, 6)
     assert struct.unpack('2I', count.read()) == (7, 1)
+
+
+@pytest.mark.gl
+def test_a_sampler_that_is_only_written_goes(gl_ctx, build_manager, make_shader_dir):
+    sm = build_manager(make_shader_dir({'m.tlang': '''
+uniform sampler2D _in;
+uniform sampler2D _out;
+
+[compute]
+void k() { _out[textureSize(_out, 0) - 1] = _in[ivec2(0)] * 2.0; }
+'''}))
+    kernel = sm['m'].kernels['k']
+    assert set(kernel.texture_units) == {'_in'}
+    (unit,) = kernel.image_units.values()
+
+    field, out = (gl_ctx.texture((1, 1), 4, struct.pack('4f', 1, 2, 3, 4), dtype='f4') for _ in range(2))
+    out.bind_to_image(unit, read=False, write=True)
+    field.use(kernel.texture_units['_in'])
+    kernel.mglo.run()
+    gl_ctx.memory_barrier()
+    assert struct.unpack('4f', out.read()) == (2, 4, 6, 8)
