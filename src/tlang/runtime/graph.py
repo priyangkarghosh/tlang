@@ -85,14 +85,15 @@ def _asked(texture: int, what: int) -> int:
 def _resource(value: Any) -> Resource:
     if isinstance(value, TEXTURE_TYPES): return 'texture', _shown(value.glo)
     if isinstance(value, mgl.Renderbuffer): return 'renderbuffer', value.glo
+    if isinstance(value, mgl.Framebuffer): return 'framebuffer', value.glo
     return 'buffer', value.glo
 
 
 def _resources_of(value: Any) -> list[Resource]:
     # a framebuffer is what it draws into
     if isinstance(value, mgl.Framebuffer):
-        held = [*(value.color_attachments or ()), value.depth_attachment]
-        return [_resource(r) for r in held if r is not None] or [('framebuffer', value.glo)]
+        drawn = [*(value.color_attachments or ()), value.depth_attachment]
+        return [_resource(r) for r in drawn if r is not None] or [_resource(value)]
     is_buffer = hasattr(value, 'bind_to_storage_buffer')
     if is_buffer or isinstance(value, (*TEXTURE_TYPES, mgl.Renderbuffer)): return [_resource(value)]
     raise TlangError(f'graph.call() uses textures, buffers and framebuffers, not {value!r}')
@@ -117,6 +118,7 @@ class _Pass:
     accesses: list[_Access] = field(default_factory=list)
     part: int = 0  # which disjoint() it's in
     epoch: int = 0  # no barriers within an epoch
+    resources: list[Any] = field(default_factory=list)  # all it uses
 
     @property
     def width(self) -> tuple[int, float]:
@@ -141,12 +143,6 @@ class _Dispatch(_Pass):
     textures: dict[int, Any] = field(default_factory=dict)  # per unit
     images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
     uniforms: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def resources(self) -> list[Any]:
-        out = [r for r, *_ in (*self.images.values(), *self.buffers.values())]
-        if self.indirect is not None: out.append(self.indirect[0])
-        return out + list(self.textures.values())
 
     @property
     def width(self) -> tuple[int, float]:
@@ -334,9 +330,11 @@ class Graph:
         """
         name = getattr(run, '__name__', 'call')
         node = _Call(name, part=self._part, run=run, everything=reads is None)
-        for held, write in ((reads or (), False), (writes, True)):
-            node.accesses += [_Access(r, 0, inf, write, END_BARRIER_BITS)
-                              for value in held for r in _resources_of(value)]
+        for values, write in ((reads or (), False), (writes, True)):
+            for value in values:
+                node.resources.append(value)
+                node.accesses += [_Access(r, 0, inf, write, END_BARRIER_BITS)
+                                  for r in _resources_of(value)]
         self._passes.append(node)
         self._changed()
 
@@ -372,6 +370,9 @@ class Graph:
                 else: p.textures[units] = first
             elif kind == IMAGE: p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
             else: p.uniforms[name] = value
+        p.resources = [r for r, *_ in (*p.images.values(), *p.buffers.values())]
+        p.resources += p.textures.values()
+        if p.indirect is not None: p.resources.append(p.indirect[0])
 
     def _find_accesses(self, p: _Dispatch) -> list[_Access]:
         usage, out = _usage(p.kernel), []
@@ -419,15 +420,16 @@ class Graph:
         for passes in self._epochs: passes.sort(key=lambda p: p.width)
 
     def _merged(self) -> dict[Resource, Resource]:
-        # swapping a texture and not its view changes which passes conflict, so all that is swapped
-        # then counts as one resource
+        # swapping a texture and not its view, or not the framebuffer it is in, changes which passes
+        # conflict. all that is swapped then counts as one resource
         swapped, place = self._swapped(), {}
-        for p in self._passes if swapped else ():
-            for r in p.resources if isinstance(p, _Dispatch) else ():
-                place.setdefault(_resource(r), set()).add(_resource(swapped.get(id(r), r)))
+        for value in (r for p in self._passes for r in p.resources) if swapped else ():
+            other = swapped.get(id(value), value)
+            for r, to in zip(_resources_of(value), _resources_of(other)):
+                place.setdefault(r, set()).add(to)
         taken = [to for places in place.values() for to in places]
         if len(taken) == len(place) == len(set(taken)): return {}
-        return {_resource(r): ('swapped', 0) for pair in self._swaps for r in pair}
+        return {r: ('swapped', 0) for pair in self._swaps for v in pair for r in _resources_of(v)}
 
     def _build(self, names: frozenset[str]) -> None:
         self._plans = []  # one that fails is tried again

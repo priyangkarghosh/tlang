@@ -656,6 +656,18 @@ def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, view, both):
     assert len(epochs(g)) == (1 if both else 2)
 
 
+@pytest.mark.parametrize('both', [False, True])
+def test_a_swap_that_leaves_a_framebuffer_behind(gl_ctx, k, buf, both):
+    s, t = gl_ctx.texture((8, 8), 1, dtype='u4'), gl_ctx.texture((8, 8), 1, dtype='u4')
+    b, g, fbo_s, fbo_t = buf(), Graph(gl_ctx), gl_ctx.framebuffer([s]), gl_ctx.framebuffer([t])
+    g.swap(s, t)
+    if both: g.swap(fbo_s, fbo_t)
+    # draws into s every launch, or every other
+    g.dispatch_for(k.sampled, 8, 8, _tex=t, dst=b)
+    g.call(lambda: None, reads=[], writes=[fbo_s])
+    assert len(epochs(g)) == (1 if both else 2)
+
+
 def test_a_block_whose_name_a_local_takes_is_not_used(gl_ctx, k, buf):
     # the text mentions `other` and assigns it, but the kernel never touches the buffer
     a, b, c, d, g = buf(), buf(), buf(), buf(), Graph(gl_ctx)
