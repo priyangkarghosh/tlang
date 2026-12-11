@@ -148,8 +148,7 @@ depend on each other. A launch replays GL calls that were worked out once, so it
 - A pass's resources come from its dispatch, then `graph.bind()`, then `buffer_source`. What the kernel
   was bound to elsewhere doesn't count.
 - A kernel may be in it several times. Each dispatch must give the same uniforms.
-- `graph.swap(a, b)` swaps two textures or buffers (or tuples of them) after every launch, for this
-  frame's and last's. `graph.current(a)` is the one in `a`'s place.
+- `graph.swap(double)` swaps a `Double` before every launch, for this frame's and last's. See below.
 - `graph.call(function, reads=[...], writes=[...])` runs a function, such as a draw or a copy. Without
   `reads`, nothing overlaps it. In it, `pipeline.bind(**graph.bindings)` binds what the graph has.
 - `with graph.disjoint():` lets passes overlap that use different parts of one resource. tlang can't
@@ -157,6 +156,28 @@ depend on each other. A launch replays GL calls that were worked out once, so it
 - `tlang.alias(texture, view)` says that `view` is a `glTextureView` of `texture`.
 - `print(graph)` shows the order, a row per group of passes that overlap. `graph.profile()` times each.
 - It takes no kernels with atomic counters or uniform blocks, and no temp buffers.
+
+## Double
+
+Two of a texture or buffer, which take turns: `now` is the newest, and `last` the one before it.
+
+```python
+from tlang import Double
+
+light = Double(lambda: ctx.texture(size, 4, dtype='f2'))     # makes both
+
+# across frames: the graph swaps it before every launch
+graph.swap(light)
+graph.dispatch_for(k.blend, w, h, _lightLast=light.last, _outLight=light.now)
+
+# over passes
+for step in steps:
+    seeds.swap()
+    graph.dispatch_for(k.jump, w, h, _seeds=seeds.last, _outSeeds=seeds.now, _step=step)
+```
+
+- After a launch, `light.now` is what it wrote. Nothing in the graph needs laying out again.
+- It may hold anything `make` returns, such as a tuple of textures. `for texture in light` is both of them.
 
 ## printf
 

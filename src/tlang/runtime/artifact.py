@@ -26,10 +26,11 @@ from tlang.runtime.binding_shadow import (
     BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, death_epoch, is_released, shadow_for,
 )
 from tlang.runtime.buffer_pool import TempHandle
+from tlang.runtime.double import Double
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
-    BUFFER, COUNTER, IMAGE, SAMPLER, UNIFORM, UNIFORM_BLOCK, Declaration, declarations,
-    fits_declared, mismatch_error, use_texture,
+    BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, Declaration,
+    declarations, fits_declared, mismatch_error, read_and_written, use_texture,
 )
 from tlang.runtime.tree_names import TreeNames
 
@@ -98,7 +99,8 @@ class Artifact:
         '_texture_bindings', '_image_bindings', '_counter_bindings', '_ubo_bindings',
         '_bound_generation', '_bound_texture_generation', '_bound_image_generation',
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
-        '_mortal', '_death_seen', '_sourced', '_declarations', '_plan', '_defaults', '_complete',
+        '_mortal', '_death_seen', '_sourced', '_declarations', '_plan',
+        '_defaults', '_complete', '_doubles', '_image_names',
     )
 
     # for error messages
@@ -147,6 +149,8 @@ class Artifact:
         self._mortal: dict[str, TempHandle] = {}
         self._death_seen = -1
 
+        self._doubles: dict[str, Double] = {}  # those bound
+        self._image_names: Mapping[str, str] = {}  # an image's name in the GLSL -> in Python
         self._defaults: frozenset[str] = frozenset()  # the uniforms that need no value
         self._complete = False  # whether everything it uses was bound
 
@@ -197,7 +201,7 @@ class Artifact:
         if self._declarations is None:
             declared = self._declarations = declarations(
                 self._mglo, self._bindings, self._texture_units, self._image_units,
-                self._atomic_counters,
+                self._atomic_counters, self._image_names,
             )
             self._plan = {name: (kind, self._mglo[name] if kind == UNIFORM else None)
                           for name, (kind, _) in declared.items()}
@@ -280,10 +284,14 @@ class Artifact:
             self._death_seen = -1
         else: self._mortal.pop(name, None)
 
-        if kind == SAMPLER:
-            self._hold_texture(name, value)
-            return
-        hold = {BUFFER: self._hold_buffer, IMAGE: self._hold_image, COUNTER: self._hold_counter,
+        if isinstance(value, Double): self._doubles[name] = value
+        else: self._doubles.pop(name, None)
+
+        read, value = read_and_written(value)
+        if kind in (SAMPLER, TARGET): self._hold_texture(name, value if kind == SAMPLER else read)
+        if kind == SAMPLER: return
+        hold = {BUFFER: self._hold_buffer, IMAGE: self._hold_image, TARGET: self._hold_image,
+                COUNTER: self._hold_counter,
                 UNIFORM_BLOCK: self._hold_uniform_block}[kind]
         if isinstance(value, tuple): hold(name, *value)
         else: hold(name, value)
@@ -358,6 +366,7 @@ class Artifact:
         self, bindings: Mapping[str, Any], allow_unbound: frozenset[str] | set[str] = NOTHING,
     ) -> None:
         # what comes before it runs
+        if self._doubles: bindings = {**self._doubles, **bindings}  # they may have swapped
         if bindings or self._buffer_source is not None: self._bind(bindings)
         self._assert_bindings(allow_unbound)
 
@@ -465,7 +474,7 @@ class Artifact:
         for name, (kind, _) in self.resource_declarations.items():
             if kind == COUNTER or (kind == UNIFORM and not self._needs_value(name)): continue
             bound = {BUFFER: self._ssbo_bindings, SAMPLER: self._texture_bindings,
-                     IMAGE: self._image_bindings, UNIFORM_BLOCK: self._ubo_bindings,
+                     TARGET: self._texture_bindings, IMAGE: self._image_bindings, UNIFORM_BLOCK: self._ubo_bindings,
                      UNIFORM: self._uniform_cache}[kind]
             if name not in bound: missing.append(name)
         self._complete = not missing

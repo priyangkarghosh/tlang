@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Added
+- `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
 - `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one, of 1 to 4 channels. So a
   texture needs no image beside its sampler to be written, and has one name in Python.

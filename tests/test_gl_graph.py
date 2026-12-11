@@ -4,15 +4,15 @@
 # -------------------------------------------------------------
 
 import random
-from collections import namedtuple
 
 import numpy as np
 import pytest
 from OpenGL import GL
 
-from tlang import BufferPool, Graph, ShaderManager, alias
+from tlang import BufferPool, Double, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
-from tlang.runtime.graph import _gl
+from tlang.runtime.graph import _swapped_in
+from tlang.runtime.graph_ops import gl_function
 
 pytestmark = pytest.mark.gl
 
@@ -105,6 +105,10 @@ def view(gl_ctx):
         for x in (t, v): x.filter = 0x2600, 0x2600
         return t, v
     return make
+
+
+def double(now, last) -> Double:
+    return Double(iter([now, last]).__next__)
 
 
 def held(b) -> list[int]:
@@ -281,23 +285,24 @@ void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, 
     g.launch()
     GL.glActiveTexture(GL.GL_TEXTURE2)
     assert GL.glGetIntegerv(GL.GL_TEXTURE_BINDING_2D) == mine.glo
-    textures = [args for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glBindTextures')]
+    textures = [args for _, ops in g._plans[0] for fn, args in ops if fn is gl_function('glBindTextures')]
     assert [args[:2] for args in textures] == [(3, 3)]  # the rest in one go
 
 
 def test_swap_takes_turns(gl_ctx, k, buf):
-    a, b, g = buf(1), buf(0), Graph(gl_ctx)
-    g.swap(a, b)
-    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    d, g = double(buf(1), buf(0)), Graph(gl_ctx)
+    g.swap(d)
+    g.dispatch_for(k.mix3, N, src=d.last, dst=d.now, amount=1)
     for want in (4, 13, 40, 121):
         g.launch()
-        assert held(g.current(b))[0] == want
+        assert held(d.now)[0] == want
 
 
 def test_bindings_are_this_launchs(gl_ctx, k, buf):
     a, b, g, seen = buf(1), buf(0), Graph(gl_ctx), []
-    g.bind(src=a, dst=b)
-    g.swap(a, b)
+    d = double(a, b)
+    g.bind(src=d.last, dst=d.now)
+    g.swap(d)
     g.dispatch_for(k.mix3, N)
     g.call(lambda: seen.append(g.bindings))
     for amount in (1, 2): g.launch(amount=amount)
@@ -306,24 +311,38 @@ def test_bindings_are_this_launchs(gl_ctx, k, buf):
 
 def test_bindings_swap_what_is_inside_a_tuple(gl_ctx, k, buf, tex):
     a, b, s, t, g, seen = buf(1), buf(0), tex(), tex(), Graph(gl_ctx), []
-    g.bind(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
-    g.swap((a, s), (b, t))
+    d = double((a, s), (b, t))
+    g.bind(src=(b, 0, 256), dst=a, maps=[t, s], amount=1)
+    g.swap(d)
     g.dispatch_for(k.mix3, N)
     g.call(lambda: seen.append(g.bindings))
     for _ in range(2): g.launch()
     assert seen[0] == dict(src=(a, 0, 256), dst=b, maps=[s, t], amount=1)
     assert seen[1] == dict(src=(b, 0, 256), dst=a, maps=[t, s], amount=1)
-    assert g.current(namedtuple('Pair', 'x y')(a, s)) == (b, t)
+    assert d.now == (a, s)
 
 
 def test_clear_keeps_whose_turn_it_is(gl_ctx, k, buf):
-    a, b, g = buf(1), buf(0), Graph(gl_ctx)
+    d, g = double(buf(1), buf(0)), Graph(gl_ctx)
     for want in (4, 13, 40, 121):
         g.clear()
-        g.swap(a, b)
-        g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+        g.swap(d)
+        g.dispatch_for(k.mix3, N, src=d.last, dst=d.now, amount=1)
         g.launch()
-        assert held(g.current(b))[0] == want
+        assert held(d.now)[0] == want
+
+
+def test_doubles_out_of_step_are_refused(gl_ctx, k, buf):
+    d, e, g = double(buf(1), buf(0)), double(buf(), buf()), Graph(gl_ctx)
+    g.swap(d)
+    g.swap(e)
+    g.dispatch_for(k.mix3, N, src=d.last, dst=d.now, amount=1)
+    g.launch()
+    e.swap()
+    with pytest.raises(TlangError, match='swapped or filled'): g.launch()
+    e.swap()
+    g.launch()
+    assert held(d.now)[0] == 13
 
 
 def test_call_runs_in_its_place_and_may_dispatch(gl_ctx, k, buf):
@@ -507,7 +526,7 @@ def test_launch_refuses_what_was_released(gl_ctx, k, buf, tex, what):
     a, t, args, other, g = buf(1), tex(), buf(), buf(), Graph(gl_ctx)
     g.dispatch(k.args_a, args=buf())
     g.dispatch_indirect(k.mix3, args, 0, src=a, dst=buf(), amount=1)
-    g.swap(a, other)
+    g.swap(double(a, other))
     g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
     g.dispatch_for(k.mix3, N, src=a, dst=buf(), amount=1)
     g.launch()
@@ -688,8 +707,8 @@ def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, view, both):
     (s, s_view), (t, t_view), b, g = view(), view(), buf(), Graph(gl_ctx)
     alias(s, s_view)
     alias(t, t_view)
-    g.swap(s, t)
-    if both: g.swap(s_view, t_view)
+    g.swap(double(s, t))
+    if both: g.swap(double(s_view, t_view))
     # writes s every other launch
     g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
     g.dispatch_for(k.sampled, 8, 8, _tex=s_view, dst=b)
@@ -700,8 +719,8 @@ def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, view, both):
 def test_a_swap_that_leaves_a_framebuffer_behind(gl_ctx, k, buf, both):
     s, t = gl_ctx.texture((8, 8), 1, dtype='u4'), gl_ctx.texture((8, 8), 1, dtype='u4')
     b, g, fbo_s, fbo_t = buf(), Graph(gl_ctx), gl_ctx.framebuffer([s]), gl_ctx.framebuffer([t])
-    g.swap(s, t)
-    if both: g.swap(fbo_s, fbo_t)
+    g.swap(double(s, t))
+    if both: g.swap(double(fbo_s, fbo_t))
     # draws into s every launch, or every other
     g.dispatch_for(k.sampled, 8, 8, _tex=t, dst=b)
     g.call(lambda: None, reads=[], writes=[fbo_s])
@@ -756,7 +775,7 @@ def test_a_draw_sees_the_vertices_and_uniforms_a_pass_wrote(gl_ctx, k, buf):
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.call(lambda: None, reads=[b])
     g.launch()
-    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glMemoryBarrier')]
+    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is gl_function('glMemoryBarrier')]
     reads = GL.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL.GL_ELEMENT_ARRAY_BARRIER_BIT | GL.GL_UNIFORM_BARRIER_BIT
     assert len(bits) == 2 and all(b & reads == reads for b in bits)
 
@@ -819,9 +838,12 @@ def test_random_graphs_of_textures_calls_and_swaps(gl_ctx, k, buf, tex, seed):
         if name == 'sampled': return (8, 8), dict(_tex=texs[src], dst=bufs[dst])
         return (N,), dict(dst=bufs[dst], amount=amount) | (dict(src=bufs[src]) if name == 'mix3' else {})
 
+    def in_turn(value):
+        return _swapped_in(value, g._swapped()) if g._turned else value
+
     (bufs, texs), g = made(), Graph(gl_ctx)
-    g.swap(bufs[0], bufs[1])
-    g.swap(texs[0], texs[1])
+    g.swap(double(bufs[0], bufs[1]))
+    g.swap(double(texs[0], texs[1]))
     for name, src, dst, amount, called in passes:
         kernel, (size, args) = getattr(k, name), given(name, src, dst, amount, bufs, texs)
         if not called:
@@ -829,15 +851,16 @@ def test_random_graphs_of_textures_calls_and_swaps(gl_ctx, k, buf, tex, seed):
             continue
         uses = [v for v in args.values() if not isinstance(v, int)]
         run = lambda kernel=kernel, size=size, args=args: kernel.dispatch_for(
-            *size, **{n: g.current(v) for n, v in args.items()})
+            *size, **{n: in_turn(v) for n, v in args.items()})
         g.call(run, reads=uses, writes=uses)
 
-    turn_bufs, turn_texs = made()
+    all_bufs, all_texs = made()
+    turn_bufs, turn_texs = all_bufs[:], all_texs[:]
     for _ in range(4):
+        turn_bufs[:2], turn_texs[:2] = turn_bufs[1::-1], turn_texs[1::-1]
         for name, src, dst, amount, _ in passes:
             size, args = given(name, src, dst, amount, turn_bufs, turn_texs)
             getattr(k, name).dispatch_for(*size, **args)
         g.launch()
-        assert [held(g.current(b)) for b in bufs] == [held(b) for b in turn_bufs]
-        assert [g.current(t).read() for t in texs] == [t.read() for t in turn_texs]
-        turn_bufs[:2], turn_texs[:2] = turn_bufs[1::-1], turn_texs[1::-1]
+        assert [held(b) for b in bufs] == [held(b) for b in all_bufs]
+        assert [t.read() for t in texs] == [t.read() for t in all_texs]

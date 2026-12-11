@@ -26,7 +26,7 @@ from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
 from tlang.errors import SourceLocation, TlangBuildError, TlangDependencyError, TlangError, TlangSyntaxError
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
-from tlang.runtime.resource_kinds import Declaration, describe
+from tlang.runtime.resource_kinds import Declaration, describe, meaning
 from tlang.runtime.tree_names import TreeNames
 
 logger = logging.getLogger(__name__)
@@ -244,7 +244,7 @@ class ShaderManager(ShaderGroup):
         """Finds those names, and warns of each once."""
         conflicts: dict[str, dict[str, str]] = {}
         for res, by_artifact in sorted(uses.items()):
-            if len(set(by_artifact.values())) < 2: continue
+            if len(set(map(meaning, by_artifact.values()))) < 2: continue
             conflicts[res] = {label: describe(decl) for label, decl in by_artifact.items()}
             listing = '; '.join(f'{label} as {text}' for label, text in conflicts[res].items())
             logger.warning(
