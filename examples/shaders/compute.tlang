@@ -31,8 +31,7 @@
 layout(std430) buffer Scratch { uint scratch[]; };
 
 // ---------------------------------------------------------------------------
-// a helper reached only through [link] -- it is emitted into `accumulate`
-// alone, not into every entry point in this file
+// a private helper: only `accumulate` calls it, so only `accumulate` gets it
 // ---------------------------------------------------------------------------
 
 uint weigh(uint v) {
@@ -59,7 +58,6 @@ void tally() {
 }
 
 [shader('compute'), numthreads(64, 1, 1)]
-[link('weigh')]
 [glsl(
     uniform uint elementCount;
 )]

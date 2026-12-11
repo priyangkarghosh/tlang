@@ -251,7 +251,7 @@ sm.stdout.dropped                 # records lost to a full ring — always check
 | An exact error message and what to do about it | `references/errors.md` |
 | Full working shaders to copy: compute kernel, vert+frag with structured varyings, cross-module include/export, geometry stage | `references/patterns.md` |
 
-Requires `moderngl>=5.12` and `numpy`. A GL context must exist before any tlang call. There is no
+Requires Python 3.13+ and `moderngl>=5.12`. A GL context must exist before any tlang call. There is no
 CLI — verify a change by building it: `sm = ShaderManager(...)`; a successful
 construction with `strict=True` (the default) means the whole pipeline compiled and
 linked. Prefer this over reading GLSL and reasoning about whether it should work.

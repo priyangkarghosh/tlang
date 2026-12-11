@@ -149,6 +149,9 @@ k.bind(**resources)                                       # LENIENT superset: bu
 k.bindings          # Mapping[str, int] -- SSBO block name -> binding, for debugging
 k.uniform_blocks    # Mapping[str, int] -- UBO block name -> binding, for debugging
 k.resource_declarations   # Mapping[str, (kind, GLSL type)] -- everything bind() routes
+
+k.bound             # a copy of what is bound, by name: .buffers, .textures, .images, .counters,
+                    # .uniform_blocks and .uniforms, e.g. k.bound.buffers['Particles'].buffer
 ```
 
 Every per-kind method (`bind_ssbo(s)`, `bind_texture(s)`, `bind_image(s)`, `bind_counter(s)`,
@@ -331,6 +334,7 @@ the strict method for its kind, and every name it doesn't use is ignored:
 | name is this artifact's... | routed to | value |
 |---|---|---|
 | SSBO block (`kernel.bindings`) | `bind_ssbo` | `Buffer` or `(buffer, offset, size)` |
+| uniform block (`kernel.uniform_blocks`) | `bind_ubo` | `Buffer` or `(buffer, offset, size)` |
 | sampler (`kernel.texture_units`) | `bind_texture` | `Texture`, or for a sampler array a tuple of one per element |
 | image (`kernel.image_units`) | `bind_image` | `Texture` or `(texture, read, write, level, format)` |
 | atomic counter (`kernel.atomic_counters`) | `bind_counter` | `Buffer` or `(buffer, offset)` |

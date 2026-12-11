@@ -182,6 +182,7 @@ Always bind **by block name**:
 kernel.bind_ssbo('Particles', buf)
 kernel.bind_ssbos(Particles=buf, Fixed=(buf2, 0, 1024))   # (buffer, offset, size)
 print(dict(kernel.bindings))   # the name -> binding map, for debugging
+print(kernel.bound.buffers)    # what is bound, by name
 ```
 
 Binding numbers are an implementation detail that can change between builds. Code that
