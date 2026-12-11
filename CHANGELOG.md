@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Fixed
+- Mistakes that passed silently are errors, in shaders and in Python: two stages of one name, an attribute that isn't
+  just before its function, a struct member with no `;`, `#if` on an `[extern]`, a texture of the wrong kind, pixels of
+  the wrong size or type, an offset that GL can't bind, anything released, and a size given by name.
+- A driver's error names the .tlang line and none of the names that tlang makes, and old syntax says what to write now.
 - What follows a `[buffer]`, `[varyings]` or `[extern]` declaration on its line is kept. It was dropped where the
   attribute has a line of its own.
 - Two functions may share a line, and so may a function and the declaration after it, which was dropped with the

@@ -70,6 +70,11 @@ def _swapped_in(value: Any, swapped: Mapping[int, Any]) -> Any:
     return swapped.get(id(value), value)
 
 
+def _drawable(pipeline: Any) -> Pipeline:
+    if isinstance(pipeline, Pipeline): return pipeline
+    raise TlangError(f'a graph rasterizes pipelines, not {pipeline!r}')
+
+
 def _check_released(resources: Iterable[Any]) -> None:
     for resource in resources:
         if not is_released(resource): continue
@@ -155,7 +160,7 @@ class Graph:
     def dispatch_for(self, kernel: Kernel, x: int, y: int = 1, z: int = 1, /,
                      **bindings: Any) -> None:
         """Adds a `kernel.dispatch_for()`."""
-        self._add(kernel, bindings, groups=kernel.groups_for(x, y, z))
+        self._add(kernel, bindings, threads=(x, y, z))
 
     def dispatch_indirect(self, kernel: Kernel, buffer: mgl.Buffer, offset: int = 0, /,
                           **bindings: Any) -> None:
@@ -163,6 +168,9 @@ class Graph:
         self._add(kernel, bindings, indirect=(buffer, offset))
 
     def _add(self, kernel: Kernel, bindings: dict[str, Any], **size: Any) -> None:
+        if not isinstance(kernel, Kernel):
+            raise TlangError(f'a graph dispatches kernels, not {kernel!r}')
+        if threads := size.pop('threads', None): size['groups'] = kernel.groups_for(*threads)
         # else ignored, as a binding the kernel doesn't use
         if options := KERNEL_OPTIONS & bindings.keys() - kernel.resource_declarations.keys():
             raise TlangError(
@@ -176,7 +184,7 @@ class Graph:
     ) -> None:
         """Adds a `pipeline.rasterize()`."""
         self._add_shaded(Draw(
-            pipeline.name, artifact=pipeline, bindings=bindings, draw=pipeline.rasterize,
+            _drawable(pipeline).name, artifact=pipeline, bindings=bindings, draw=pipeline.rasterize,
             size=(vertices,), to=to, options=dict(instances=instances, clear=clear, area=area)))
 
     def rasterize_indirect(
@@ -185,7 +193,8 @@ class Graph:
     ) -> None:
         """Adds a `pipeline.rasterize_indirect()`."""
         self._add_shaded(Draw(
-            pipeline.name, artifact=pipeline, bindings=bindings, draw=pipeline.rasterize_indirect,
+            _drawable(pipeline).name, artifact=pipeline, bindings=bindings,
+            draw=pipeline.rasterize_indirect,
             indirect=(buffer, offset), to=to, options=dict(clear=clear, area=area)))
 
     def _add_shaded(self, p: Shaded) -> None:
@@ -201,6 +210,7 @@ class Graph:
 
     def swap(self, double: Double) -> None:
         """Swaps it before every launch, which then writes its `now` and may read its `last`."""
+        if not isinstance(double, Double): raise TlangError(f'a graph swaps Doubles, not {double!r}')
         if any(double is d for d, *_ in self._doubles): return
         self._doubles.append((double, double.now, double.last))
         self._swaps += zip(_parts(double.now), _parts(double.last), strict=True)
@@ -239,6 +249,10 @@ class Graph:
 
         `reads` and `writes` are the resources it uses. Without `reads`, nothing overlaps it.
         """
+        if not callable(run): raise TlangError(f'a graph calls functions, not {run!r}')
+        for values in (reads or (), writes):
+            if not isinstance(values, Iterable):
+                raise TlangError(f'reads= and writes= are lists, not {values!r}')
         name = getattr(run, '__name__', 'call')
         node = Call(name, part=self._part, run=run, everything=reads is None)
         for values, write in ((reads or (), False), (writes, True)):

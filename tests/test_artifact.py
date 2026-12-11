@@ -91,9 +91,10 @@ def test_a_list_changed_in_place_is_sent_again_to_a_pipeline(shader):
 def test_a_value_that_does_not_fit_raises_every_time(shader, out):
     kernel = shader.kernels['cs_pair']
     for _ in range(2):
-        with pytest.raises(struct.error): kernel.bind(pair=(1.0, 2.0, 3.0), Out=out)
+        with pytest.raises(TlangError, match="can't set the vec2 'pair'"):
+            kernel.bind(pair=(1.0, 2.0, 3.0), Out=out)
     for _ in range(2):
-        with pytest.raises(struct.error): kernel.bind(pair=(1.0, 2.0, 3.0))
+        with pytest.raises(TlangError): kernel.bind(pair=(1.0, 2.0, 3.0))
 
 
 def test_a_texture_list_changed_in_place_is_bound_again(gl_ctx, shader, out):
@@ -150,7 +151,7 @@ def test_a_buffer_that_fails_to_bind_fails_again(gl_ctx, shader):
     kernel.bind(pair=(1.0, 2.0), Out=(pinned, 0, 4))
     pinned.release()
     for _ in range(2):
-        with pytest.raises(TlangError, match='pinned buffer after release'): kernel.dispatch()
+        with pytest.raises(TlangError, match="'Out', which was released"): kernel.dispatch()
 
 
 def test_a_failed_bind_does_not_leave_its_textures_to_others(gl_ctx, shader, out):
@@ -160,7 +161,7 @@ def test_a_failed_bind_does_not_leave_its_textures_to_others(gl_ctx, shader, out
     textures = texture(gl_ctx, 9), texture(gl_ctx, 9)
     many.bind(many=textures, Out=out)
     textures[1].release()
-    with pytest.raises(AttributeError): many.dispatch()
+    with pytest.raises(TlangError, match='was released'): many.dispatch()
     one.dispatch()
     assert value(out) == pytest.approx(3.0)
 
@@ -183,9 +184,9 @@ def test_indirect_dispatch_from_a_pinned_buffer(gl_ctx, shader, out):
 
 def test_bound_tells_what_is_bound(gl_ctx, shader, out):
     kernel, tex = shader.kernels['cs_tex'], texture(gl_ctx, 3)
-    kernel.bind(tex=tex, Out=(out, 4, 8))
+    kernel.bind(tex=tex, Out=(out, 0, 8))
     held = kernel.bound.buffers['Out']
-    assert (held.buffer, held.offset, held.size) == (out, 4, 8)
+    assert (held.buffer, held.offset, held.size) == (out, 0, 8)
     assert kernel.bound.textures == {'tex': tex}
 
     kernel = shader.kernels['cs_pair']

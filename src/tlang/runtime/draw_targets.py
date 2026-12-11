@@ -59,7 +59,10 @@ def forget_target(texture: Any) -> None:
 
 def _framebuffer(to: Any) -> mgl.Framebuffer:
     if isinstance(to, mgl.Framebuffer): return to
-    if to is screen: return mgl.get_context().screen
+    if to is screen:
+        if (window := mgl.get_context().screen) is None:
+            raise TlangError("there's no window, so no screen to draw to")
+        return window
     targets = targets_of(to)
     if targets not in _framebuffers: _framebuffers[targets] = _make(targets)
     return _framebuffers[targets]

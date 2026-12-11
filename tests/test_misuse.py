@@ -6,7 +6,8 @@
 import numpy as np
 import pytest
 
-from tlang import Buffer, Graph, Texture, invalidate_bindings
+import tlang
+from tlang import Buffer, Double, Graph, Texture, invalidate_bindings
 from tlang.errors import TlangBindingError, TlangError
 
 pytestmark = pytest.mark.gl
@@ -185,3 +186,38 @@ def test_wrong_indirect_counts(k, counts, offset, says):
     g = Graph()
     g.dispatch_indirect(k.copy, counts, offset, **given)
     with pytest.raises(TlangBindingError, match=says): g.launch()
+
+
+# what would be ignored
+
+def test_a_size_has_no_name(k):
+    with pytest.raises(TlangError, match=r"given 'x'.*A size has no name"): k.copy.dispatch(x=8)
+
+
+@pytest.mark.parametrize('wrong', [
+    lambda g, k: g.dispatch('copy', 1), lambda g, k: g.dispatch_for('copy', 1),
+    lambda g, k: g.rasterize(k.copy, 3, to=tlang.screen), lambda g, k: g.swap(uints(1)),
+    lambda g, k: g.call(3), lambda g, k: g.call(print, reads=uints(1)),
+])
+def test_a_graph_says_what_it_takes(k, wrong):
+    with pytest.raises(TlangError, match='a graph|reads= and writes='): wrong(Graph(), k)
+
+
+def test_there_may_be_no_screen(gl_ctx):
+    if gl_ctx.screen is not None: pytest.skip('there is a window')
+    from tlang.runtime.draw_targets import _framebuffer
+    with pytest.raises(TlangError, match='no window'): _framebuffer(tlang.screen)
+
+
+def test_pixels_of_another_type(gl_ctx):
+    with pytest.raises(TlangError, match="can't take pixels of int32"):
+        Texture((2, 2), 'r32f').upload(np.zeros((2, 2), np.int32))
+
+
+def test_a_doubles_or_a_levels_format_is_checked(gl_ctx, make_shader_dir, build_manager):
+    source = 'uniform writeonly image2D _out;\n[compute]\nvoid k() { _out[ivec2(0)] = vec4(1.0); }\n'
+    kernel = build_manager(make_shader_dir({'main.tlang': source})).main.k
+    for wrong in Double(lambda: Texture((4, 4), 'r32ui')), Texture((4, 4), 'r32ui').level(0):
+        with pytest.raises(TlangError): kernel.bind(_out=wrong)
+    kernel.dispatch(_out=Double(lambda: Texture((4, 4), 'r32f')))
+    kernel.dispatch(_out=Texture((4, 4), 'r32f').level(0))

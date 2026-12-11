@@ -131,6 +131,9 @@ def fits_declared(decl: Declaration, value: Any) -> bool:
     """`fits()`, or for a sampler array, whether `value` has a texture for each element."""
     kind, glsl = decl
     if isinstance(value, TlangTexture): return kind in _TEXTURE_KINDS and _takes(kind, glsl, value)
+    if kind in (IMAGE, TARGET) and value and isinstance(value, (tuple, Double)):
+        parts = value if isinstance(value, Double) else value[:1]
+        return all(fits_declared(decl, part) for part in parts)
     if kind != SAMPLER or not glsl.endswith(']'): return fits(kind, value)
     if not isinstance(value, (tuple, list)): return False
     length = int(glsl[glsl.index('[') + 1:-1])

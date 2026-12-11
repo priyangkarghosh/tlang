@@ -146,6 +146,10 @@ class Texture:
         if (given := memoryview(pixels).nbytes) != takes:
             of = f' of {pixels.dtype}' if isinstance(pixels, np.ndarray) else ''
             raise TlangError(f'{w}x{h} pixels of {self} are {takes} bytes, not {given}{of}')
+        kind = FORMATS[self._format].dtype.lstrip('n')
+        if isinstance(pixels, np.ndarray) and pixels.dtype.kind in 'iuf' and kind[1] != '1' \
+                and pixels.dtype.kind != kind[0]:
+            raise TlangError(f"{self} can't take pixels of {pixels.dtype}")
 
         if is_3d: area = None
         else: area = (x, y, layer, w, h, 1) if self._layers else (x, y, w, h)
