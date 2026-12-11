@@ -194,11 +194,11 @@ demo:1: [extern] bool FLAG: 'maybe' is not a valid bool default (use true/false)
 
 ## `[extern(precompile=[...])]` errors
 
-**Unknown argument** — the only argument `[extern]` takes is `precompile` (positional or
-keyword; a bare unrecognised word or an unrecognised `key=...` are the same error):
+**Unknown argument** — the only argument `[extern]` takes is `precompile=[...]`
+(a bare unrecognised word or an unrecognised `key=...` are the same error):
 ```
-demo:1: [extern]: unknown argument 'bogus' (expected: precompile)
-demo:1: [extern]: unknown argument 'oops' (expected: precompile)
+demo:1: [extern]: unknown argument 'bogus' (expected: precompile=[...])
+demo:1: [extern]: unknown argument 'oops' (expected: precompile=[...])
 ```
 
 **`precompile=[...]` combined with `= default`** — `precompile=[...]` already supplies every

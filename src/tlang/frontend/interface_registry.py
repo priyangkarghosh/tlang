@@ -302,6 +302,11 @@ def parse_struct_at(
     end_offset = tail.end()
 
     body = mask[open_brace + 1:close_brace]
+    if directive := re.search(r'#\s*\w+', body):
+        raise TlangSyntaxError(f"struct '{name}': '{directive.group()}' can't be inside it", loc)
+    if last := body.rpartition(';')[2].strip():
+        raise TlangSyntaxError(f"struct '{name}': expected ';' after '{last}'", loc)
+
     members: list[InterfaceMember] = []
     for start, end in _split_top_level(body):
         stmt = body[start:end]
@@ -355,9 +360,10 @@ def parse_declarator_at(
             loc,
         )
 
-    members = _parse_member_statement(
-        stmt, start_offset, src, module, '<buffer declarator>', kind, allow_default=allow_default,
-    )
+    try: members = _parse_member_statement(stmt, start_offset, src, module, '', kind, allow_default=allow_default)
+    except TlangSyntaxError:
+        expected = "'Type name[];'" if kind is InterfaceKind.BUFFER else "'Type NAME;' or 'Type NAME = default;'"
+        raise TlangSyntaxError(f"{label}: expected {expected}, not '{' '.join(stmt.split())}'", loc) from None
     if len(members) != 1:
         found = ', '.join(f'{m.type_name} {m.name}{m.array}' for m in members)
         if kind is InterfaceKind.BUFFER:
@@ -450,7 +456,8 @@ def _emit_varyings(decl: InterfaceDecl, direction: str, base_location: int, arra
     lines = []
     loc = base_location
     for m in decl.members:
-        if arrayed and m.array:
+        per_vertex = arrayed and 'patch' not in m.qualifiers
+        if per_vertex and m.array:
             raise TlangAttributeError(
                 f"interface '{decl.name}' member '{m.type_name} {m.name}{m.array}' already "
                 f"declares an array; a per-vertex arrayed interface can't add another array "
@@ -469,7 +476,7 @@ def _emit_varyings(decl: InterfaceDecl, direction: str, base_location: int, arra
             prefix = f'layout(location = {loc}) '
             loc += span
         quals = ''.join(f'{q} ' for q in m.qualifiers)
-        suffix = '[]' if arrayed else ''
+        suffix = '[]' if per_vertex else ''
         lines.append(f'{prefix}{quals}{direction} {m.type_name} {m.name}{m.array}{suffix};')
     return lines
 

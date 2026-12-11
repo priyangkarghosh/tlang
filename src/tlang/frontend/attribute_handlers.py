@@ -245,13 +245,13 @@ class AttributeHandlers:
         """The flags of `[extern(...)]`, whose list no `Param` type can hold."""
         if ctx.attr.args:
             raise TlangAttributeError(
-                f"[extern]: unknown argument '{ctx.attr.args[0]}' (expected: precompile)", ctx.attr.location,
+                f"[extern]: unknown argument '{ctx.attr.args[0]}' (expected: precompile=[...])", ctx.attr.location,
             )
         precompile_raw = None
         for key, val in ctx.attr.kwargs.items():
             if key != 'precompile':
                 raise TlangAttributeError(
-                    f"[extern]: unknown argument '{key}' (expected: precompile)", ctx.attr.location,
+                    f"[extern]: unknown argument '{key}' (expected: precompile=[...])", ctx.attr.location,
                 )
             precompile_raw = val
         return precompile_raw
@@ -270,7 +270,7 @@ class AttributeHandlers:
             )
         if member.type_name not in EXTERN_TYPES and (member.default or precompile_raw is not None):
             raise TlangAttributeError(
-                f"[extern]: '{name}' has struct type '{member.type_name}', which takes no '= default' "
+                f"[extern]: '{name}' is a '{member.type_name}', which takes no '= default' "
                 f"and no precompile=[...] (only {', '.join(sorted(EXTERN_TYPES))} do)",
                 loc,
             )

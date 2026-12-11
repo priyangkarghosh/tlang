@@ -16,6 +16,7 @@ from tlang.frontend.interface_registry import (
     emit_glsl,
     is_arrayed,
     location_span,
+    parse_declarator_at,
     parse_struct_at,
 )
 from tlang.shader_stages import ShaderStage
@@ -150,6 +151,25 @@ def test_malformed_declarator_raises_located_error():
     with pytest.raises(TlangSyntaxError) as exc:
         parse_struct_at(src, 0, 'demo', InterfaceKind.VARYINGS)
     assert exc.value.location.module == 'demo'
+
+
+@pytest.mark.parametrize('body, message', [
+    ('vec3 a; vec2 b', "expected ';' after 'vec2 b'"),
+    ('vec3 a', "expected ';' after 'vec3 a'"),
+    ('\n#if X\nvec3 a;\n#endif\n', "'#if' can't be inside it"),
+])
+def test_a_struct_holds_members_and_nothing_else(body, message):
+    with pytest.raises(TlangSyntaxError, match=message):
+        parse_struct_at(f'struct S {{ {body} }};', 0, 'demo', InterfaceKind.VARYINGS)
+
+
+@pytest.mark.parametrize('kind, declared', [
+    (InterfaceKind.BUFFER, "const float x[];"), (InterfaceKind.BUFFER, "float;"),
+    (InterfaceKind.BUFFER, "layout(std430) float x[];"), (InterfaceKind.EXTERN, "K = 1;"),
+])
+def test_a_wrong_declarator_is_told_what_to_write(kind, declared):
+    with pytest.raises(TlangSyntaxError, match=rf"^demo:1: \[{kind.value}\]: expected 'Type \w+.*, not '"):
+        parse_declarator_at(declared, 0, 'demo', kind, allow_default=kind is InterfaceKind.EXTERN)
 
 
 def test_empty_struct_body_raises():
@@ -302,6 +322,12 @@ def test_emit_varyings_arrayed_appends_array_suffix_without_changing_span():
     lines = emit_glsl(decl, direction='in', arrayed=True)
     assert lines[0] == 'layout(location = 0) in vec3 color[];'
     assert lines[1] == 'layout(location = 1) in mat4 m[];'  # span of 4, unaffected by arraying
+
+
+def test_a_patch_member_is_not_per_vertex():
+    member = InterfaceMember('vec3', 'edge', array='[2]', qualifiers=('patch',))
+    decl = InterfaceDecl(name='V', kind=InterfaceKind.VARYINGS, module='demo', line=1, members=(member,))
+    assert emit_glsl(decl, direction='out', arrayed=True) == ['layout(location = 0) patch out vec3 edge[2];']
 
 
 def test_emit_varyings_arrayed_member_that_already_has_array_raises():
