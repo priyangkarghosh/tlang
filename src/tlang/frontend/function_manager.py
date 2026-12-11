@@ -16,7 +16,6 @@ from tlang.frontend.interface_registry import ExternConst, InterfaceTable
 from tlang.shader_stages import ShaderStage
 from tlang.shader_utils import mask_comments_and_strings, mask_directives
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import NamedTuple
 import regex as re
 
@@ -179,9 +178,6 @@ class FunctionDef:
         default_factory=list
     )
     config: list[str] = field(
-        default_factory=list
-    )
-    helpers: list[str] = field(
         default_factory=list
     )
 

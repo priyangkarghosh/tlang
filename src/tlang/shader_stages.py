@@ -25,14 +25,7 @@ class ShaderStage(str, Enum):
             raise ValueError(
                 f"Unknown shader stage '{token}'. Expected one of: {valid}"
             ) from exc
-    
-    @classmethod
-    def gather_stages(cls, kwargs: dict) -> dict['ShaderStage', str | None]:
-        stages: dict[ShaderStage, str | None] = {}
-        for token, stage in _SHADER_STAGE_ALIASES.items():
-            if (name := kwargs.get(token)) is not None:
-                stages[stage] = name
-        return stages
+
 
 _SHADER_STAGE_ALIASES: dict[str, ShaderStage] = {
     # vertex

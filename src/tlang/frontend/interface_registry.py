@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 import difflib
 import math
 import regex as re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 

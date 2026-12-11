@@ -58,7 +58,7 @@ class DependencyManager:
 
     def build(self, name: str) -> str:
         """One module's rendered text: its [include] closure, then its own module text."""
-        return self._build(name)
+        return '\n'.join(self._render_module(dep) for dep in self.resolve_dependencies(name))
 
     def resolve_dependencies(self, name: str) -> list[str]:
         """Return `name`'s full transitive dependency list (name included) in topological order.
@@ -133,9 +133,6 @@ class DependencyManager:
                 f"Undefined template constant in '{module}': {e.message}",
                 SourceLocation(module, line or _source_line(text, _template_line(e))),
             ) from e
-
-    def _build(self, name: str) -> str:
-        return '\n'.join(self._render_module(dep) for dep in self.resolve_dependencies(name))
 
     def _render_module(self, name: str) -> str:
         text = self.modules[name]
