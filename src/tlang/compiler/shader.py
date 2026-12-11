@@ -40,8 +40,8 @@ _MODERNGL_STAGE = {
     'tess_control': ShaderStage.TESC, 'tess_evaluation': ShaderStage.TESE,
 }
 
-
-_UNIFORM = re.compile(r'\buniform\b[^;{}]*=[^;{}]*;')
+# not in a comment
+_UNIFORM = re.compile(r'(?<!//[^\n]*)\buniform\b[^;{}]*=[^;{}]*;')
 
 
 def _uniform_defaults(src: str) -> set[str]:
@@ -188,5 +188,5 @@ class Shader:
         of = '' if plan.is_kernel else f" of program '{plan.name}'"
         return TlangCompileError(
             f"Failed to compile {failed.value} shader '{entry}'{of}: {error}", location,
-            stage=str(failed), entry_point=entry, source=plan.sources[failed],
+            stage=failed.value, entry_point=entry, source=plan.sources[failed],
         )

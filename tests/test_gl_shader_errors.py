@@ -53,7 +53,7 @@ def test_compile_error_raises_with_stage_and_entry_point(gl_ctx, make_shader_dir
 
     err = exc_info.value
     assert err.entry_point == 'cs_bad'
-    assert 'comp' in str(err.stage).lower()
+    assert err.stage == 'compute'
     assert err.source is not None
 
 
@@ -110,7 +110,7 @@ void fs() { gl_FragDepth = broken_ident; }
     with pytest.raises(TlangCompileError, match="demo:5: Failed to compile fragment shader 'fs' of program 'p'") as exc_info:
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
     err = exc_info.value
-    assert err.entry_point == 'fs' and 'FRAG' in err.stage
+    assert err.entry_point == 'fs' and err.stage == 'fragment'
     assert 'broken_ident' in err.source
 
 

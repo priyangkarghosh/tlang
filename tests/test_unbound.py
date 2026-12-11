@@ -86,6 +86,8 @@ def test_a_graph_needs_every_uniform_too(shaders, out, gl_ctx):
     ('uniform vec2 a = vec2(0.0), b = vec2(1.0);', {'a', 'b'}),
     ('uniform Block { float a; }; float c = 1.0;', set()),
     ('uniform layout(rgba8) image2D a; int b = 1;', set()),
+    ('// uniform float a = 1.0;\nuniform float a;', set()),
+    ('uniform float a = 1.0; // uniform noise\nint b = 1;', {'a'}),
 ])
 def test_a_default_is_found(src, names):
     assert _uniform_defaults(src) == names

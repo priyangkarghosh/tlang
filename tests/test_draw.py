@@ -36,9 +36,14 @@ void listed() { colour = vec4(items[0]); }
 [fragment] [glsl(out vec4 colour;)]
 void sampled() { colour = _tex[ivec2(0)]; }
 
+[fragment] [glsl(out vec4 colour;)]
+void adds() { colour = _tex[ivec2(0)]; _tex[ivec2(0)] = colour + 1.0; }
+
+[program('reads_and_writes', vertex='corner', fragment='adds', shape='triangle_strip')]
 [program('plain', vertex='corner', fragment='flat_', shape='triangle_strip')]
 [program('added', vertex='corner', fragment='flat_', shape='triangle_strip', blend='add')]
 [program('nearest', vertex='corner', fragment='flat_', shape='triangle_strip', depth='less')]
+[program('farthest', vertex='corner', fragment='flat_', shape='triangle_strip', depth='greater')]
 [program('from_list', vertex='corner', fragment='listed', shape='triangle_strip')]
 [program('from_tex', vertex='corner', fragment='sampled', shape='triangle_strip')]
 
@@ -185,6 +190,19 @@ def test_the_depth_test(k):
     assert (pixels(t) == 3).all()
 
 
+def test_a_greater_depth_test_clears_to_the_least(k):
+    t, depth = light(), Texture((8, 8), 'depth')
+    k.farthest.rasterize(4, to=[t, depth], clear=True, _depth=0.0)
+    assert (pixels(t) == 1).all()
+
+
+def test_a_draw_that_failed_puts_the_framebuffer_back(gl_ctx, k):
+    other = gl_ctx.framebuffer([gl_ctx.texture((4, 4), 4)])
+    other.use()
+    with pytest.raises(Exception): k.plain.rasterize(4, to=light(), clear='red')
+    assert gl_ctx.fbo is other
+
+
 def test_an_array_is_drawn_to(k):
     t = light(layers=2)
     k.plain.rasterize(4, to=t)
@@ -234,6 +252,16 @@ def test_a_double_drawn_to_in_a_graph(k):
     for _ in range(3):
         g.launch()
         assert (pixels(d.last) == 9).all()
+
+
+def test_a_double_the_graph_doesnt_swap_stays_as_it_is(k):
+    swapped, still, g = Double(light), Double(light), Graph()
+    g.swap(swapped)
+    g.dispatch_for(k.store, 8, 8, _tex=swapped.now, _colour=(1, 1, 1, 1))
+    g.rasterize(k.reads_and_writes, 4, to=light(), _tex=still)
+    for _ in range(3):
+        g.launch()
+        assert (pixels(still.now)[0, 0, 0] == 1).all() and not pixels(still.last).any()
 
 
 def test_a_released_target_is_forgotten(gl_ctx, k):

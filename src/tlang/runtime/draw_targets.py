@@ -89,14 +89,15 @@ def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None) 
     """Sets what is drawn to and how, then puts things back."""
     ctx, framebuffer = mgl.get_context(), _framebuffer(to)
     before = ctx.fbo
-    framebuffer.use()
-    framebuffer.scissor = None
-    if clear is not False: framebuffer.clear(*(() if clear is True else clear))
-    if area is not None: framebuffer.scissor = area
-
     blend, depth = _BLENDS.get(state.blend), _DEPTHS.get(state.depth)
     srgb = any(getattr(t, 'format', '').startswith('srgb') for t in targets_of(to))
     try:
+        framebuffer.use()
+        framebuffer.scissor = None
+        if clear is not False:
+            farthest = 0.0 if state.depth.startswith('greater') else 1.0
+            framebuffer.clear(color=() if clear is True else clear, depth=farthest)
+        if area is not None: framebuffer.scissor = area
         if blend:
             ctx.enable(mgl.BLEND)
             ctx.blend_func = blend

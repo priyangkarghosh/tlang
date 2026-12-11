@@ -59,11 +59,11 @@ class Pipeline(Artifact):
         vao = self._prepared(bindings)
         with drawing(to, self._state, clear, area):
             # moderngl draws with index counts
+            gl_raw.clear_stale_errors('draw')
             GL.glUseProgram(self.glo)
             GL.glBindVertexArray(vao.glo)
             GL.glBindBuffer(GL.GL_DRAW_INDIRECT_BUFFER, buffer.glo)
-            gl_raw.call(GL.glDrawArraysIndirect, SHAPES[self._state.shape],
-                        ctypes.c_void_p(offset))
+            GL.glDrawArraysIndirect(SHAPES[self._state.shape], ctypes.c_void_p(offset))
 
     def _prepared(self, bindings: dict[str, Any]) -> VertexArray:
         self._prepare(bindings)

@@ -16,7 +16,8 @@ import numpy as np
 from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
-from tlang.runtime.artifact import IMAGE_DEFAULTS, Artifact, uniform_writes, values_equal
+from tlang.runtime import gl_raw
+from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
@@ -62,7 +63,7 @@ def _swapped_in(value: Any, swapped: Mapping[int, Any]) -> Any:
     # what is in the place of `value`, or of what is in it
     if isinstance(value, Double):
         value = copy(value)
-        value.swap()
+        value.now, value.last = (_swapped_in(part, swapped) for part in value)
     if isinstance(value, (tuple, list)):
         parts = [_swapped_in(part, swapped) for part in value]
         return parts if isinstance(value, list) else tuple(parts)
@@ -155,8 +156,7 @@ class Graph:
 
     def _add(self, kernel: Kernel, bindings: dict[str, Any], **size: Any) -> None:
         # else ignored, as a binding the kernel doesn't use
-        options = KERNEL_OPTIONS & bindings.keys()
-        if options := options - kernel.resource_declarations.keys():
+        if options := KERNEL_OPTIONS & bindings.keys() - kernel.resource_declarations.keys():
             raise TlangError(
                 f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='")
         self._add_shaded(Dispatch(kernel.name, artifact=kernel, bindings=bindings, **size))
@@ -284,6 +284,7 @@ class Graph:
 
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
+        gl_raw.clear_stale_errors('graph')
         forget_views()
         for p in self._passes:
             if isinstance(p, Shaded):
@@ -387,6 +388,8 @@ class Graph:
         values, cached = dict(last), dict(last)  # per uniform: in the program, in the kernel's cache
         plan: list[tuple[Pass, list[Op]]] = []
 
+        def take(value: Any) -> Any: return swapped.get(id(value), value)
+
         def put(slot: Any, value: Any, fn: str, *args: Any) -> None:
             if bound.get(slot) == value: return
             bound[slot] = value
@@ -421,7 +424,6 @@ class Graph:
                     continue
 
                 k = p.kernel
-                take = lambda value: swapped.get(id(value), value)
                 units = {u: take(t).glo for u, t in p.textures.items()}
                 known = {u: bound.get(('texture', u)) for u in range(max(units, default=-1) + 1)}
                 for run in texture_runs(known | units, [u for u in units if known[u] != units[u]]):
@@ -516,10 +518,10 @@ class Graph:
             self._writes = uniform_writes[0]
         for name, value in values.items():
             if _is_set(self._values.get(name), value): continue
-            self._values[name] = value
             for k, uniform in self._uniforms[name]:
+                uniform.value = value  # first, as it raises on a value that doesn't fit
                 k._uniform_cache[name] = value
-                uniform.value = value
+            self._values[name] = value
 
         self._take_turns()
         return int(self._turned)

@@ -439,6 +439,23 @@ def test_a_launch_that_was_refused_is_refused_again(gl_ctx, k, buf):
     assert held(b)[0] == 9
 
 
+def test_a_launch_value_that_doesnt_fit_is_refused_again(gl_ctx, k, buf):
+    a, b, g = buf(1), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b)
+    g.launch(amount=1)
+    for _ in range(2):
+        with pytest.raises(Exception): g.launch(amount=(1, 2))
+    g.launch(amount=1)
+    assert held(b) == [4] * N
+
+
+def test_a_graph_is_built_though_an_error_is_pending(gl_ctx, k, buf, tex):
+    g = Graph(gl_ctx)
+    g.dispatch_for(k.store, 8, 8, _out=tex(), amount=1)
+    gl_ctx.enable_direct(0x1234)
+    g.launch()
+
+
 def test_launch_refuses_an_empty_graph(gl_ctx):
     with pytest.raises(TlangError): Graph(gl_ctx).launch()
 
