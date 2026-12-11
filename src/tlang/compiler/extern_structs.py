@@ -13,6 +13,7 @@ from typing import Any
 
 import regex as re
 
+from tlang.compiler.dead_code import _function_spans
 from tlang.compiler.glsl_scan import mask, match_brace, split_top_level
 from tlang.frontend.interface_registry import EXTERN_TYPES, check_extern_value, extern_literal
 
@@ -75,8 +76,15 @@ def struct_literal(type_name: str, value: Any, structs: Mapping[str, StructDef],
 
 
 _CONST_PATTERN = re.compile(r'\bconst\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\(')
+_BEFORE_NAME = re.compile(r'(?:([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+|,\s*)$')  # a type, or a declarator's comma
+_STATEMENTS = frozenset({'return', 'case', 'else'})
 _STEP_PATTERN = re.compile(r'\s*\.\s*([A-Za-z_]\w*)')
-_SIMPLE_LITERAL = re.compile(r'^(?:true|false|\d+u?|\d+\.\d*(?:e[+-]?\d+)?|\d+e[+-]?\d+)$')
+_LITERALS = {
+    'bool': re.compile(r'(?:true|false)$'),
+    'int': re.compile(r'-?\d+$'),
+    'uint': re.compile(r'\d+u$'),
+    'float': re.compile(r'-?(?:\d+\.\d*(?:e[+-]?\d+)?|\d+e[+-]?\d+)$'),
+}
 
 
 def _constructor_leaves(text: str, start: int, struct: StructDef, structs: Mapping[str, StructDef],
@@ -108,9 +116,29 @@ def _constructor_leaves(text: str, start: int, struct: StructDef, structs: Mappi
             if inner is None: return None
             leaves.update(inner)
         else:
-            if not _SIMPLE_LITERAL.match(arg.lstrip('-')): return None
+            # only its member's own type: `S(1)` makes a float member 1.0, which `1` isn't
+            if not (literal := _LITERALS.get(member_type)) or not literal.match(arg): return None
             leaves[path] = arg if not arg.startswith('-') else f'({arg})'
     return leaves
+
+
+def _shadowed_spans(masked: str, names: Mapping[str, int]) -> dict[str, list[tuple[int, int]]]:
+    """Per name, the functions with a parameter or a local of that name. `names` gives where
+    each constant is declared."""
+    words = '|'.join(map(re.escape, names))
+    found = []
+    for m in re.finditer(rf'(?<![\w.])({words})\s*(?:\[[^\]]*\]\s*)*([=;,)])', masked):
+        before = _BEFORE_NAME.search(masked, max(0, m.start() - 80), m.start())
+        if before is None or m.start() == names[m.group(1)]: continue
+        if before.group(1) not in _STATEMENTS if before.group(1) else m.group(2) in '=;':
+            found.append((m.group(1), m.start()))
+    if not found: return {}
+
+    functions = _function_spans(masked) or [('', 0, len(masked), 0, len(masked))]
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for name, at in found:
+        spans.setdefault(name, []).extend((start, end) for _, start, end, *_ in functions if start <= at < end)
+    return spans
 
 
 def inline_extern_structs(src: str) -> str:
@@ -122,16 +150,20 @@ def inline_extern_structs(src: str) -> str:
     if not structs: return src
 
     leaves: dict[str, dict[tuple[str, ...], str]] = {}
+    declared: dict[str, int] = {}
     for m in _CONST_PATTERN.finditer(masked):
         type_name, name, ctor = m.groups()
         if type_name != ctor or type_name not in structs: continue
+        if masked.count('{', 0, m.start()) != masked.count('}', 0, m.start()): continue  # a local
         found = _constructor_leaves(masked, m.end() - 1, structs[type_name], structs, ())
-        if found is not None: leaves[name] = found
+        if found is not None: leaves[name], declared[name] = found, m.start(2)
     if not leaves: return src
 
+    shadowed = _shadowed_spans(masked, declared)
     access = re.compile(rf'(?<![\w.])({"|".join(map(re.escape, leaves))})\b((?:\s*\.\s*[A-Za-z_]\w*)+)')
     edits = []
     for m in access.finditer(masked):
+        if any(a <= m.start() < b for a, b in shadowed.get(m.group(1), ())): continue
         steps = list(_STEP_PATTERN.finditer(masked, m.start(2), m.end(2)))
         path = tuple(step.group(1) for step in steps)
         table = leaves[m.group(1)]

@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A parameter or a local named like a struct constant is no longer read as that constant, and a local `const S
+  s = S(...);` no longer replaces the members of every other `s`.
 - Integer images (`uimage*`, `iimage*`) now get their own image unit. moderngl's `Uniform.value`
   setter doesn't handle their GL types and left them at unit 0, so a kernel writing an integer image
   alongside any other image wrote neither, with no GL error. tlang now sets their units with
