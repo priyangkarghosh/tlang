@@ -88,7 +88,7 @@ void cs() { }
 def test_downstream_glsl_compiles_and_honours_the_pinned_image_unit(build_manager, make_shader_dir):
     d = make_shader_dir({'lcomp.tlang': DOWNSTREAM_SRC})
     sm = build_manager(d)
-    kernel = sm.get_shader('lcomp').get_kernel('build_cascade')
+    kernel = sm['lcomp'].kernels['build_cascade']
     assert kernel.image_units == {'_mainTex': 0}
     assert kernel.texture_units == {'_mergeTex': 0}
     assert kernel.mglo['_mainTex'].value == 0
@@ -114,16 +114,16 @@ def test_unpinned_image_is_allocated_around_the_pin_and_both_receive_writes(gl_c
     """An explicit `binding = 0` keeps image unit 0; tlang gives the unpinned image a different
     unit, so a real imageStore lands in the right texture for both."""
     d = make_shader_dir({'copy.tlang': PINNED_AND_FREE_SRC})
-    kernel = build_manager(d).get_shader('copy').get_kernel('cs_copy')
+    kernel = build_manager(d)['copy'].kernels['cs_copy']
     assert kernel.image_units['pinned'] == 0
     assert kernel.image_units['free'] not in (0, None)
 
     src = gl_ctx.texture((1, 1), 4, data=bytes([10, 20, 30, 40]))
     pinned = gl_ctx.texture((1, 1), 4)
     free = gl_ctx.texture((1, 1), 4)
-    kernel.bind_texture('src', src)
-    kernel.bind_image('pinned', pinned, read=False, write=True)
-    kernel.bind_image('free', free, read=False, write=True)
+    kernel.bind(src=src)
+    kernel.bind(pinned=(pinned, False, True))
+    kernel.bind(free=(free, False, True))
     kernel.dispatch(1, 1, 1)
 
     assert list(pinned.read()) == [10, 20, 30, 40]

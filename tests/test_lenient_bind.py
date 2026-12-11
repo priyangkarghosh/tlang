@@ -1,11 +1,8 @@
 # -------------------------------------------------------------
 # @file          test_lenient_bind.py
-# @description   `bind(**superset)` on Kernel and Pipeline takes more than SSBOs: every texture,
-#                image, atomic counter and uniform the artifact uses is routed to its strict
-#                method by name, and every name it does not use (a sibling kernel's texture, a
-#                uniform the compiler optimized out) is ignored -- one dict serves every
-#                artifact. The strict methods stay strict, and a required texture/image never
-#                bound is still an error at dispatch/render.
+# @description   `bind()` takes every kind of resource. Names that only other shaders use are
+#                ignored, so that one dict serves them all, and one that no shader mentions is
+#                an error.
 # -------------------------------------------------------------
 
 import struct
@@ -34,8 +31,8 @@ void cs_store() { imageStore(dst, ivec2(0, 0), vec4(gain, 0.0, 0.0, 1.0)); }
 
 @pytest.fixture
 def kernels(build_manager, make_shader_dir):
-    shader = build_manager(make_shader_dir({'k.tlang': SRC})).get_shader('k')
-    return shader.get_kernel('cs_sample'), shader.get_kernel('cs_store')
+    shader = build_manager(make_shader_dir({'k.tlang': SRC}))['k']
+    return shader.kernels['cs_sample'], shader.kernels['cs_store']
 
 
 def test_one_superset_dict_serves_two_kernels(gl_ctx, kernels):
@@ -44,7 +41,7 @@ def test_one_superset_dict_serves_two_kernels(gl_ctx, kernels):
     dst = gl_ctx.texture((1, 1), 4)
     out = gl_ctx.buffer(reserve=4)
     everything = dict(Out=out, src=src, dst=(dst, False, True, 0, 0), gain=0.5,
-                      unusedHere=3.0, NotDeclaredAnywhere=object())
+                      unusedHere=3.0)
 
     sample.bind(**everything)   # dst is not this kernel's; unusedHere was optimized out
     sample.dispatch(1)
@@ -65,16 +62,6 @@ def test_uniform_values_are_set_through_bind(gl_ctx, kernels):
     out.release()
 
 
-def test_strict_methods_still_raise_on_names_the_artifact_does_not_use(kernels):
-    sample, store = kernels
-    with pytest.raises(TlangBindingError):
-        sample.set_uniforms(unusedHere=1.0)     # optimized out of cs_sample
-    with pytest.raises(TlangBindingError):
-        store.bind_textures(src=None)           # cs_store never samples `src`
-    with pytest.raises(TlangBindingError):
-        sample.bind_images(dst=None)
-
-
 def test_a_required_texture_left_out_still_raises_at_dispatch(gl_ctx, kernels):
     sample, _store = kernels
     out = gl_ctx.buffer(reserve=4)
@@ -84,10 +71,13 @@ def test_a_required_texture_left_out_still_raises_at_dispatch(gl_ctx, kernels):
     out.release()
 
 
-def test_a_required_buffer_left_out_still_raises_at_bind(kernels):
+def test_a_name_that_no_shader_mentions_is_an_error(kernels):
     sample, _store = kernels
-    with pytest.raises(TlangBindingError, match='Out'):
-        sample.bind(gain=1.0)
+    sample.bind(dst=None, unusedHere=1.0)  # another kernel's, and one compiled out
+    with pytest.raises(TlangBindingError, match="'gian'.*Did you mean 'gain'"):
+        sample.bind(gian=1.0)
+    with pytest.raises(TlangBindingError, match='gian'):
+        sample.dispatch(gian=1.0)
 
 
 RASTER_SRC = '''\
@@ -111,18 +101,15 @@ void fs_main() { fragColor = texture(tex, vec2(0.5)) * scale; }
 
 
 def test_pipeline_bind_routes_textures_and_uniforms(gl_ctx, build_manager, make_shader_dir):
-    pipeline = build_manager(make_shader_dir({'draw.tlang': RASTER_SRC})).get_shader('draw').get_pipeline('draw')
+    pipeline = build_manager(make_shader_dir({'draw.tlang': RASTER_SRC}))['draw'].pipelines['draw']
     vbo = gl_ctx.buffer(struct.pack('8f', -1, -1, 1, -1, -1, 1, 1, 1))
     vao = gl_ctx.vertex_array(pipeline.mglo, [(vbo, '2f', 'vert')])
     tex = gl_ctx.texture((1, 1), 4, data=bytes([100, 50, 200, 255]))
     fbo = gl_ctx.framebuffer(color_attachments=[gl_ctx.texture((1, 1), 4)])
     fbo.use()
 
-    pipeline.bind(tex=tex, scale=0.5, neverRead=1.0, SomeOtherKernelsBuffer=object())
+    pipeline.bind(tex=tex, scale=0.5, neverRead=1.0)
     pipeline.render(vao, moderngl.TRIANGLE_STRIP)
     assert list(fbo.color_attachments[0].read()) == pytest.approx([50, 25, 100, 128], abs=1)
-
-    with pytest.raises(TlangBindingError):
-        pipeline.set_uniform('neverRead', 1.0)
 
     for r in (vbo, vao, tex, fbo): r.release()

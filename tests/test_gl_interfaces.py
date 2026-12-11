@@ -45,14 +45,14 @@ def test_varyings_and_uses_link_a_real_program_with_matching_locations(gl_ctx, m
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True, keep_sources=True)
-    sh = sm.get_shader('demo')
-    assert sh.get_program('default') is not None
+    sh = sm['demo']
+    assert sh.pipelines['default'].mglo is not None
 
     # both sides agree on locations by construction (member order) -- the
     # generated GLSL itself is the source of truth, since moderngl doesn't
     # reflect inter-stage varyings as program members
-    vs_source = sh.get_source('vs_main')
-    fs_source = sh.get_source('fs_main')
+    vs_source = sh.sources['vs_main']
+    fs_source = sh.sources['fs_main']
     assert 'layout(location = 0) out vec3 color;' in vs_source
     assert 'layout(location = 1) out vec2 uv;' in vs_source
     assert 'layout(location = 0) in vec3 color;' in fs_source
@@ -102,8 +102,8 @@ def test_buffer_and_uniforms_dispatch_a_real_compute_kernel(gl_ctx, make_shader_
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-    sh = sm.get_shader('demo')
-    kernel = sh.get_kernel('cs_go')
+    sh = sm['demo']
+    kernel = sh.kernels['cs_go']
 
     assert 'Data' in kernel.bindings
     params_block = kernel.mglo['Params']
@@ -112,7 +112,7 @@ def test_buffer_and_uniforms_dispatch_a_real_compute_kernel(gl_ctx, make_shader_
     data = gl_ctx.buffer(struct.pack('f', 0.0))
     params = gl_ctx.buffer(struct.pack('f', 21.0) + b'\x00' * 12)
 
-    kernel.bind_ssbo('Data', data)
+    kernel.bind(Data=data)
     params.bind_to_uniform_block(params_block.binding)
     kernel.dispatch(1, 1, 1)
 
@@ -153,12 +153,12 @@ def test_constant_in_emitted_member_array_suffix_is_rendered(gl_ctx, make_shader
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True, constants={'N': 4}, keep_sources=True)
-    sh = sm.get_shader('demo')
+    sh = sm['demo']
 
-    vs_source = sh.get_source('vs_main')
+    vs_source = sh.sources['vs_main']
     assert '{{' not in vs_source
     assert 'items[4]' in vs_source
-    assert sh.get_program('default') is not None
+    assert sh.pipelines['default'].mglo is not None
 
 
 @pytest.mark.gl
@@ -170,7 +170,7 @@ def test_constant_in_emitted_member_array_suffix_is_rendered(gl_ctx, make_shader
 def test_a_buffer_declared_any_way_binds_by_name(gl_ctx, build_manager, make_shader_dir, declared):
     source = (f"{declared}\nlayout(std430) buffer Out {{ float result[]; }};\n"
               "[compute(1)]\nvoid k() { result[0] = a[0]; }\n")
-    kernel = build_manager(make_shader_dir({'m.tlang': source})).get_shader('m').get_kernel('k')
+    kernel = build_manager(make_shader_dir({'m.tlang': source}))['m'].kernels['k']
     held, result = gl_ctx.buffer(struct.pack('f', 7.0)), gl_ctx.buffer(reserve=4)
     kernel.bind(A=held, Out=result)
     kernel.dispatch(1)
@@ -182,7 +182,7 @@ def test_samplers_declared_together_get_their_own_units(gl_ctx, build_manager, m
     source = ("uniform highp sampler2D u_a, u_b;\nlayout(std430) buffer Out { float result[]; };\n"
               "[compute(1)]\nvoid k() {\n"
               "    result[0] = texelFetch(u_a, ivec2(0), 0).x;\n    result[1] = texelFetch(u_b, ivec2(0), 0).x;\n}\n")
-    kernel = build_manager(make_shader_dir({'m.tlang': source})).get_shader('m').get_kernel('k')
+    kernel = build_manager(make_shader_dir({'m.tlang': source}))['m'].kernels['k']
     u_a, u_b = (gl_ctx.texture((1, 1), 1, struct.pack('f', x), dtype='f4') for x in (1.0, 2.0))
     result = gl_ctx.buffer(reserve=8)
     kernel.bind(u_a=u_a, u_b=u_b, Out=result)

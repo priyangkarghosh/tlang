@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Mapping
+import difflib
+from collections.abc import Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tlang.compiler.shader import Shader
@@ -26,12 +28,18 @@ class ShaderGroup:
     Where a module and a kernel have the same name, it is the module.
     """
 
-    def __init__(self, prefix: str, shaders: Mapping[str, Shader]) -> None:
+    def __init__(
+        self, prefix: str, shaders: Mapping[str, Shader],
+        failures: Mapping[str, Sequence[Exception]] | None = None,
+    ) -> None:
+        def inside(name: str) -> bool: return not prefix or name == prefix or name.startswith(under)
+
+        under = prefix + '.' if prefix else ''
         self._prefix = prefix
-        self._modules = {name: shader for name, shader in shaders.items()
-                         if name == prefix or name.startswith(prefix + '.')}
-        self._children = {
-            name[len(prefix) + 1:].split('.')[0] for name in self._modules if name != prefix}
+        self._modules = {name: shader for name, shader in shaders.items() if inside(name)}
+        self._failures = {name: errors for name, errors in (failures or {}).items() if inside(name)}
+        self._children = {name[len(under):].split('.')[0]
+                          for name in (*self._modules, *self._failures) if name != prefix}
         self._artifacts: dict[str, Kernel | Pipeline] | None = None
         self._shared: dict[str, list[str]] = {}  # the modules of a name that several have
         self._groups: dict[str, ShaderGroup] = {}
@@ -56,21 +64,19 @@ class ShaderGroup:
 
     @default_barrier_bits.setter
     def default_barrier_bits(self, bits: int) -> None:
-        for kernel in self._all_kernels():
-            kernel.default_barrier_bits = bits
-
-    def _built(self) -> list[Shader]:
-        return [built for shader in self._modules.values()
-                for built in (shader.variants.values() or [shader])]
-
-    def _all_kernels(self) -> list[Kernel]:
-        return [kernel for shader in self._built() for kernel in shader.kernels.values()]
+        for kernel in self._all_kernels(): kernel.default_barrier_bits = bits
 
     def bind(self, **resources: Any) -> None:
         """Binds these to every kernel and pipeline. Each takes the names it uses."""
-        for shader in self._built():
-            for artifact in (*shader.kernels.values(), *shader.pipelines.values()):
-                artifact._bind(resources)
+        for artifact in self._all(): artifact._bind(resources)
+
+    def _all(self) -> Iterator[Kernel | Pipeline]:
+        # with those of each variant
+        for shader in self._modules.values():
+            for built in (shader.variants.values() or (shader,)): yield from built.artifacts.values()
+
+    def _all_kernels(self) -> Iterator[Kernel]:
+        return (a for a in self._all() if hasattr(a, 'dispatch'))
 
     def __getitem__(self, key: Any) -> ShaderGroup:
         values = key if isinstance(key, tuple) else (key,)
@@ -98,7 +104,7 @@ class ShaderGroup:
             artifacts: dict[str, Kernel | Pipeline] = {}
             owners: dict[str, str] = {}
             for module, shader in sorted(self._modules.items()):
-                for name, artifact in (*shader.kernels.items(), *shader.pipelines.items()):
+                for name, artifact in shader.artifacts.items():
                     if name in artifacts and artifacts[name] is not artifact:
                         self._shared.setdefault(name, [owners[name]]).append(module)
                     artifacts[name], owners[name] = artifact, module
@@ -114,17 +120,26 @@ class ShaderGroup:
         if name in self._children:
             group = self._groups.get(name)
             if group is None:
-                group = self._groups[name] = ShaderGroup(f'{self._prefix}.{name}', self._modules)
+                group = self._groups[name] = ShaderGroup(
+                    f'{self._prefix}.{name}' if self._prefix else name, self._modules, self._failures)
             return group
         members = self._members()
         if name in members:
             if name in self._shared: raise AttributeError(self._shared_message(name))
             return members[name]
-        if any(shader.variants for shader in self._modules.values()):
-            raise AttributeError(
-                f"no kernel, pipeline or module '{name}' under '{self._prefix}'. "
-                f"Kernels of a module with precompiled variants come from indexing it")
-        raise AttributeError(f"no kernel, pipeline or module '{name}' under '{self._prefix}'")
+        for module, errors in self._failures.items():
+            raise AttributeError(f"no '{name}', as module '{module}' failed to build") from errors[0]
+        for module, shader in self._modules.items():
+            if not any(name in variant.artifacts for variant in shader.variants.values()): continue
+            axes = [e for e in shader.externs.values() if e.precompile]
+            allowed = '; '.join(f'{a.name} in {list(a.precompile)}' for a in axes)
+            first = ', '.join(repr(a.precompile[0]) for a in axes)
+            raise AttributeError(f"'{module}' is precompiled for each value of its constants "
+                                 f"({allowed}): pick one, as in {module}[{first}].{name}")
+        near = difflib.get_close_matches(name, (*self._children, *members), n=1)
+        raise AttributeError(f"no kernel, pipeline or module '{name}'"
+                             + (f" under '{self._prefix}'" if self._prefix else '')
+                             + (f". Did you mean '{near[0]}'?" if near else ''))
 
     def __dir__(self) -> list[str]:
         return sorted({*super().__dir__(), *self._members(), *self._children})

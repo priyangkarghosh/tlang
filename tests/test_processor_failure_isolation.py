@@ -52,13 +52,15 @@ def test_strict_false_collects_a_processing_failure_and_builds_the_rest(gl_ctx, 
     assert "unknown argument 'w'" in str(err)
     assert any('broken_attr' in r.getMessage() for r in caplog.records)  # logged, not silent
 
-    assert sm.get_shader('broken_attr') is None
-    good = sm.get_shader('good')
+    with pytest.raises(TlangAttributeError): sm['broken_attr']
+    with pytest.raises(AttributeError, match="module 'broken_attr' failed to build"):
+        sm.broken_attr.anything
+    good = sm['good']
     assert good is not None and good.ok
 
     buf = gl_ctx.buffer(reserve=4)
-    kernel = good.get_kernel('cs_good')
-    kernel.bind_ssbo('GoodBuf', buf)
+    kernel = good.kernels['cs_good']
+    kernel.bind(GoodBuf=buf)
     kernel.dispatch(1)
     assert int.from_bytes(buf.read(), 'little') == 7
     buf.release()
@@ -74,7 +76,7 @@ def test_strict_false_fails_modules_that_include_a_failed_module(build_manager, 
     (dep_err,) = sm.failures['dependent']
     assert isinstance(dep_err, TlangDependencyError)
     assert 'broken_attr' in str(dep_err)
-    assert sm.get_shader('good') is not None
+    assert sm['good'] is not None
 
 
 def test_strict_true_reraises_the_sole_cause_not_its_dependents(build_manager, make_shader_dir):
@@ -106,7 +108,7 @@ def test_missing_include_fails_only_its_module(build_manager, make_shader_dir):
     sm = build_manager(d, strict=False)
     assert set(sm.failures) == {'orphan'}
     assert isinstance(sm.failures['orphan'][0], TlangDependencyError)
-    assert sm.get_shader('good') is not None
+    assert sm['good'] is not None
 
     with pytest.raises(TlangDependencyError, match='does_not_exist'):
         build_manager(d, strict=True)

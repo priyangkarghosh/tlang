@@ -10,7 +10,7 @@ layout(std430) buffer Data { uint data[]; };
 [buffer(std430)]
 struct Scratch { uint scratch[]; };
 
-// Loose uniforms, grouped. Set them with pipeline.set_uniforms(tint=...).
+// Loose uniforms, grouped. Set them with pipeline.bind(tint=...).
 [uniforms]
 struct Frame { vec4 tint; };
 

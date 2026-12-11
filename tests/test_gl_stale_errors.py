@@ -89,7 +89,7 @@ void cs_count() { value = atomicCounterIncrement(hits) + 1u; }
 
 @pytest.mark.gl
 def test_local_size_survives_a_pending_error(gl_ctx, build_manager, make_shader_dir, caplog):
-    kernel = build_manager(make_shader_dir({'k.tlang': SRC})).get_shader('k').get_kernel('cs_count')
+    kernel = build_manager(make_shader_dir({'k.tlang': SRC}))['k'].kernels['cs_count']
     _leave_pending_error(gl_ctx)
     with caplog.at_level(logging.WARNING, logger='tlang'):
         assert kernel.local_size == (4, 2, 1)
@@ -99,11 +99,11 @@ def test_local_size_survives_a_pending_error(gl_ctx, build_manager, make_shader_
 
 @pytest.mark.gl
 def test_counter_binds_survive_a_pending_error(gl_ctx, build_manager, make_shader_dir):
-    kernel = build_manager(make_shader_dir({'k.tlang': SRC})).get_shader('k').get_kernel('cs_count')
+    kernel = build_manager(make_shader_dir({'k.tlang': SRC}))['k'].kernels['cs_count']
     counter = gl_ctx.buffer(reserve=4)
     out = gl_ctx.buffer(reserve=4)
-    kernel.bind_counter('hits', counter)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(hits=counter)
+    kernel.bind(Out=out)
     _leave_pending_error(gl_ctx)
     kernel.dispatch_for(1)  # local_size + glBindBufferRange for the counter
     assert int.from_bytes(out.read(), 'little') >= 1

@@ -27,26 +27,22 @@ void cs() { result = quarter(8.0); }
 
 def test_an_included_function_runs(gl_ctx, build_manager, make_shader_dir):
     manager = build_manager(make_shader_dir({'lib.tlang': LIB, 'main.tlang': MAIN}), keep_sources=True)
-    kernel = manager.get_shader('main').get_kernel('cs')
+    kernel = manager['main'].kernels['cs']
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)
     assert struct.unpack('f', out.read())[0] == 2.0
 
-    assert 'unused' not in manager.get_shader('main').get_source('cs')
+    assert 'unused' not in manager['main'].sources['cs']
     assert 'Unread' not in kernel.bindings
     out.release()
 
 
-def test_glsls_own_function_is_not_an_includes(gl_ctx, make_shader_dir):
-    from tlang import ShaderManager
-
-    d = make_shader_dir({
-        'lib.tlang': 'float mix(float a) { return a; }\n',
-        'demo.tlang': """[include('lib')]
-layout(std430) buffer Out { float o[]; };
-[compute(1)]
-void cs() { o[0] = mix(1.0, 3.0, 0.5); }
-""",
-    })
-    assert ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))['demo'].get_kernel('cs')
+def test_an_include_may_replace_one_of_glsls_functions(gl_ctx, build_manager, make_shader_dir, caplog):
+    lib = 'float mix(float a, float b, float t) { return 7.0; }\n'
+    main = MAIN.replace('quarter(8.0)', 'mix(1.0, 2.0, 0.5)')
+    out = gl_ctx.buffer(reserve=4)
+    build_manager(make_shader_dir({'lib.tlang': lib, 'main.tlang': main})).main.cs.dispatch(1, Out=out)
+    assert struct.unpack('f', out.read())[0] == 7.0
+    assert any("'mix' is used instead of GLSL's own" in r.message for r in caplog.records)
+    out.release()

@@ -184,7 +184,7 @@ def test_no_warning_about_one_that_is_not_called(caplog):
 
 @pytest.mark.gl
 def test_they_compute(gl_ctx, build_manager, make_shader_dir):
-    kernel = build_manager(make_shader_dir({'hrc.tlang': DOWNSTREAM_SRC})).get_shader('hrc').get_kernel('hrc_extend')
+    kernel = build_manager(make_shader_dir({'hrc.tlang': DOWNSTREAM_SRC}))['hrc'].kernels['hrc_extend']
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)
@@ -196,7 +196,7 @@ def test_they_compute(gl_ctx, build_manager, make_shader_dir):
 def test_a_helper_replaces_the_glsl_function_it_is_named_like(gl_ctx, build_manager, make_shader_dir):
     src = 'layout(std430) buffer Out { float result; };\n' \
           'float min(float a, float b) { return 5.0; }\n' + ENTRY + '{ result = min(1.0, 2.0); }'
-    kernel = build_manager(make_shader_dir({'m.tlang': src})).get_shader('m').get_kernel('cs')
+    kernel = build_manager(make_shader_dir({'m.tlang': src}))['m'].kernels['cs']
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)
@@ -211,7 +211,7 @@ def test_one_inside_an_if_is_as_the_if_says(gl_ctx, build_manager, make_shader_d
     src = '[include(lib)]\nlayout(std430) buffer Out { float result; };\n' + '#define FAST\n' * fast + \
         '#ifdef FAST\nfloat a() { return twice(1.0); }\n#else\nfloat a() { return twice(2.0); }\n#endif\n'
     files = make_shader_dir({'lib.tlang': lib, 'm.tlang': src + ENTRY + '{ result = a(); }'})
-    kernel = build_manager(files).get_shader('m').get_kernel('cs')
+    kernel = build_manager(files)['m'].kernels['cs']
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)

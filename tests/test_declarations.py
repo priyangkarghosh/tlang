@@ -95,4 +95,4 @@ void cs_both() { z[0] = a[0]; }
 void cs_zed() { z[0] = 1.0; }
 """})
     shader = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))['demo']
-    assert shader.get_kernel('cs_both').bindings['Zed'] == shader.get_kernel('cs_zed').bindings['Zed']
+    assert shader.kernels['cs_both'].bindings['Zed'] == shader.kernels['cs_zed'].bindings['Zed']

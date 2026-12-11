@@ -1,19 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_kernel_binding_state.py
-# @description   GL-marked regression tests for Kernel's deferred, per-kernel SSBO binding
-#                state: bind_ssbo/bind_ssbos record rather than write GL immediately, every
-#                dispatch entry point re-asserts the kernel's full recorded set (skipping the
-#                rebind via a shared generation counter when nothing else touched the global
-#                table), dispatching with a required block never bound raises, bind() draws
-#                a superset dict by name, and a freed/recycled temp buffer is caught rather
-#                than silently dispatched against.
-#
-#                The XWIRE_SRC module declares two kernels with DIFFERENT SSBO sets whose blocks
-#                are pinned so that BufOne and BufTwo share one binding index -- the exact
-#                precondition for the T12 cross-wiring bug (binding through kernel A's object,
-#                then dispatching kernel B, silently runs B against A's buffer contents at
-#                the same GL index) this mechanism exists to close. The cross-wiring test
-#                asserts the shared index so the precondition cannot be lost silently.
+# @description   A kernel keeps what is bound to it, whatever other kernels bind.
 # -------------------------------------------------------------
 
 import struct
@@ -64,7 +51,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
 
     d = make_shader_dir({f'{name}.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader(name)
+    shader = sm[name]
     assert shader is not None
     return shader
 
@@ -75,8 +62,8 @@ def test_cross_wiring_two_kernels_different_buffer_sets_dispatch_correctly(gl_ct
     an interleaved order. Each must write the buffer it was actually given, not whatever the
     other kernel last left at the same GL binding index -- proven by real readback."""
     shader = _build(gl_ctx, make_shader_dir, 'xwire', XWIRE_SRC)
-    kernel_one = shader.get_kernel('cs_one')
-    kernel_two = shader.get_kernel('cs_two')
+    kernel_one = shader.kernels['cs_one']
+    kernel_two = shader.kernels['cs_two']
 
     assert set(kernel_one.bindings) == {'BufOne'}
     assert set(kernel_two.bindings) == {'BufTwo', 'BufThree'}
@@ -86,11 +73,11 @@ def test_cross_wiring_two_kernels_different_buffer_sets_dispatch_correctly(gl_ct
     buf_two = gl_ctx.buffer(reserve=4)
     buf_three = gl_ctx.buffer(reserve=4)
 
-    kernel_one.bind_ssbo('BufOne', buf_one)
+    kernel_one.bind(BufOne=buf_one)
     kernel_one.dispatch(1, 1, 1)
 
-    kernel_two.bind_ssbo('BufTwo', buf_two)
-    kernel_two.bind_ssbo('BufThree', buf_three)
+    kernel_two.bind(BufTwo=buf_two)
+    kernel_two.bind(BufThree=buf_three)
     kernel_two.dispatch(1, 1, 1)
 
     # Re-dispatch kernel_one AFTER kernel_two ran. If the generation-skip logic wrongly
@@ -105,14 +92,14 @@ def test_cross_wiring_two_kernels_different_buffer_sets_dispatch_correctly(gl_ct
 
 def test_dispatch_with_missing_required_buffer_raises_named(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'missing', XWIRE_SRC)
-    kernel = shader.get_kernel('cs_two')  # requires BufTwo + BufThree
+    kernel = shader.kernels['cs_two']  # requires BufTwo + BufThree
 
     with pytest.raises(TlangBindingError, match='BufTwo') as exc_info:
         kernel.dispatch(1, 1, 1)
     assert 'BufThree' in str(exc_info.value)
 
     buf_two = gl_ctx.buffer(reserve=4)
-    kernel.bind_ssbo('BufTwo', buf_two)
+    kernel.bind(BufTwo=buf_two)
 
     # Only BufThree is still missing now -- must be the only one named.
     with pytest.raises(TlangBindingError) as exc_info:
@@ -124,10 +111,10 @@ def test_dispatch_with_missing_required_buffer_raises_named(gl_ctx, make_shader_
 
 def test_allow_unbound_suppresses_missing_required_check(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'optional', OPTIONAL_SRC)
-    kernel = shader.get_kernel('cs_optional')
+    kernel = shader.kernels['cs_optional']
 
     keep_buf = gl_ctx.buffer(reserve=4)
-    kernel.bind_ssbo('KeepData', keep_buf)
+    kernel.bind(KeepData=keep_buf)
 
     with pytest.raises(TlangBindingError, match='SkipData'):
         kernel.dispatch(1, 1, 1)
@@ -139,34 +126,34 @@ def test_allow_unbound_suppresses_missing_required_check(gl_ctx, make_shader_dir
 
 def test_bind_draws_required_set_from_superset_and_ignores_extras(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'bindall', XWIRE_SRC)
-    kernel_one = shader.get_kernel('cs_one')  # requires only BufOne
+    kernel_one = shader.kernels['cs_one']  # requires only BufOne
 
     buf_one = gl_ctx.buffer(reserve=4)
     buf_two = gl_ctx.buffer(reserve=4)  # not declared by cs_one -- must be ignored, not an error
-    superset = {'BufOne': buf_one, 'BufTwo': buf_two, 'NotDeclaredAnywhere': object()}
+    superset = {'BufOne': buf_one, 'BufTwo': buf_two, 'BufThree': object()}
 
     kernel_one.bind(**superset)
     kernel_one.dispatch(1, 1, 1)
     assert _read_u32(buf_one) == 111
 
-    kernel_two = shader.get_kernel('cs_two')  # requires BufTwo + BufThree
+    kernel_two = shader.kernels['cs_two']  # requires BufTwo + BufThree
     with pytest.raises(TlangBindingError, match='BufThree'):
-        kernel_two.bind(BufTwo=buf_two)  # BufThree absent from the provided set
+        kernel_two.dispatch(BufTwo=buf_two)
 
 
 def test_generation_counter_skips_redundant_rebind_but_not_after_another_kernel_writes(gl_ctx, make_shader_dir):
-    from tlang.runtime.kernel import ssbo_table_generation
+    from tlang.runtime.binding_shadow import BUFFERS
 
     shader = _build(gl_ctx, make_shader_dir, 'gen', XWIRE_SRC)
-    kernel_one = shader.get_kernel('cs_one')
-    kernel_two = shader.get_kernel('cs_two')
+    kernel_one = shader.kernels['cs_one']
+    kernel_two = shader.kernels['cs_two']
 
-    start = ssbo_table_generation()
+    start = BUFFERS.generation
 
-    def writes() -> int: return ssbo_table_generation() - start
+    def writes() -> int: return BUFFERS.generation - start
 
     buf_one = gl_ctx.buffer(reserve=4)
-    kernel_one.bind_ssbo('BufOne', buf_one)
+    kernel_one.bind(BufOne=buf_one)
     kernel_one.dispatch(1, 1, 1)
     assert writes() == 1  # first dispatch always asserts
 
@@ -176,8 +163,8 @@ def test_generation_counter_skips_redundant_rebind_but_not_after_another_kernel_
 
     buf_two = gl_ctx.buffer(reserve=4)
     buf_three = gl_ctx.buffer(reserve=4)
-    kernel_two.bind_ssbo('BufTwo', buf_two)
-    kernel_two.bind_ssbo('BufThree', buf_three)
+    kernel_two.bind(BufTwo=buf_two)
+    kernel_two.bind(BufThree=buf_three)
     kernel_two.dispatch(1, 1, 1)
     assert writes() == 2  # another kernel's dispatch bumps the shared counter
 
@@ -189,11 +176,11 @@ def test_freed_temp_handle_raises_at_dispatch_instead_of_silently_running(gl_ctx
     from tlang.runtime.buffer_pool import BufferPool
 
     shader = _build(gl_ctx, make_shader_dir, 'freed', XWIRE_SRC)
-    kernel = shader.get_kernel('cs_one')
+    kernel = shader.kernels['cs_one']
 
     pool = BufferPool(gl_ctx)
     handle = pool.alloc_temp(4)
-    kernel.bind_ssbo('BufOne', handle)
+    kernel.bind(BufOne=handle)
     kernel.dispatch(1, 1, 1)  # fine while alive
     assert _read_u32(handle) == 111
 
@@ -202,13 +189,13 @@ def test_freed_temp_handle_raises_at_dispatch_instead_of_silently_running(gl_ctx
         kernel.dispatch(1, 1, 1)
 
 
-def test_dispatch_indirect_and_dispatch_timed_reassert(gl_ctx, make_shader_dir):
+def test_dispatch_indirect_reasserts(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'idt', XWIRE_SRC)
-    kernel_one = shader.get_kernel('cs_one')
-    kernel_two = shader.get_kernel('cs_two')
+    kernel_one = shader.kernels['cs_one']
+    kernel_two = shader.kernels['cs_two']
 
     buf_one = gl_ctx.buffer(reserve=4)
-    kernel_one.bind_ssbo('BufOne', buf_one)
+    kernel_one.bind(BufOne=buf_one)
 
     indirect_buf = gl_ctx.buffer(struct.pack('III', 1, 1, 1))
     kernel_one.dispatch_indirect(indirect_buf)
@@ -218,23 +205,17 @@ def test_dispatch_indirect_and_dispatch_timed_reassert(gl_ctx, make_shader_dir):
     # kernel_one's next dispatch_indirect must re-assert rather than trust stale state.
     buf_two = gl_ctx.buffer(reserve=4)
     buf_three = gl_ctx.buffer(reserve=4)
-    kernel_two.bind_ssbo('BufTwo', buf_two)
-    kernel_two.bind_ssbo('BufThree', buf_three)
+    kernel_two.bind(BufTwo=buf_two)
+    kernel_two.bind(BufThree=buf_three)
     kernel_two.dispatch(1, 1, 1)
 
     kernel_one.dispatch_indirect(indirect_buf)
     assert _read_u32(buf_one) == 111
 
-    # dispatch_timed re-asserts too, and still returns a real elapsed time.
-    kernel_two.dispatch(1, 1, 1)
-    elapsed = kernel_one.dispatch_timed(1, 1, 1)
-    assert isinstance(elapsed, float)
-    assert _read_u32(buf_one) == 111
-
 
 def test_missing_required_check_also_applies_to_dispatch_indirect(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'missing_indirect', XWIRE_SRC)
-    kernel = shader.get_kernel('cs_two')
+    kernel = shader.kernels['cs_two']
 
     indirect_buf = gl_ctx.buffer(struct.pack('III', 1, 1, 1))
     with pytest.raises(TlangBindingError, match='BufTwo'):

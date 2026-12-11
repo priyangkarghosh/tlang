@@ -143,12 +143,12 @@ def _describe(value: Any) -> str:
 
 
 def mismatch_error(
-    owner: str, artifact: str, name: str, decl: Declaration, value: Any, origin: str = '',
+    owner: str, artifact: str, name: str, decl: Declaration, value: Any,
 ) -> TlangBindingError:
     """The error for a value that doesn't fit what `name` is declared as."""
     article = 'an' if decl[0] in (IMAGE, COUNTER) else 'a'
     return TlangBindingError(
-        f"{owner} '{artifact}': bind() got {_describe(value)}{origin} for '{name}', which this "
+        f"{owner} '{artifact}': bind() got {_describe(value)} for '{name}', which this "
         f"artifact declares as {article} {describe(decl)}. A bind dict shared between artifacts "
         f"needs one meaning per name -- rename one of the declarations.",
         SourceLocation(module=artifact),
@@ -160,19 +160,8 @@ def describe(decl: Declaration) -> str:
     return f'{decl[0]} ({decl[1]})'
 
 
-def route(target: Any, name: str, kind: str, value: Any) -> None:
-    """Binds `value` to `target` with the method for its kind."""
-    if kind == SAMPLER: target.bind_texture(name, value)
-    elif kind == UNIFORM: target.set_uniform(name, value)
-    else:
-        bind = {IMAGE: target.bind_image, COUNTER: target.bind_counter,
-                UNIFORM_BLOCK: target.bind_ubo}[kind]
-        if isinstance(value, tuple): bind(name, *value)
-        else: bind(name, value)
-
-
 __all__ = [
     'BUFFER', 'SAMPLER', 'IMAGE', 'COUNTER', 'UNIFORM', 'UNIFORM_BLOCK', 'Declaration',
     'TEXTURE_TYPES', 'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type',
-    'mismatch_error', 'route', 'use_texture',
+    'mismatch_error', 'use_texture',
 ]

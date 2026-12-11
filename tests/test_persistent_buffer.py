@@ -56,7 +56,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
 
     d = make_shader_dir({f'{name}.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    return sm, sm.get_shader(name)
+    return sm, sm[name]
 
 
 def _require_real_pinned(gl_ctx):
@@ -111,8 +111,7 @@ def test_write_takes_an_array(gl_ctx):
 def test_construction_never_touches_the_indexed_ssbo_binding_table(gl_ctx):
     """Regression for a prior hand-rolled attempt that called
     `glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, id)` in its constructor, hardcoding binding 0
-    and stomping whatever tlang had already bound there. `tlang` allocates SSBO bindings itself
-    (`Kernel.bind_ssbo`); a pinned buffer must never bind itself anywhere on construction.
+    and stomping whatever tlang had already bound there. `tlang` allocates SSBO bindings itself; a pinned buffer must never bind itself anywhere on construction.
     """
     from OpenGL.GL import glBindBufferBase, glGetIntegeri_v, GL_SHADER_STORAGE_BUFFER, GL_SHADER_STORAGE_BUFFER_BINDING
 
@@ -138,7 +137,7 @@ def test_construction_never_touches_the_indexed_ssbo_binding_table(gl_ctx):
 def test_cpu_write_through_mapping_visible_to_compute_shader(gl_ctx, make_shader_dir):
     _require_real_pinned(gl_ctx)
     sm, shader = _build(gl_ctx, make_shader_dir, 'pinned_cpu_write', SRC)
-    kernel = shader.get_kernel('cs_double_into_result')
+    kernel = shader.kernels['cs_double_into_result']
 
     pool = BufferPool(gl_ctx)
     data = pool.alloc_pinned(4, tag='Data')
@@ -161,7 +160,7 @@ def test_cpu_write_through_mapping_visible_to_compute_shader(gl_ctx, make_shader
 def test_gpu_write_visible_through_mapping_after_documented_sync(gl_ctx, make_shader_dir):
     _require_real_pinned(gl_ctx)
     sm, shader = _build(gl_ctx, make_shader_dir, 'pinned_gpu_write', SRC)
-    kernel = shader.get_kernel('cs_gpu_writes_data')
+    kernel = shader.kernels['cs_gpu_writes_data']
 
     pool = BufferPool(gl_ctx)
     data = pool.alloc_pinned(4, tag='Data')
@@ -184,7 +183,7 @@ def test_read_sync_true_is_the_default_and_waits_on_a_pending_fence(gl_ctx, make
     behave identically to an explicit `sync=True`."""
     _require_real_pinned(gl_ctx)
     sm, shader = _build(gl_ctx, make_shader_dir, 'pinned_default_sync', SRC)
-    kernel = shader.get_kernel('cs_gpu_writes_data')
+    kernel = shader.kernels['cs_gpu_writes_data']
 
     pool = BufferPool(gl_ctx)
     data = pool.alloc_pinned(4, tag='Data')
@@ -207,8 +206,8 @@ def test_read_sync_true_is_the_default_and_waits_on_a_pending_fence(gl_ctx, make
 def test_binds_by_name_through_kernel_bind_like_a_moderngl_buffer(gl_ctx, make_shader_dir):
     _require_real_pinned(gl_ctx)
     sm, shader = _build(gl_ctx, make_shader_dir, 'pinned_kernel_bind', SRC)
-    kernel_write = shader.get_kernel('cs_gpu_writes_data')
-    kernel_double = shader.get_kernel('cs_double_into_result')
+    kernel_write = shader.kernels['cs_gpu_writes_data']
+    kernel_double = shader.kernels['cs_double_into_result']
 
     pool = BufferPool(gl_ctx)
     data = pool.alloc_pinned(4, tag='Data')

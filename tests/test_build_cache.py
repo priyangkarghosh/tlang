@@ -109,7 +109,6 @@ def _snapshot(sm):
             'sources': dict(shader.sources),
             'interfaces': dict(shader.interfaces),
             'externs': {k: (e.value, e.literal, e.precompile) for k, e in shader.externs.items()},
-            'declared_blocks': shader.declared_blocks,
             'kernels': {
                 k: (dict(v.bindings), v.local_size, v.default_barrier_bits, dict(v.texture_units), dict(v.image_units), dict(v.atomic_counters), dict(v.uniform_blocks)) for k, v in shader.kernels.items()
             },
@@ -124,10 +123,10 @@ def _snapshot(sm):
 
 
 def _run_main(gl_ctx, sm):
-    kernel = sm.get_shader('main').get_kernel('cs_main')
+    kernel = sm['main'].kernels['cs_main']
     inp = gl_ctx.buffer(struct.pack('4I', 1, 2, 3, 4))
     out = gl_ctx.buffer(reserve=16)
-    kernel.set_uniform('bias', 100)
+    kernel.bind(bias=100)
     kernel.bind(Out=out, inVals=inp)
     kernel.dispatch_for(4)
     gl_ctx.finish()
@@ -135,7 +134,7 @@ def _run_main(gl_ctx, sm):
 
 
 def _run_axis(gl_ctx, sm, flag):
-    kernel = sm.get_shader('axis').get_kernel('cs_axis', flag=flag)
+    kernel = sm.axis[flag].cs_axis
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(AxisOut=out)
     kernel.dispatch(1)
@@ -180,10 +179,10 @@ def test_uniform_state_is_not_shared_between_managers(gl_ctx, make_shader_dir):
     a = _build(gl_ctx, d)
     b = _build(gl_ctx, d)
     assert b.cache_status == 'memo'
-    ka = a.get_shader('main').get_kernel('cs_main')
-    kb = b.get_shader('main').get_kernel('cs_main')
-    ka.set_uniform('bias', 100)
-    kb.set_uniform('bias', 1)
+    ka = a['main'].kernels['cs_main']
+    kb = b['main'].kernels['cs_main']
+    ka.bind(bias=100)
+    kb.bind(bias=1)
     assert ka._mglo['bias'].value == 100
     assert kb._mglo['bias'].value == 1
 
@@ -340,8 +339,8 @@ def test_printf_table_restored_on_a_hit(gl_ctx, make_shader_dir):
     for expected in ('miss', 'memo'):
         sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
         assert sm.cache_status == expected
-        kernel = sm.get_shader('pf').get_kernel('cs_pf')
-        kernel.bind_ssbo('PfOut', gl_ctx.buffer(reserve=4))
+        kernel = sm['pf'].kernels['cs_pf']
+        kernel.bind(PfOut=gl_ctx.buffer(reserve=4))
         kernel.dispatch(1)
         gl_ctx.finish()
         results.append(sm.stdout.drain())
@@ -636,5 +635,5 @@ def test_constants_whose_text_is_the_same_have_different_keys():
 def test_constants_that_cannot_be_hashed_build_uncached(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
     directory = make_shader_dir({'m.tlang': "[compute(1)]\nvoid k() { int x = {{ f() }}; }\n"})
-    sm = ShaderManager(gl_ctx, '460 core', str(directory), constants={'f': lambda: 1}, cache=True)
+    sm = ShaderManager(ctx=gl_ctx, version='460 core', dir=str(directory), constants={'f': lambda: 1}, cache=True)
     assert sm.cache_status == 'off'

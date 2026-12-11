@@ -536,7 +536,7 @@ void put() { dst[0] = uint(offset); }
     assert held(b)[0] == 3
 
 
-@pytest.mark.parametrize('option', ['barrier', 'elems_per_thread'])
+@pytest.mark.parametrize('option', ['barrier', 'allow_unbound'])
 def test_a_graph_refuses_a_kernels_options(gl_ctx, k, buf, option):
     with pytest.raises(TlangError, match=option):
         Graph(gl_ctx).dispatch_for(k.mix3, N, src=buf(), dst=buf(), amount=1, **{option: 1})

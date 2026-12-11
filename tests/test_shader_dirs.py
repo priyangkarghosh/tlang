@@ -8,9 +8,14 @@ import os
 import struct
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import pytest
 
 from tlang.errors import TlangDependencyError
+
+# for a build that fails before it links
+NO_GL = SimpleNamespace(info={})
 
 KERNEL = '''[include(lib.math)]
 layout(std430) buffer Data { uint data[]; };
@@ -41,7 +46,7 @@ def test_modules_merge_across_folders(gl_ctx, tmp_path):
     assert 'lib.math' in sm and 'fx.kernel' in sm
 
     buf = gl_ctx.buffer(data=bytes(4))
-    sm.get_shader('fx.kernel').get_kernel('run').dispatch(Data=buf)
+    sm['fx.kernel'].kernels['run'].dispatch(Data=buf)
     assert struct.unpack('I', buf.read())[0] == 7
 
 
@@ -51,5 +56,5 @@ def test_a_name_in_two_folders_raises(tmp_path):
     b = write(tmp_path / 'b', {'fx/blur.tlang': LIB})
 
     with pytest.raises(TlangDependencyError) as err:
-        ShaderManager(ctx=None, version='430 core', dir=[str(a), str(b)])
+        ShaderManager(ctx=NO_GL, version='430 core', dir=[str(a), str(b)])
     assert str(a / 'fx' / 'blur.tlang') in str(err.value) and str(b / 'fx' / 'blur.tlang') in str(err.value)

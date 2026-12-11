@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from tlang.errors import TlangBindingError
-from tlang.runtime import kernel as kernel_module
+from tlang.runtime.binding_shadow import TEXTURES
 
 SRC = '''\
 uniform sampler2D tex;
@@ -33,7 +33,7 @@ void cs_two() {
 
 @pytest.fixture
 def rig(gl_ctx, make_shader_dir, build_manager):
-    shader = build_manager(make_shader_dir({'fast.tlang': SRC})).get_shader('fast')
+    shader = build_manager(make_shader_dir({'fast.tlang': SRC}))['fast']
     made = []
 
     def texture(v):
@@ -44,7 +44,7 @@ def rig(gl_ctx, make_shader_dir, build_manager):
         made.append(b := gl_ctx.buffer(reserve=4))
         return b
 
-    yield shader.get_kernel('cs_one'), shader.get_kernel('cs_two'), texture, result
+    yield shader.kernels['cs_one'], shader.kernels['cs_two'], texture, result
     for r in made: r.release()
 
 
@@ -60,11 +60,11 @@ def test_unchanged_bind_records_nothing_and_changed_bind_takes_effect(rig):
     one.dispatch()
     assert _read(out) == 20
 
-    generation = kernel_module.texture_table_generation()
+    generation = TEXTURES.generation
     one.bind(tex=tex, scale=2.0, offset=(0.0, 0.0), Result=out)
     assert one._bound_texture_generation == generation  # not forced stale
     one.dispatch()
-    assert kernel_module.texture_table_generation() == generation  # nothing re-asserted
+    assert TEXTURES.generation == generation  # nothing re-asserted
     assert _read(out) == 20
 
     one.bind(scale=3.0)
@@ -108,39 +108,11 @@ def test_unit_overwritten_by_another_kernel_is_rewritten(rig):
     assert _read(out1) == 5
 
 
-class _Mortal:
-    """A texture stand-in that can report its own death."""
-
-    def __init__(self, texture):
-        self.texture, self.alive = texture, True
-
-    def use(self, unit):
-        self.texture.use(unit)
-
-
-@pytest.mark.gl
-def test_dead_resource_is_still_caught_after_unchanged_binds(rig):
-    one, _, texture, result = rig
-    out = result()
-    mortal = _Mortal(texture(3))
-    one.bind_ssbo('Result', out)
-    one.set_uniforms(scale=1.0, offset=(0.0, 0.0))
-    one.bind_texture('tex', mortal)
-    one.dispatch()
-    one.bind_texture('tex', mortal)
-    one.dispatch()
-    mortal.alive = False
-    with pytest.raises(TlangBindingError, match="texture bound to 'tex' has been freed"):
-        one.dispatch()
-    one.bind_texture('tex', texture(3))  # rebinding something else clears it
-    one.dispatch()
-
-
 @pytest.mark.gl
 def test_missing_required_texture_still_raises_and_allow_unbound_still_opts_out(rig):
     one, _, texture, result = rig
-    one.bind_ssbo('Result', result())
-    one.set_uniforms(scale=1.0, offset=(0.0, 0.0))
+    one.bind(Result=result())
+    one.bind(scale=1.0, offset=(0.0, 0.0))
     with pytest.raises(TlangBindingError, match='required texture'):
         one.dispatch()
     one.dispatch(allow_unbound={'tex'})

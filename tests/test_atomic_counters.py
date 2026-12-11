@@ -1,18 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_atomic_counters.py
-# @description   Atomic counter binding allocation: discovery, 2-D (binding, offset) allocation
-#                (mirroring the other pools but packing unpinned counters into one
-#                binding at successive 4-byte offsets, since two counters sharing a binding at
-#                different offsets is the idiomatic GLSL form), textual patching (atomic counters
-#                are invisible to moderngl reflection, unlike samplers/images, so an unpinned
-#                declaration's binding/offset MUST be injected into the GLSL text), post-link
-#                pruning via raw pyOpenGL (the only way to learn which declared counters a linked
-#                program actually kept active), and the Kernel/Pipeline `bind_counter` ergonomics.
-#
-#                Split like `test_texture_units.py`: a GL-free tier allocating
-#                directly against a fake context, and a GL-marked tier building real
-#                kernels/pipelines and proving the right counter values actually arrive via
-#                readback -- not a mock.
+# @description   Atomic counters get a place of their own, and the buffer bound to them.
 # -------------------------------------------------------------
 
 import logging
@@ -204,7 +192,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
 
     d = make_shader_dir({f'{name}.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    return sm.get_shader(name)
+    return sm[name]
 
 
 TWO_COUNTER_SRC = '''\
@@ -226,10 +214,10 @@ void cs_count() {
 @pytest.mark.gl
 def test_two_counters_in_one_artifact_get_distinct_binding_offset_and_dispatch_correctly(gl_ctx, make_shader_dir):
     """End to end: two unpinned counters are packed into one binding at distinct offsets, and
-    `bind_counter` routes each by NAME to the right 4 bytes of the SAME buffer -- proven by real
+    `bind` routes each by NAME to the right 4 bytes of the SAME buffer -- proven by real
     readback, not just the canon."""
     shader = _build(gl_ctx, make_shader_dir, 'two_counters', TWO_COUNTER_SRC)
-    kernel = shader.get_kernel('cs_count')
+    kernel = shader.kernels['cs_count']
 
     assert set(kernel.atomic_counters) == {'a', 'b'}
     binding_a, offset_a = kernel.atomic_counters['a']
@@ -240,8 +228,8 @@ def test_two_counters_in_one_artifact_get_distinct_binding_offset_and_dispatch_c
     counters = gl_ctx.buffer(reserve=8)
     out = gl_ctx.buffer(reserve=8)
 
-    kernel.bind_counters(a=counters, b=counters)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(a=counters, b=counters)
+    kernel.bind(Out=out)
     kernel.dispatch(1, 1, 1)
 
     a_val, b_val = struct.unpack('II', out.read())
@@ -267,7 +255,7 @@ void cs_pinned() {
 @pytest.mark.gl
 def test_explicit_pin_is_honoured_in_real_build(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'pinned_counter', PINNED_SRC)
-    kernel = shader.get_kernel('cs_pinned')
+    kernel = shader.kernels['cs_pinned']
 
     assert kernel.atomic_counters['pinned'] == (2, 0)
     assert kernel.atomic_counters['other'][0] != 2
@@ -315,15 +303,15 @@ def test_declared_but_unused_counter_does_not_break_dispatch(gl_ctx, make_shader
     not raise."""
     shader = _build(gl_ctx, make_shader_dir, 'unused_counter', UNUSED_COUNTER_SRC)
     assert shader.ok
-    kernel = shader.get_kernel('cs_unused_counter')
+    kernel = shader.kernels['cs_unused_counter']
 
     assert 'used' in kernel.atomic_counters
     assert 'unused' not in kernel.atomic_counters
 
     buf = gl_ctx.buffer(reserve=4)
     out = gl_ctx.buffer(reserve=4)
-    kernel.bind_ssbo('Out', out)
-    kernel.bind_counter('used', buf)
+    kernel.bind(Out=out)
+    kernel.bind(used=buf)
     kernel.dispatch(1, 1, 1)  # must not raise about 'used' or 'unused'
 
     (val,) = struct.unpack('I', out.read())
@@ -349,8 +337,8 @@ def test_barrier_bit_is_added_automatically_only_when_a_counter_is_declared(gl_c
     including ATOMIC_COUNTER_BARRIER_BIT; one that declares none must not."""
     from moderngl import ATOMIC_COUNTER_BARRIER_BIT, SHADER_STORAGE_BARRIER_BIT
 
-    with_counter = _build(gl_ctx, make_shader_dir, 'with_counter', PINNED_SRC).get_kernel('cs_pinned')
-    without_counter = _build(gl_ctx, make_shader_dir, 'without_counter', NO_COUNTER_SRC).get_kernel('cs_no_counter')
+    with_counter = _build(gl_ctx, make_shader_dir, 'with_counter', PINNED_SRC).kernels['cs_pinned']
+    without_counter = _build(gl_ctx, make_shader_dir, 'without_counter', NO_COUNTER_SRC).kernels['cs_no_counter']
 
     assert with_counter.default_barrier_bits & ATOMIC_COUNTER_BARRIER_BIT
     assert not (without_counter.default_barrier_bits & ATOMIC_COUNTER_BARRIER_BIT)
@@ -360,8 +348,8 @@ def test_barrier_bit_is_added_automatically_only_when_a_counter_is_declared(gl_c
 
     # an explicitly passed barrier_bits must still win exactly as before
     out = gl_ctx.buffer(reserve=4)
-    without_counter.bind_ssbo('Out', out)
-    without_counter.dispatch(1, 1, 1, barrier_bits=ATOMIC_COUNTER_BARRIER_BIT)  # must not raise
+    without_counter.bind(Out=out)
+    without_counter.dispatch(1, 1, 1, barrier=ATOMIC_COUNTER_BARRIER_BIT)  # must not raise
     out.release()
 
 
@@ -375,26 +363,6 @@ void cs_legacy() {
     x = atomicCounterIncrement(c);
 }
 '''
-
-
-@pytest.mark.gl
-def test_legacy_bind_atomic_counter_still_works(gl_ctx, make_shader_dir):
-    """The raw, pre-existing `bind_atomic_counter(binding: int, ...)` escape hatch must keep
-    working exactly as before -- immediate bind, no name resolution, no required-set check."""
-    shader = _build(gl_ctx, make_shader_dir, 'legacy_counter', LEGACY_SRC)
-    kernel = shader.get_kernel('cs_legacy')
-
-    buf = gl_ctx.buffer(reserve=4)
-    out = gl_ctx.buffer(reserve=4)
-    kernel.bind_ssbo('Out', out)
-    kernel.bind_atomic_counter(0, buf)
-    kernel.dispatch(1, 1, 1)
-
-    (val,) = struct.unpack('I', out.read())
-    assert val == 1  # second call's pre-increment return value (0, then 1)
-
-    buf.release()
-    out.release()
 
 
 RASTER_SRC = '''\
@@ -421,12 +389,7 @@ void fs_main() {
 
 
 @pytest.mark.gl
-def test_pipeline_bind_counter_binds_immediately_and_dispatch_free_kernel_reads_it_back(gl_ctx, make_shader_dir):
-    """`Pipeline.bind_counter` has no dispatch hook to defer to (drawing happens in moderngl's
-    `VAO.render`, outside tlang -- same asymmetry as `Pipeline.bind_ssbo`), so it must bind
-    immediately. Proven end to end: render a full-screen triangle strip counting fragment
-    invocations, then read the count back through an unrelated compute kernel bound to the same
-    binding via the legacy escape hatch (Pipeline has no dispatch of its own to read through)."""
+def test_a_kernel_reads_back_what_a_pipeline_counted(gl_ctx, make_shader_dir):
     import moderngl
     from tlang import ShaderManager
 
@@ -442,8 +405,8 @@ def test_pipeline_bind_counter_binds_immediately_and_dispatch_free_kernel_reads_
 
     d = make_shader_dir({'draw_counter.tlang': RASTER_SRC, 'readback.tlang': READBACK_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    pipeline = sm.get_shader('draw_counter').get_pipeline('draw')
-    reader = sm.get_shader('readback').get_kernel('cs_read')
+    pipeline = sm['draw_counter'].pipelines['draw']
+    reader = sm['readback'].kernels['cs_read']
 
     assert set(pipeline.atomic_counters) == {'hits'}
     binding, _offset = pipeline.atomic_counters['hits']
@@ -457,13 +420,12 @@ def test_pipeline_bind_counter_binds_immediately_and_dispatch_free_kernel_reads_
     fbo = gl_ctx.framebuffer(color_attachments=[gl_ctx.texture((4, 4), 4)])
     fbo.use()
 
-    pipeline.bind_counter('hits', counter_buf)
-    vao.render(moderngl.TRIANGLE_STRIP)
+    pipeline.bind(hits=counter_buf)
+    pipeline.render(vao, moderngl.TRIANGLE_STRIP)
     gl_ctx.finish()
     gl_ctx.memory_barrier()
 
-    reader.bind_ssbo('Out', out)
-    reader.bind_atomic_counter(0, counter_buf)
+    reader.bind(Out=out, hits=counter_buf)
     reader.dispatch(1, 1, 1)
 
     (count,) = struct.unpack('I', out.read())

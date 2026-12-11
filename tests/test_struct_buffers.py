@@ -94,15 +94,15 @@ def test_gl_struct_buffers_bind_by_instance_and_dispatch(gl_ctx, make_shader_dir
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-    kernel = sm.get_shader('main').get_kernel('cs_sum')
+    kernel = sm['main'].kernels['cs_sum']
     assert {'counts', 'pairList', 'pairListPrev'} <= set(kernel.bindings)
 
     counts = gl_ctx.buffer(struct.pack('6I', 0, 0, 1, 2, 3, 4))
     pairs = gl_ctx.buffer(struct.pack('4I', 0, 0, 0, 0))
     prev = gl_ctx.buffer(struct.pack('4I', 6, 0, 5, 7))
-    kernel.bind_ssbo('counts', counts)
-    kernel.bind_ssbo('pairList', pairs)
-    kernel.bind_ssbo('pairListPrev', prev)
+    kernel.bind(counts=counts)
+    kernel.bind(pairList=pairs)
+    kernel.bind(pairListPrev=prev)
     kernel.dispatch(1, 1, 1)
 
     assert struct.unpack('6I', counts.read())[0] == 10

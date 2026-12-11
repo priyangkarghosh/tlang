@@ -45,19 +45,15 @@ import moderngl as mgl
 from tlang import ShaderManager
 
 ctx = mgl.create_context(require=460, standalone=True)  # or your window's
-shaders = ShaderManager(ctx=ctx, version='460 core', dir='shaders')
-
-post = shaders.get_shader('post')
-tonemap = post.get_kernel('tonemap')
-present = post.get_pipeline('present')
+shaders = ShaderManager('shaders')
+tonemap, present = shaders.post.tonemap, shaders.post.present
 
 scene = ctx.texture((1280, 720), 4, dtype='f2')
 screen = ctx.texture((1280, 720), 4, dtype='f2')
 triangle = ctx.vertex_array(present.mglo, [])
 
 tonemap.dispatch_for(1280, 720, _scene=scene, _screen=screen, exposure=1.5)
-present.bind(_scene=screen)
-present.render(triangle, mgl.TRIANGLES, vertices=3)
+present.render(triangle, mgl.TRIANGLES, vertices=3, _scene=screen)
 ```
 
 For a frame of many passes, a `Graph` lays them out once. It places the barriers and runs the frame
@@ -67,8 +63,7 @@ with a fraction of the CPU time:
 from tlang import Graph
 
 def draw():
-    present.bind(_scene=screen)
-    present.render(triangle, mgl.TRIANGLES, vertices=3)
+    present.render(triangle, mgl.TRIANGLES, vertices=3, _scene=screen)
 
 frame = Graph(ctx)
 frame.dispatch_for(tonemap, 1280, 720, _scene=scene, _screen=screen)
@@ -81,8 +76,8 @@ frame.launch(exposure=1.5)  # every frame
 
 - **One file per pipeline.** Vertex, fragment, geometry, tessellation and compute stages share code
   and declarations. Each is compiled on its own.
-- **Bind by name.** `bind()` takes buffers, textures, images and uniforms. Names a shader doesn't use
-  are ignored, so one dict can serve them all.
+- **Bind by name.** `bind()` takes buffers, textures, images and uniforms. Names that only
+  other shaders use are ignored, so one dict can serve them all, and misspelt ones are errors.
 - **No binding numbers.** Each kernel gets bindings for only what it uses. Pin one with
   `layout(binding = N)` if you need to.
 - **Modules.** `[include(other)]` takes in another file, and what you call of it is all you get.

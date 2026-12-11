@@ -44,7 +44,7 @@ void cs_pair() { other_data[1] = 444u; second_data[0] = 555u; }
 def shader(gl_ctx, make_shader_dir):
     d = make_shader_dir({'shadow.tlang': SRC})
     sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    s = sm.get_shader('shadow')
+    s = sm['shadow']
     assert s is not None
     return s
 
@@ -74,11 +74,11 @@ def _gl_bound(index) -> int:
 
 
 def test_shadow_hit_skips_binds_another_kernel_already_made(gl_ctx, shader, counter):
-    a, b = shader.get_kernel('cs_a'), shader.get_kernel('cs_b')
+    a, b = shader.kernels['cs_a'], shader.kernels['cs_b']
     assert a.bindings['Shared'] == b.bindings['Shared']
     buf = gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf)
-    b.bind_ssbo('Shared', buf)
+    a.bind(Shared=buf)
+    b.bind(Shared=buf)
 
     for _ in range(4):
         a.dispatch(1, 1, 1)
@@ -90,11 +90,11 @@ def test_shadow_hit_skips_binds_another_kernel_already_made(gl_ctx, shader, coun
 
 
 def test_shadow_miss_when_another_kernel_overwrote_the_index(gl_ctx, shader, counter):
-    a, other = shader.get_kernel('cs_a'), shader.get_kernel('cs_other')
+    a, other = shader.kernels['cs_a'], shader.kernels['cs_other']
     assert a.bindings['Shared'] == other.bindings['Other']
     buf_a, buf_o = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf_a)
-    other.bind_ssbo('Other', buf_o)
+    a.bind(Shared=buf_a)
+    other.bind(Other=buf_o)
 
     a.dispatch(1, 1, 1)
     other.dispatch(1, 1, 1)
@@ -105,10 +105,10 @@ def test_shadow_miss_when_another_kernel_overwrote_the_index(gl_ctx, shader, cou
 
 
 def test_invalidate_bindings_after_a_raw_rebind(gl_ctx, shader, counter):
-    a = shader.get_kernel('cs_a')
+    a = shader.kernels['cs_a']
     index = a.bindings['Shared']
     buf, intruder = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf)
+    a.bind(Shared=buf)
     a.dispatch(1, 1, 1)
     assert len(counter) == 1
 
@@ -120,25 +120,10 @@ def test_invalidate_bindings_after_a_raw_rebind(gl_ctx, shader, counter):
     assert _words(buf, 1) == (111,) and _words(intruder, 1) == (0,)
 
 
-def test_bump_generation_after_a_raw_rebind_also_invalidates(gl_ctx, shader, counter):
-    from tlang.runtime.kernel import bump_ssbo_table_generation
-
-    a = shader.get_kernel('cs_a')
-    index = a.bindings['Shared']
-    buf, intruder = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf)
-    a.dispatch(1, 1, 1)
-
-    glBindBufferRange(GL_SHADER_STORAGE_BUFFER, index, intruder.glo, 0, 8)
-    bump_ssbo_table_generation()
-    a.dispatch(1, 1, 1)
-    assert _gl_bound(index) == buf.glo
-
-
 def test_released_buffer_whose_gl_name_is_reused_with_another_size(gl_ctx, shader):
-    a = shader.get_kernel('cs_a')
+    a = shader.kernels['cs_a']
     first = gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', first)
+    a.bind(Shared=first)
     a.dispatch(1, 1, 1)
     name = first.glo
     first.release()
@@ -147,23 +132,23 @@ def test_released_buffer_whose_gl_name_is_reused_with_another_size(gl_ctx, shade
         second = gl_ctx.buffer(reserve=256)
         if second.glo == name: break
         second.release()
-    a.bind_ssbo('Shared', second)
+    a.bind(Shared=second)
     a.dispatch(1, 1, 1)
     assert _gl_bound(a.bindings['Shared']) == second.glo
     assert _words(second, 1) == (111,)
 
 
 def test_pool_trim_then_new_temp_of_another_size(gl_ctx, shader):
-    a = shader.get_kernel('cs_a')
+    a = shader.kernels['cs_a']
     pool = tlang.BufferPool(gl_ctx)
     h = pool.alloc_temp(8)
-    a.bind_ssbo('Shared', h)
+    a.bind(Shared=h)
     a.dispatch(1, 1, 1)
     pool.free_temp(h)
     pool.trim()
 
     h2 = pool.alloc_temp(4096)
-    a.bind_ssbo('Shared', h2)
+    a.bind(Shared=h2)
     a.dispatch(1, 1, 1)
     assert _gl_bound(a.bindings['Shared']) == h2.glo
     assert _words(h2, 1) == (111,)
@@ -176,10 +161,10 @@ def _gl_bound_size(index) -> int:
 
 
 def test_resized_buffer_is_rebound_once_the_table_has_moved(gl_ctx, shader, counter):
-    a, other = shader.get_kernel('cs_a'), shader.get_kernel('cs_other')
+    a, other = shader.kernels['cs_a'], shader.kernels['cs_other']
     buf, buf_o = gl_ctx.buffer(bytes(8)), gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf)
-    other.bind_ssbo('Other', buf_o)
+    a.bind(Shared=buf)
+    other.bind(Other=buf_o)
     index = a.bindings['Shared']
     a.dispatch(1, 1, 1)
     assert _gl_bound_size(index) == 8
@@ -192,10 +177,10 @@ def test_resized_buffer_is_rebound_once_the_table_has_moved(gl_ctx, shader, coun
 
 
 def test_unchanged_buffer_is_not_rebound_after_the_table_moved(gl_ctx, shader, counter):
-    a, b = shader.get_kernel('cs_a'), shader.get_kernel('cs_b')
+    a, b = shader.kernels['cs_a'], shader.kernels['cs_b']
     buf = gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf)
-    b.bind_ssbo('Shared', buf)
+    a.bind(Shared=buf)
+    b.bind(Shared=buf)
     a.dispatch(1, 1, 1)
     b.dispatch(1, 1, 1)
     a.dispatch(1, 1, 1)
@@ -203,11 +188,11 @@ def test_unchanged_buffer_is_not_rebound_after_the_table_moved(gl_ctx, shader, c
 
 
 def test_freed_temp_raises_on_every_kernel_holding_it(gl_ctx, shader):
-    a, b = shader.get_kernel('cs_a'), shader.get_kernel('cs_b')
+    a, b = shader.kernels['cs_a'], shader.kernels['cs_b']
     pool = tlang.BufferPool(gl_ctx)
     h = pool.alloc_temp(8)
-    a.bind_ssbo('Shared', h)
-    b.bind_ssbo('Shared', h)
+    a.bind(Shared=h)
+    b.bind(Shared=h)
     a.dispatch(1, 1, 1)
     b.dispatch(1, 1, 1)
 
@@ -218,7 +203,7 @@ def test_freed_temp_raises_on_every_kernel_holding_it(gl_ctx, shader):
         b.dispatch(1, 1, 1)
 
     h2 = pool.alloc_temp(8)  # recycles the same GL buffer
-    a.bind_ssbo('Shared', h2)
+    a.bind(Shared=h2)
     a.dispatch(1, 1, 1)
     assert _words(h2, 1) == (111,)
     with pytest.raises(TlangBindingError, match='Shared'):
@@ -226,10 +211,10 @@ def test_freed_temp_raises_on_every_kernel_holding_it(gl_ctx, shader):
 
 
 def test_freed_temp_raises_even_when_the_table_already_holds_it(gl_ctx, shader, counter):
-    a = shader.get_kernel('cs_a')
+    a = shader.kernels['cs_a']
     pool = tlang.BufferPool(gl_ctx)
     h = pool.alloc_temp(8)
-    a.bind_ssbo('Shared', h)
+    a.bind(Shared=h)
     a.dispatch(1, 1, 1)
     a.dispatch(1, 1, 1)
     pool.free_temp(h)
@@ -238,21 +223,21 @@ def test_freed_temp_raises_even_when_the_table_already_holds_it(gl_ctx, shader, 
 
 
 def test_required_block_unbound_still_raises_when_another_kernel_filled_the_index(gl_ctx, shader):
-    a, pair = shader.get_kernel('cs_a'), shader.get_kernel('cs_pair')
+    a, pair = shader.kernels['cs_a'], shader.kernels['cs_pair']
     buf = gl_ctx.buffer(bytes(8))
-    a.bind_ssbo('Shared', buf)
+    a.bind(Shared=buf)
     a.dispatch(1, 1, 1)
-    pair.bind_ssbo('Other', gl_ctx.buffer(bytes(8)))
+    pair.bind(Other=gl_ctx.buffer(bytes(8)))
     with pytest.raises(TlangBindingError, match='Second'):
         pair.dispatch(1, 1, 1)
 
 
 def test_two_kernels_sharing_indices_with_different_buffers_never_cross_wire(gl_ctx, shader):
-    a, other, pair = shader.get_kernel('cs_a'), shader.get_kernel('cs_other'), shader.get_kernel('cs_pair')
+    a, other, pair = shader.kernels['cs_a'], shader.kernels['cs_other'], shader.kernels['cs_pair']
     buf_a, buf_o, buf_p1, buf_p2 = (gl_ctx.buffer(bytes(8)) for _ in range(4))
-    a.bind_ssbo('Shared', buf_a)
-    other.bind_ssbo('Other', buf_o)
-    pair.bind_ssbos(Other=buf_p1, Second=buf_p2)
+    a.bind(Shared=buf_a)
+    other.bind(Other=buf_o)
+    pair.bind(Other=buf_p1, Second=buf_p2)
 
     for _ in range(5):
         a.dispatch(1, 1, 1)
@@ -287,9 +272,9 @@ def test_indices_shared_through_wrap_and_clash_never_cross_wire(gl_ctx, make_sha
     monkeypatch.setitem(gl_ctx.info, 'GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS', 2)
     d = make_shader_dir({'wrapgl.tlang': WRAP_SRC})
     sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    s = sm.get_shader('wrapgl')
+    s = sm['wrapgl']
     assert s is not None
-    q, r, qr = s.get_kernel('cs_q'), s.get_kernel('cs_r'), s.get_kernel('cs_qr')
+    q, r, qr = s.kernels['cs_q'], s.kernels['cs_r'], s.kernels['cs_qr']
 
     # ranks tie-break by name: WrapP 0, WrapQ 1, WrapR 2 -> R wraps onto Q's index 1
     assert q.bindings['WrapQ'] == r.bindings['WrapR'] == 1
@@ -297,9 +282,9 @@ def test_indices_shared_through_wrap_and_clash_never_cross_wire(gl_ctx, make_sha
     assert qr.bindings['WrapQ'] == 1 and qr.bindings['WrapR'] == 0
 
     buf_q, buf_r, buf_a, buf_b = (gl_ctx.buffer(bytes(8)) for _ in range(4))
-    q.bind_ssbo('WrapQ', buf_q)
-    r.bind_ssbo('WrapR', buf_r)
-    qr.bind_ssbos(WrapQ=buf_a, WrapR=buf_b)
+    q.bind(WrapQ=buf_q)
+    r.bind(WrapR=buf_r)
+    qr.bind(WrapQ=buf_a, WrapR=buf_b)
     for _ in range(4):
         q.dispatch(1, 1, 1)
         assert _gl_bound(1) == buf_q.glo
@@ -328,16 +313,16 @@ void cs_y() { rel_y[0] = 6u; }
 def rel_kernels(gl_ctx, make_shader_dir):
     d = make_shader_dir({'rel.tlang': REL_SRC})
     sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    s = sm.get_shader('rel')
+    s = sm['rel']
     assert s is not None
-    return s.get_kernel('cs_x'), s.get_kernel('cs_y')
+    return s.kernels['cs_x'], s.kernels['cs_y']
 
 
 def test_pool_release_of_a_bound_buffer_is_seen_by_a_kernel_on_the_fast_path(gl_ctx, rel_kernels):
     kx, _ = rel_kernels
     pool = tlang.BufferPool(gl_ctx)
     buf = pool.persistent_buffer('rel_buf', size=16)
-    kx.bind_ssbo('RelX', buf)
+    kx.bind(RelX=buf)
     kx.dispatch(1, 1, 1)
     kx.dispatch(1, 1, 1)
 
@@ -349,8 +334,8 @@ def test_pool_release_of_a_bound_buffer_is_seen_by_a_kernel_on_the_fast_path(gl_
 def test_raw_release_of_a_buffer_the_shadow_holds_is_not_dispatched_silently(gl_ctx, rel_kernels):
     kx, ky = rel_kernels
     bx, by = gl_ctx.buffer(bytes(16)), gl_ctx.buffer(bytes(16))
-    kx.bind_ssbo('RelX', bx, 0, 16)
-    ky.bind_ssbo('RelY', by)
+    kx.bind(RelX=(bx, 0, 16))
+    ky.bind(RelY=by)
     kx.dispatch(1, 1, 1)
     ky.dispatch(1, 1, 1)   # moves the table; the shadow still holds bx at index 0
 
@@ -364,9 +349,9 @@ def test_size_minus_one_with_an_offset_records_the_bound_range(gl_ctx, shader):
     from tlang.runtime.binding_shadow import shadow_for
 
     align = int(glGetIntegerv(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT))
-    a = shader.get_kernel('cs_a')
+    a = shader.kernels['cs_a']
     buf = gl_ctx.buffer(bytes(4 * align))
-    a.bind_ssbo('Shared', buf, offset=align)
+    a.bind(Shared=(buf, align))
     a.dispatch(1, 1, 1)
     index = a.bindings['Shared']
     assert _gl_bound_size(index) == 3 * align

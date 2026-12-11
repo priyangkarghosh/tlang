@@ -37,7 +37,7 @@ def test_group_holds_the_kernels_under_its_prefix(shaders):
     assert isinstance(optics, ShaderGroup)
     assert set(optics.kernels) == {'seed', 'jump', 'probe_find', 'probe_order'}
     assert isinstance(optics.probe_find, Kernel)
-    assert optics.seed is shaders.get_shader('optics.field').get_kernel('seed')
+    assert optics.seed is shaders['optics.field'].kernels['seed']
 
 
 def test_deeper_groups_and_single_modules(shaders):
@@ -104,7 +104,7 @@ def variant_shaders(gl_ctx, make_shader_dir):
 def test_index_picks_a_variant_in_declaration_order(gl_ctx, variant_shaders):
     recip = variant_shaders.cascade.reciprocal
     kernel = recip[2, True].recip_pixel
-    assert kernel is variant_shaders.get_shader('cascade.reciprocal').get_kernel('recip_pixel', FRUSTUM=2, FLIP=True)
+    assert kernel is variant_shaders['cascade.reciprocal'].variants[('FLIP', True), ('FRUSTUM', 2)].kernels['recip_pixel']
     buf = gl_ctx.buffer(data=bytes(4))
     kernel.dispatch(Data=buf)
     assert struct.unpack('I', buf.read(4))[0] == 21
@@ -119,7 +119,7 @@ def test_bad_variant_keys_raise(variant_shaders):
         recip[1]
     with pytest.raises(KeyError, match='not a module'):
         variant_shaders.cascade[0]
-    with pytest.raises(AttributeError, match='indexing'):
+    with pytest.raises(AttributeError, match=r'reciprocal\[0, False\]\.recip_pixel'):
         recip.recip_pixel
 
 

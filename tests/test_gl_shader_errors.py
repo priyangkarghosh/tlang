@@ -58,19 +58,16 @@ def test_compile_error_raises_with_stage_and_entry_point(gl_ctx, make_shader_dir
 
 
 def test_compile_error_strict_false_logs_and_continues(gl_ctx, make_shader_dir):
-    """A module whose only kernel failed to compile is not "built" in any useful sense: plain
-    `get_shader` must report that (None), matching `.ok`/`.failures` -- not hand back a Shader
-    that merely looks empty. `allow_failed=True` still reaches it for diagnosis."""
     from tlang import ShaderManager
 
     src = "[compute(1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
     d = make_shader_dir({'bad2.tlang': src})
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
-    assert sm.get_shader('bad2') is None
+    with pytest.raises(AttributeError, match="no 'cs_bad', as module 'bad2' failed to build"):
+        sm.bad2.cs_bad
 
-    shader = sm.get_shader('bad2', allow_failed=True)
-    assert shader is not None
+    shader = sm['bad2']
     assert shader.ok is False
     assert shader.failures
     assert 'cs_bad' not in shader.kernels
@@ -94,7 +91,7 @@ void fs_good() { gl_FragDepth = 0.5; }
 """})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
     assert [str(e).split()[0] for e in sm.failures['demo']] == ['demo:4:', 'demo:10:']
-    shader = sm.get_shader('demo', allow_failed=True)
+    shader = sm['demo']
     assert not shader.ok and list(shader.kernels) == ['cs_good'] and list(shader.pipelines) == ['good']
     with pytest.raises(TlangAttributeError, match='demo:4:'):
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))

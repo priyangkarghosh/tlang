@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 from moderngl import (
-    Buffer, ComputeShader, Context, Program, StorageBlock, Texture, Uniform, UniformBlock,
+    Buffer, ComputeShader, Context, Program, Texture, Uniform, UniformBlock,
 )
 from OpenGL.GL import (
     GL_ATOMIC_COUNTER_BUFFER, GL_ATOMIC_COUNTER_BUFFER_BINDING, glBindBufferRange, glGetIntegeri_v,
@@ -27,9 +27,10 @@ from tlang.runtime.binding_shadow import (
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
-    BUFFER, IMAGE, SAMPLER, UNIFORM, Declaration, declarations, fits, fits_declared,
-    mismatch_error, route, use_texture,
+    BUFFER, COUNTER, IMAGE, SAMPLER, UNIFORM, UNIFORM_BLOCK, Declaration, declarations,
+    fits_declared, mismatch_error, use_texture,
 )
+from tlang.runtime.tree_names import TreeNames
 
 IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
 COUNTER_BYTES = 4
@@ -92,11 +93,11 @@ class Artifact:
     """A linked program and what is bound to it by name."""
     __slots__ = (
         '_ctx', '_name', '_mglo', '_buffer_source', '_bindings', '_texture_units', '_image_units',
-        '_atomic_counters', '_uniform_cache', '_binding_cache', '_ssbo_bindings',
+        '_atomic_counters', '_uniform_cache', '_names', '_ssbo_bindings',
         '_texture_bindings', '_image_bindings', '_counter_bindings', '_ubo_bindings',
         '_bound_generation', '_bound_texture_generation', '_bound_image_generation',
-        '_bound_counter_generation', '_bound_ubo_generation', '_shadow', '_ssbo_recorded',
-        '_mortal', '_death_seen', '_mortal_opaque', '_declarations', '_routed', '_plan',
+        '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
+        '_mortal', '_death_seen', '_sourced', '_declarations', '_plan',
     )
 
     # for error messages
@@ -104,9 +105,6 @@ class Artifact:
     _RAN = 'run'
     _RUNNING = 'running'
     _OPT_OUT = ''
-
-    # whether binding writes to GL at once
-    _IMMEDIATE = False
 
     def __init__(
         self, ctx: Context, name: str, program: ComputeShader | Program,
@@ -119,6 +117,8 @@ class Artifact:
         self._name = name
         self._mglo = program
         self._buffer_source: Mapping[str, Buffer] | None = None
+        self._sourced: set[str] = set()  # the buffers bound from it
+        self._names: TreeNames | None = None
 
         # what the program uses, and where tlang put it
         self._bindings = dict(bindings or {})
@@ -133,7 +133,6 @@ class Artifact:
         self._counter_bindings: dict[str, tuple[Buffer, int]] = {}
         self._ubo_bindings: dict[str, tuple[Buffer, int, int, int]] = {}  # ends with its index
         self._uniform_cache: dict[str, Any] = {}
-        self._ssbo_recorded = 0  # how many of `_bindings` are in `_ssbo_bindings`
 
         # each table's generation when this last bound its resources there
         self._bound_generation = -1
@@ -143,16 +142,13 @@ class Artifact:
         self._bound_ubo_generation = -1
         self._shadow = shadow_for(ctx)
 
-        # bound resources that can be freed under it: temp buffers, and others by (table, name)
+        # bound buffers that may be freed
         self._mortal: dict[str, TempHandle] = {}
-        self._mortal_opaque: dict[tuple[str, str], Any] = {}
         self._death_seen = -1
 
         # found on first use
-        self._binding_cache: dict[str, int] = {}
         self._declarations: dict[str, Declaration] | None = None
-        self._routed: frozenset[str] = NOTHING  # every declared name but the buffers'
-        self._plan: dict[str, tuple[str, Uniform | None]] = {}  # each one's kind and uniform
+        self._plan: dict[str, tuple[str, Uniform | None]] = {}  # each name's kind and uniform
 
     @property
     def ctx(self) -> Context: return self._ctx
@@ -199,11 +195,8 @@ class Artifact:
                 self._mglo, self._bindings, self._texture_units, self._image_units,
                 self._atomic_counters,
             )
-            self._routed = frozenset(declared.keys() - self._bindings.keys())
-            self._plan = {
-                name: (kind, self._mglo[name] if kind == UNIFORM else None)
-                for name in self._routed for kind in (declared[name][0],)
-            }
+            self._plan = {name: (kind, self._mglo[name] if kind == UNIFORM else None)
+                          for name, (kind, _) in declared.items()}
         return self._declarations
 
     @property
@@ -220,95 +213,81 @@ class Artifact:
 
     @property
     def buffer_source(self) -> Mapping[str, Buffer] | None:
-        """Where `bind()` looks for buffers it wasn't given, such as a `BufferPool`."""
+        """Where it finds the buffers it isn't given, such as a `BufferPool`."""
         return self._buffer_source
 
     @buffer_source.setter
     def buffer_source(self, value: Mapping[str, Buffer] | None) -> None:
         self._buffer_source = value
 
-    def __getitem__(self, uniform: str) -> Any: return self._mglo[uniform]
-
-    def __setitem__(self, uniform: str, value: Any) -> None: self.set_uniform(uniform, value)
-
-    def __contains__(self, value: str) -> bool: return value in self._mglo
-
-    def bind(self, **explicit: Any) -> None:
+    def bind(self, **resources: Any) -> None:
         """Binds buffers, textures, images, counters and uniforms by name.
 
-        Names it doesn't use are ignored. A buffer that isn't given comes from `buffer_source`, or
-        else stays as it was.
+        They stay bound until replaced. Those that only other shaders use are ignored.
         """
-        self._bind(explicit)
+        self._bind(resources)
 
     def _bind(self, given: Mapping[str, Any]) -> None:
         # bind() without copying a dict that many kernels share
-        decls, ssbos, source = self.resource_declarations, self._ssbo_bindings, self._buffer_source
-        deferred = not self._IMMEDIATE
-
-        buffers: list[tuple[str, Any]] = []
-        for name in self._bindings:
-            origin = ''
-            if name in given: value = given[name]
-            elif name == PRINTF_BUFFER_HANDLE: continue  # bound when it was built
-            elif source is not None and name in source:
-                value, origin = source[name], ' from the bound buffer source'
-            elif name in ssbos: continue
-            else: raise self._no_buffer(name)
-
-            prev = ssbos.get(name)
-            if deferred and prev is not None and prev[0] is value and prev[1] == 0 \
-                    and prev[2] == -1: continue
-            if not fits(BUFFER, value):
-                raise mismatch_error(self._KIND, self._name, name, decls[name], value, origin)
-            buffers.append((name, value))
-
-        # walks the shorter of the two
-        routed = self._routed
-        if len(given) <= len(routed): names = routed.intersection(given)
-        else: names = [name for name in routed if name in given]
+        declared, plan = self.resource_declarations, self._plan
+        self._check_names(given)
+        if self._buffer_source is not None: given = self._with_sourced(given)
 
         changed: list[tuple[str, str, Uniform | None, Any]] = []
-        for name in names:
+        for name in given.keys() & plan.keys():
             value = given[name]
-            kind, uniform = self._plan[name]
+            kind, uniform = plan[name]
             if kind == UNIFORM:
                 if type(value) in _SCALARS: same = self._uniform_cache.get(name, _NOT_SET) == value
                 else: same = self._is_set(name, value)
-            elif kind == SAMPLER: same = deferred and self._texture_bindings.get(name) is value
+            elif kind == BUFFER:
+                held = self._ssbo_bindings.get(name)
+                same = held is not None and held[0] is value and held[1:3] == (0, -1)
+            elif kind == SAMPLER: same = self._texture_bindings.get(name) is value
             elif kind == IMAGE:
                 image = self._image_bindings.get(name)
-                same = (deferred and image is not None and image[0] is value
-                        and image[1:] == IMAGE_DEFAULTS)
+                same = image is not None and image[0] is value and image[1:] == IMAGE_DEFAULTS
             else: same = False
             if same: continue
-            if not fits_declared(decls[name], value):
-                raise mismatch_error(self._KIND, self._name, name, decls[name], value)
+            if not fits_declared(declared[name], value):
+                raise mismatch_error(self._KIND, self._name, name, declared[name], value)
             changed.append((name, kind, uniform, value))
 
         # every value fits, so none is left half bound
-        for name, value in buffers:
-            if isinstance(value, tuple): self.bind_ssbo(name, *value)
-            else: self.bind_ssbo(name, value)
         for name, kind, uniform, value in changed:
             if uniform is not None: self._write_uniform(name, uniform, value)
-            else: route(self, name, kind, value)
+            else: self._hold(name, kind, value)
 
-    def _no_buffer(self, name: str) -> TlangBindingError:
-        needs = f"requires buffer '{name}' but it was not"
-        if self._buffer_source is None: return self._error(f'{needs} in the provided buffers')
-        near = difflib.get_close_matches(name, sorted(self._buffer_source), n=1)
-        hint = f" Did you mean '{near[0]}'?" if near else ''
-        return self._error(f'{needs} found in the bound buffer source.{hint}')
+    def _with_sourced(self, given: Mapping[str, Any]) -> Mapping[str, Any]:
+        source, sourced = self._buffer_source, self._sourced
+        sourced.difference_update(given)
+        sourced.update(n for n in self._bindings
+                       if n not in given and n not in self._ssbo_bindings and n in source)
+        return {n: source[n] for n in sourced if n in source} | given
 
-    def set_uniform(self, uniform: str, value: Any) -> None:
-        if self._is_set(uniform, value): return
-        member = self._mglo.get(uniform, None)
-        if not isinstance(member, Uniform): raise self._unknown(uniform, 'a uniform')
-        self._write_uniform(uniform, member, value)
+    def _check_names(self, given: Mapping[str, Any]) -> None:
+        # one that no shader mentions is misspelt
+        if self._names is not None: self._names.check(given, self)
 
-    def set_uniforms(self, **uniforms: Any) -> None:
-        for name, value in uniforms.items(): self.set_uniform(name, value)
+    def _hold(self, name: str, kind: str, value: Any) -> None:
+        resource = value[0] if isinstance(value, tuple) else value
+        if isinstance(resource, TempHandle):
+            self._mortal[name] = resource
+            self._death_seen = -1
+        else: self._mortal.pop(name, None)
+
+        if kind == SAMPLER:
+            self._hold_texture(name, value)
+            return
+        hold = {BUFFER: self._hold_buffer, IMAGE: self._hold_image, COUNTER: self._hold_counter,
+                UNIFORM_BLOCK: self._hold_uniform_block}[kind]
+        if isinstance(value, tuple): hold(name, *value)
+        else: hold(name, value)
+
+    def _set_uniform(self, name: str, value: Any) -> None:
+        if self._is_set(name, value): return
+        uniform = self._plan[name][1]
+        self._write_uniform(name, uniform, value)
 
     def _is_set(self, name: str, value: Any) -> bool:
         # a list changed in place would equal itself and never be sent again
@@ -320,134 +299,67 @@ class Artifact:
         self._uniform_cache[name] = value
         uniform_writes[0] += 1
 
-    def bind_ssbo(self, buffer_name: str, buffer: Buffer, offset: int = 0, size: int = -1) -> None:
-        """Binds a buffer. A `size` of -1 means the rest of it."""
-        index = self._resolve_ssbo_binding(buffer_name)
-        prev = self._ssbo_bindings.get(buffer_name)
+    def _hold_buffer(self, name: str, buffer: Buffer, offset: int = 0, size: int = -1) -> None:
+        # a size of -1 means the rest of it
+        prev = self._ssbo_bindings.get(name)
         if prev is not None and prev[0] is buffer and prev[1] == offset and prev[2] == size: return
 
-        raw = buffer
-        if type(buffer) is TempHandle:
-            raw = buffer._buffer
-            self._mortal[buffer_name] = buffer
-            self._death_seen = -1
-        else: self._mortal.pop(buffer_name, None)
-
-        if prev is None and buffer_name in self._bindings: self._ssbo_recorded += 1
-        self._ssbo_bindings[buffer_name] = buffer, offset, size, index, raw
+        raw = buffer._buffer if isinstance(buffer, TempHandle) else buffer
+        self._ssbo_bindings[name] = buffer, offset, size, self._bindings[name], raw
         self._bound_generation = -1
 
-    def bind_ssbos(self, **buffers: Buffer | tuple[Buffer, int, int]) -> None:
-        for name, value in buffers.items():
-            if isinstance(value, tuple): self.bind_ssbo(name, *value)
-            else: self.bind_ssbo(name, value)
-
-    def bind_texture(self, name: str, texture: Texture | Sequence[Texture]) -> None:
-        """Binds a texture to a sampler, or a sequence of them to a sampler array."""
-        self._resolve_texture_unit(name)
+    def _hold_texture(self, name: str, texture: Texture | Sequence[Texture]) -> None:
         if self._texture_bindings.get(name) is texture: return
 
         # the caller can change a list later
         self._texture_bindings[name] = tuple(texture) if isinstance(texture, list) else texture
-        self._note_mortal('texture', name, texture)
         self._bound_texture_generation = -1
 
-    def bind_textures(self, **textures: Texture | Sequence[Texture]) -> None:
-        for name, texture in textures.items(): self.bind_texture(name, texture)
-
-    def bind_image(
+    def _hold_image(
         self, name: str, image: Texture, read: bool = True, write: bool = True, level: int = 0,
         format: int = 0,
     ) -> None:
-        """Binds one level of a texture to an image uniform."""
-        self._resolve_image_unit(name)
         record = image, read, write, level, format
         prev = self._image_bindings.get(name)
         if prev is not None and prev[0] is image and prev[1:] == record[1:]: return
 
         self._image_bindings[name] = record
-        self._note_mortal('image', name, image)
         self._bound_image_generation = -1
 
-    def bind_images(self, **images: Texture | tuple[Texture, bool, bool, int, int]) -> None:
-        for name, value in images.items():
-            if isinstance(value, tuple): self.bind_image(name, *value)
-            else: self.bind_image(name, value)
-
-    def bind_counter(self, name: str, buffer: Buffer, offset: int = 0) -> None:
-        """Binds a buffer to an atomic counter.
-
-        `offset` is where the counter's binding starts. Counters that share a binding need the same
-        buffer and offset.
-        """
-        self._resolve_counter_binding(name)
+    def _hold_counter(self, name: str, buffer: Buffer, offset: int = 0) -> None:
+        # `offset` is where the counter's binding starts, which other counters may share
         prev = self._counter_bindings.get(name)
         if prev is not None and prev[0] is buffer and prev[1] == offset: return
 
         self._counter_bindings[name] = buffer, offset
-        self._note_mortal('counter', name, buffer)
         self._bound_counter_generation = -1
 
-    def bind_counters(self, **counters: Buffer | tuple[Buffer, int]) -> None:
-        for name, value in counters.items():
-            if isinstance(value, tuple): self.bind_counter(name, *value)
-            else: self.bind_counter(name, value)
-
-    def bind_ubo(self, block_name: str, buffer: Buffer, offset: int = 0, size: int = -1) -> None:
-        """Binds a buffer to a uniform block."""
-        prev = self._ubo_bindings.get(block_name)
-        index = prev[3] if prev is not None else self._resolve_ubo_binding(block_name)
+    def _hold_uniform_block(
+        self, name: str, buffer: Buffer, offset: int = 0, size: int = -1,
+    ) -> None:
+        prev = self._ubo_bindings.get(name)
+        index = prev[3] if prev is not None else self._mglo[name].binding
 
         current = self._bound_ubo_generation in (-1, UNIFORM_BLOCKS.generation)
         buffer.bind_to_uniform_block(index, offset=offset, size=size)
-        self._ubo_bindings[block_name] = buffer, offset, size, index
-        self._note_mortal('uniform block', block_name, buffer)
+        self._ubo_bindings[name] = buffer, offset, size, index
         generation = UNIFORM_BLOCKS.bump()
         if current: self._bound_ubo_generation = generation
-
-    def bind_ubos(self, **buffers: Buffer | tuple[Buffer, int, int]) -> None:
-        for name, value in buffers.items():
-            if isinstance(value, tuple): self.bind_ubo(name, *value)
-            else: self.bind_ubo(name, value)
-
-    def _resolve_ssbo_binding(self, buffer_name: str) -> int:
-        if (index := self._bindings.get(buffer_name)) is not None: return index
-        if (index := self._binding_cache.get(buffer_name)) is not None: return index
-
-        # a block that tlang didn't place
-        block = self._mglo.get(buffer_name, None)
-        if not isinstance(block, StorageBlock):
-            raise self._unknown(buffer_name, 'a valid buffer block (Missing binding)')
-        self._binding_cache[buffer_name] = block.binding
-        return block.binding
-
-    def _resolve_ubo_binding(self, block_name: str) -> int:
-        block = self._mglo.get(block_name, None)
-        if not isinstance(block, UniformBlock):
-            raise self._unknown(block_name, 'a valid uniform block (Missing binding)')
-        return block.binding
-
-    def _resolve_texture_unit(self, name: str) -> int | tuple[int, ...]:
-        if (unit := self._texture_units.get(name)) is not None: return unit
-        raise self._unknown(name, 'a declared texture (sampler) uniform')
-
-    def _resolve_image_unit(self, name: str) -> int:
-        if (unit := self._image_units.get(name)) is not None: return unit
-        raise self._unknown(name, 'a declared image uniform')
-
-    def _resolve_counter_binding(self, name: str) -> tuple[int, int]:
-        if (place := self._atomic_counters.get(name)) is not None: return place
-        raise self._unknown(name, 'a declared atomic counter uniform')
-
-    def _unknown(self, name: str, what: str) -> TlangBindingError:
-        return TlangBindingError(f"'{name}' is not {what}", SourceLocation(module=self._name))
 
     def _error(self, message: str) -> TlangBindingError:
         location = SourceLocation(module=self._name)
         return TlangBindingError(f"{self._KIND} '{self._name}' {message}", location)
 
+    def _prepare(
+        self, bindings: Mapping[str, Any], allow_unbound: frozenset[str] | set[str] = NOTHING,
+    ) -> None:
+        # what comes before it runs
+        if bindings or self._buffer_source is not None: self._bind(bindings)
+        self._assert_bindings(allow_unbound)
+
     def _assert_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         # checks that everything it uses is bound, and binds again what others replaced
+        if self._mortal and self._death_seen != death_epoch[0]: self._check_alive()
         self._assert_ssbo_bindings(allow_unbound)
         if self._texture_units: self._assert_texture_bindings(allow_unbound)
         if self._image_units: self._assert_image_bindings(allow_unbound)
@@ -455,13 +367,8 @@ class Artifact:
         if self._ubo_bindings: self._assert_ubo_bindings()
 
     def _assert_ssbo_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
-        if self._ssbo_recorded < len(self._bindings):
+        if len(self._ssbo_bindings) < len(self._bindings):
             self._check_bound('buffer', self._bindings, self._ssbo_bindings, allow_unbound)
-
-        if self._mortal and self._death_seen != death_epoch[0]:
-            for name, handle in self._mortal.items():
-                if not handle._alive: raise self._freed('buffer', name)
-            self._death_seen = death_epoch[0]
 
         if self._bound_generation != BUFFERS.generation:
             self._write_ssbos(self._ssbo_bindings.values())
@@ -486,7 +393,6 @@ class Artifact:
     def _assert_texture_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         if len(self._texture_bindings) < len(self._texture_units):
             self._check_bound('texture', self._texture_units, self._texture_bindings, allow_unbound)
-        if self._mortal_opaque: self._check_alive('texture')
 
         if self._bound_texture_generation != TEXTURES.generation:
             # bumps first, in case binding fails halfway
@@ -498,7 +404,6 @@ class Artifact:
     def _assert_image_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         if len(self._image_bindings) < len(self._image_units):
             self._check_bound('image', self._image_units, self._image_bindings, allow_unbound)
-        if self._mortal_opaque: self._check_alive('image')
 
         if self._bound_image_generation != IMAGES.generation:
             if self._image_bindings: IMAGES.bump()
@@ -511,7 +416,6 @@ class Artifact:
         image.bind_to_image(unit, read=read, write=write, level=level, format=format)
 
     def _assert_counter_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
-        if self._mortal_opaque: self._check_alive('counter')
         if len(self._counter_bindings) < len(self._atomic_counters):
             self._check_counters(allow_unbound)
         if self._bound_counter_generation == COUNTERS.generation: return
@@ -539,7 +443,7 @@ class Artifact:
             if bound[0]: continue
             raise self._error(
                 f"{self._RAN} with atomic counter '{name}' unbound: nothing is bound at "
-                f"atomic-counter binding {binding} (bind it with bind_counter('{name}', ...)"
+                f"atomic-counter binding {binding} (bind it with bind({name}=...)"
                 f"{self._OPT_OUT})")
 
     def _write_counter(self, binding: int, buffer: Buffer, offset: int) -> None:
@@ -549,7 +453,6 @@ class Artifact:
                     max(ends))
 
     def _assert_ubo_bindings(self) -> None:
-        if self._mortal_opaque: self._check_alive('uniform block')
         if self._bound_ubo_generation == UNIFORM_BLOCKS.generation: return
 
         generation = UNIFORM_BLOCKS.bump()
@@ -562,20 +465,18 @@ class Artifact:
         allow_unbound: frozenset[str] | set[str],
     ) -> None:
         missing = sorted(n for n in needed if n not in bound and n not in allow_unbound)
-        if missing:
-            raise self._error(f"{self._RAN} with required {what}(s) never bound: "
-                              f"{', '.join(missing)} (bind them first{self._OPT_OUT})")
+        if not missing: return
+        hint = ''
+        if what == 'buffer' and self._buffer_source is not None:
+            near = difflib.get_close_matches(missing[0], self._buffer_source, n=1)
+            hint = f". Its buffer source has '{near[0]}'" if near else ''
+        raise self._error(f"{self._RAN} with required {what}(s) never bound: "
+                          f"{', '.join(missing)} (bind them first{self._OPT_OUT}){hint}")
 
-    def _note_mortal(self, table: str, name: str, resource: Any) -> None:
-        # a resource with an `alive` can be freed while it is bound
-        if hasattr(resource, 'alive'): self._mortal_opaque[table, name] = resource
-        else: self._mortal_opaque.pop((table, name), None)
-
-    def _check_alive(self, table: str) -> None:
-        for (its_table, name), resource in self._mortal_opaque.items():
-            if its_table == table and not resource.alive: raise self._freed(table, name)
-
-    def _freed(self, what: str, name: str) -> TlangBindingError:
-        return TlangBindingError(
-            f"{self._KIND} '{self._name}': {what} bound to '{name}' has been freed -- bind it "
-            f"again before {self._RUNNING}", SourceLocation(module=self._name))
+    def _check_alive(self) -> None:
+        for name, handle in self._mortal.items():
+            if handle.alive: continue
+            raise TlangBindingError(
+                f"{self._KIND} '{self._name}': buffer bound to '{name}' has been freed -- bind it "
+                f"again before {self._RUNNING}", SourceLocation(module=self._name))
+        self._death_seen = death_epoch[0]

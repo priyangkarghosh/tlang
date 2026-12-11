@@ -27,11 +27,16 @@
 #                such restriction -- see the array test, which passes at 430.
 # -------------------------------------------------------------
 
+from types import SimpleNamespace
+
 import pytest
 
 from tlang.errors import TlangAttributeError
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.frontend.interface_registry import check_extern_value, parse_extern_default
+
+# for a build that fails before it links
+NO_GL = SimpleNamespace(info={})
 
 GLSL_VERSION_FOR_CONST_LAYOUT = '440 core'
 
@@ -215,8 +220,8 @@ def test_shader_manager_exposes_resolved_externs(make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': "[extern] int BLOCK_SIZE;\n"})
-    sm = ShaderManager(ctx=None, version='430 core', dir=str(d), constants={'BLOCK_SIZE': 256})
-    shader = sm.get_shader('demo')
+    sm = ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), constants={'BLOCK_SIZE': 256})
+    shader = sm['demo']
     assert shader is not None
     assert shader.externs['BLOCK_SIZE'].value == 256
     assert shader.externs['BLOCK_SIZE'].literal == '256'
@@ -285,10 +290,10 @@ def test_jinja_templating_still_works_alongside_extern(make_shader_dir):
     )
     d = make_shader_dir({'demo.tlang': src})
     sm = ShaderManager(
-        ctx=None, version='430 core', dir=str(d),
+        ctx=NO_GL, version='430 core', dir=str(d),
         constants={'BLOCK_SIZE': 256, 'DOUBLE': 8},
     )
-    shader = sm.get_shader('demo')
+    shader = sm['demo']
     assert shader is not None
     assert shader.externs['BLOCK_SIZE'].value == 256
 
@@ -323,9 +328,9 @@ def test_gl_extern_constant_resolves_ordering_for_the_group_size(gl_ctx, make_sh
 
     d = make_shader_dir({'demo.tlang': EXTERN_NUMTHREADS_SRC})
     sm = ShaderManager(ctx=gl_ctx, version=GLSL_VERSION_FOR_CONST_LAYOUT, dir=str(d), constants={'BS': 256})
-    shader = sm.get_shader('demo')
+    shader = sm['demo']
     assert shader is not None
-    kernel = shader.get_kernel('cs_extern')
+    kernel = shader.kernels['cs_extern']
     assert kernel.local_size == (256, 1, 1)
 
 
@@ -353,7 +358,7 @@ def test_gl_array_sized_by_extern_constant_compiles(gl_ctx, make_shader_dir):
 
     d = make_shader_dir({'demo.tlang': EXTERN_ARRAY_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'N': 64})
-    shader = sm.get_shader('demo')
+    shader = sm['demo']
     assert shader is not None
     assert shader.ok
     assert 'cs_array' in shader.kernels

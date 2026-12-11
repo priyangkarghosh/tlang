@@ -189,13 +189,13 @@ def test_gl_coherent_buffer_member_builds_and_dispatches(gl_ctx, make_shader_dir
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-    sh = sm.get_shader('demo')
-    kernel = sh.get_kernel('cs_go')
+    sh = sm['demo']
+    kernel = sh.kernels['cs_go']
 
     assert 'xs' in kernel.bindings
 
     data = gl_ctx.buffer(struct.pack('I', 41))
-    kernel.bind_ssbo('xs', data)
+    kernel.bind(xs=data)
     kernel.dispatch(1, 1, 1)
 
     (result,) = struct.unpack('I', data.read())
