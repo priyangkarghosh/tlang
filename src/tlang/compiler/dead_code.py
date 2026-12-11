@@ -13,7 +13,9 @@ from functools import lru_cache
 import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
-from tlang.compiler.glsl_scan import mask, macro_bodies, match_brace, split_top_level, statement_field_names, used_macros
+from tlang.compiler.glsl_scan import (
+    macro_bodies, mask, match_brace, splice, split_top_level, statement_field_names, used_macros, words,
+)
 from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -31,8 +33,8 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
     `remove_dead_functions` must run first, and the bindings be assigned after.
     """
     masked = mask(src)
-    macros = used_macros(src, masked)
-    removable: list[tuple[int, int]] = []
+    uses = words(f'{masked} {used_macros(src, masked)}')
+    removable: list[tuple[int, int, str]] = []
 
     for keyword in keywords:
         pattern = BLOCK_PATTERN[keyword]
@@ -59,46 +61,24 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
                 logger.warning("DCE: %s block '%s' has no field/instance name to check -- keeping.", keyword, block_name)
                 continue
 
-            rest = f'{masked[:lm.start()]} {macros} {masked[block_end:]}'
-            if any(re.search(r'\b' + re.escape(n) + r'\b', rest) for n in search_names):
-                continue
+            inside = words(masked[lm.start():block_end])
+            if any(uses[name] > inside[name] for name in search_names): continue
+            removable.append((lm.start(), block_end, ''))
 
-            removable.append((lm.start(), block_end))
-
-    if not removable: return src
-    removable.sort()
-
-    # the newlines stay, to keep the lines of errors right
-    out, cursor = [], 0
-    for start, end in removable:
-        out.append(src[cursor:start])
-        out.append('\n' * src.count('\n', start, end))
-        cursor = end
-    out.append(src[cursor:])
-    return ''.join(out)
+    return splice(src, removable)
 
 
 def remove_dead_opaque(src: str) -> str:
     """Removes the samplers and images nothing names."""
     masked = mask(src)
-    uses = f'{masked} {used_macros(src, masked)}'
-    removable: list[tuple[int, int]] = []
+    uses = words(f'{masked} {used_macros(src, masked)}')
+    removable: list[tuple[int, int, str]] = []
     for pattern in OPAQUE_PATTERN.values():
         for m in pattern.finditer(masked):
-            name = m.group(2)
-            if len(re.findall(r'\b' + re.escape(name) + r'\b', uses)) > 1: continue
+            if uses[m.group(2)] > 1: continue
             prefix = OPAQUE_PREFIX_PATTERN.search(masked, 0, m.start())
-            removable.append((prefix.start() if prefix else m.start(), m.end()))
-    if not removable: return src
-    removable.sort()
-
-    out, cursor = [], 0
-    for start, end in removable:
-        out.append(src[cursor:start])
-        out.append('\n' * src.count('\n', start, end))
-        cursor = end
-    out.append(src[cursor:])
-    return ''.join(out)
+            removable.append((prefix.start() if prefix else m.start(), m.end(), ''))
+    return splice(src, removable)
 
 
 def _function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
@@ -167,7 +147,7 @@ def _analyze_reachability(
     module_scope_text.append(masked[cursor:])
     module_calls = {m.group(1) for m in CALL_SITE_PATTERN.finditer(''.join(module_scope_text))}
 
-    macros = set(re.findall(r'\w+', used_macros(src, masked)))
+    macros = words(used_macros(src, masked)).keys()
     roots = {'main'} | ((module_calls | macros) & by_name.keys())
     reachable: set[str] = set()
     stack = list(roots)
@@ -189,17 +169,8 @@ def remove_dead_functions(src: str) -> str:
     if (analysis := _analyze_reachability(src)) is None: return src
     spans, reachable, _ = analysis
 
-    removable = [(def_start, def_end) for name, def_start, def_end, _, _ in spans if name not in reachable]
-    if not removable: return src
-    removable.sort()
-
-    out, cursor = [], 0
-    for start, end in removable:
-        out.append(src[cursor:start])
-        out.append('\n' * src.count('\n', start, end))
-        cursor = end
-    out.append(src[cursor:])
-    return ''.join(out)
+    removable = [(def_start, def_end, '') for name, def_start, def_end, _, _ in spans if name not in reachable]
+    return splice(src, removable)
 
 
 def find_missing_export_calls(src: str) -> set[str]:

@@ -6,6 +6,8 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+from collections import Counter
+from collections.abc import Iterable
 from functools import lru_cache
 
 import regex as re
@@ -29,6 +31,8 @@ def mask(src: str) -> str:
 
 
 _NOT_NEWLINE = re.compile(r'[^\n]')
+_WORD = re.compile(r'\w+')
+_BRACE = re.compile(r'[{}]')
 
 
 def _blank(match: re.Match) -> str:
@@ -52,21 +56,33 @@ def used_macros(src: str, masked: str) -> str:
     """The text of the macros that `masked`, or another such macro, names."""
     bodies, text = macro_bodies(src), masked
     used: list[str] = []
-    while (names := [name for name in bodies if re.search(rf'\b{name}\b', text)]):
+    while bodies and (names := words(text).keys() & bodies.keys()):
         text = ' '.join(bodies.pop(name) for name in names)
         used.append(text)
     return ' '.join(used)
 
 
+def words(text: str) -> Counter[str]:
+    """How often each word is in `text`."""
+    return Counter(_WORD.findall(text))
+
+
 def match_brace(text: str, open_pos: int) -> int | None:
     """Where the brace at `open_pos` closes, or None."""
     depth = 0
-    for i in range(open_pos, len(text)):
-        if text[i] == '{': depth += 1
-        elif text[i] == '}':
-            depth -= 1
-            if depth == 0: return i
+    for m in _BRACE.finditer(text, open_pos):
+        depth += 1 if m.group() == '{' else -1
+        if not depth: return m.start()
     return None
+
+
+def splice(src: str, edits: Iterable[tuple[int, int, str]]) -> str:
+    """`src` with the text from one place to another replaced, keeping its newlines."""
+    out, cursor = [], 0
+    for start, end, text in sorted(edits):
+        out += src[cursor:start], text, '\n' * (src.count('\n', start, end) - text.count('\n'))
+        cursor = end
+    return ''.join(out) + src[cursor:]
 
 
 def split_top_level(body: str) -> list[str]:

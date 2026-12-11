@@ -7,7 +7,7 @@
 
 import regex as re
 
-from tlang.compiler.glsl_scan import mask
+from tlang.compiler.glsl_scan import mask, splice
 from tlang.errors import SourceLocation, TlangBindingError
 
 BUFFER_QUALIFIER = r'(?:readonly|writeonly|coherent|volatile|restrict)'
@@ -66,14 +66,6 @@ _CONSTANT = r'(?m)^[ \t]*(?:#[ \t]*define[ \t]+{0}[ \t]+|const\s+u?int\s+{0}\s*=
 _WINDOW = 300  # how far back a declaration's qualifiers may start
 
 
-def _splice(src: str, edits: list[tuple[int, int, str]]) -> str:
-    out, cursor = [], 0
-    for start, end, text in sorted(edits):
-        out += src[cursor:start], text, '\n' * (src.count('\n', start, end) - text.count('\n'))
-        cursor = end
-    return ''.join(out) + src[cursor:]
-
-
 def _before(masked: str, pos: int) -> tuple[int, str, str]:
     """Where the qualifiers that end at `pos` start, the arguments of their layouts, and the rest."""
     if (m := _BEFORE.search(masked, max(0, pos - _WINDOW), pos)) is None: return pos, '', ''
@@ -91,7 +83,7 @@ def resolve_bindings(src: str, module: str) -> str:
             raise TlangBindingError(f"'binding = {name}': a binding is a number, or a name defined as one",
                                     SourceLocation(module))
         edits.append((*m.span(1), value.group(1)))
-    return _splice(src, edits)
+    return splice(src, edits)
 
 
 def normalize_declarations(src: str) -> str:
@@ -117,4 +109,4 @@ def normalize_declarations(src: str) -> str:
         edits.append((start, m.end(), ' '.join(
             ' '.join(f'{head}uniform {qualifiers} {kind} {name.strip()};'.split()) for name in names.split(',')
         )))
-    return _splice(src, edits) if edits else src
+    return splice(src, edits) if edits else src

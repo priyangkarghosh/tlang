@@ -9,7 +9,7 @@
 import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN
-from tlang.compiler.glsl_scan import FIELD_QUALIFIER_WORDS, mask, match_brace, split_top_level
+from tlang.compiler.glsl_scan import FIELD_QUALIFIER_WORDS, mask, match_brace, splice, split_top_level
 
 _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
 _RUNTIME_ARRAY_PATTERN = re.compile(r'\[\s*\]\s*$')
@@ -55,7 +55,7 @@ def expand_struct_buffers(src: str) -> str:
     structs, spans = _runtime_structs(src, masked)
     if not structs: return src
 
-    edits: list[tuple[int, int, str]] = [(a, b, '\n' * src.count('\n', a, b)) for a, b in spans]
+    edits: list[tuple[int, int, str]] = [(a, b, '') for a, b in spans]
 
     for m in BLOCK_PATTERN['buffer'].finditer(masked):
         open_brace = m.end() - 1
@@ -76,10 +76,4 @@ def expand_struct_buffers(src: str) -> str:
         trail = body[len(body.rstrip()):]
         edits.append((open_brace + 1, tail.end(), f'{lead}{fields}{trail}}} {instance};'))
 
-    out, cursor = [], 0
-    for start, end, text in sorted(edits):
-        out.append(src[cursor:start])
-        out.append(text)
-        cursor = end
-    out.append(src[cursor:])
-    return ''.join(out)
+    return splice(src, edits)

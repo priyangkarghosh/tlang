@@ -12,7 +12,7 @@ from typing import Any
 import regex as re
 
 from tlang.compiler.dead_code import _function_spans
-from tlang.compiler.glsl_scan import mask, match_brace, split_top_level
+from tlang.compiler.glsl_scan import mask, match_brace, splice, split_top_level
 from tlang.frontend.interface_registry import EXTERN_TYPES, check_extern_value, extern_literal
 
 _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
@@ -170,9 +170,4 @@ def inline_extern_structs(src: str) -> str:
                 edits.append((m.start(), steps[n - 1].end(), table[path[:n]]))
                 break
 
-    out, cursor = [], 0
-    for start, end, text in edits:
-        out += [src[cursor:start], text]
-        cursor = end
-    out.append(src[cursor:])
-    return ''.join(out)
+    return splice(src, edits)

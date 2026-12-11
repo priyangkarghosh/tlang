@@ -16,6 +16,7 @@ from tlang.frontend.interface_registry import ExternConst, InterfaceTable
 from tlang.shader_stages import ShaderStage
 from tlang.shader_utils import mask_comments_and_strings, mask_directives
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import NamedTuple
 import regex as re
 
@@ -106,6 +107,7 @@ def _stmt_end(mask: str, start: int) -> int | None:
     return None
 
 
+@lru_cache(maxsize=None)
 def param_type_signature(params: str) -> tuple[str, ...] | None:
     """The types in a parameter list, so that overloads differ. None if they can't be told."""
     params = params.strip()
