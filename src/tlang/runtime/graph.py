@@ -5,7 +5,6 @@
 # -------------------------------------------------------------
 
 import ctypes
-import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -56,21 +55,31 @@ def _gl(name: str) -> Callable[..., None]:
     return ctypes.CFUNCTYPE(None, *_SIGNATURES[name])(address)
 
 
-# GL name of a view -> the view, and the GL name of the texture it shows
-_viewed: dict[int, tuple[weakref.ref[Any], int]] = {}
+# GL name of a view -> that of the texture it shows
+_viewed: dict[int, int] = {}
 
 
 def alias(texture: Any, view: Any) -> None:
     """Tells graphs that `view` is a `glTextureView` of `texture`."""
-    _viewed[view.glo] = weakref.ref(view), _shown(texture.glo)
+    _viewed[view.glo] = _shown(texture.glo)
 
 
 def _shown(glo: int) -> int:
-    if glo not in _viewed: return glo
-    ref, texture = _viewed[glo]
-    # GL gives a released view's name to the next texture
-    view = ref()
-    return glo if view is None or is_released(view) else texture
+    # GL gives a deleted view's name to the next texture, though only a view surely has fixed levels
+    if glo not in _viewed or not _asked(glo, GL.GL_TEXTURE_IMMUTABLE_FORMAT): return glo
+    return _viewed[glo]
+
+
+def _first_level(texture: Any) -> int:
+    # a view's level 0 can be any level of the texture
+    glo = texture.glo
+    return 0 if _shown(glo) == glo else _asked(glo, GL.GL_TEXTURE_VIEW_MIN_LEVEL)
+
+
+def _asked(texture: int, what: int) -> int:
+    value = _I()
+    if GL.glIsTexture(texture): GL.glGetTextureParameteriv(texture, what, value)
+    return value.value
 
 
 def _resource(value: Any) -> Resource:
@@ -374,6 +383,7 @@ class Graph:
         for tex in p.textures.values():
             out.append(_Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
         for name, (tex, _, _, level, _) in p.images.items():
+            level += _first_level(tex)
             out.append(_Access(_resource(tex), level, level + 1, name in usage.images,
                                mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT))
         if p.indirect is not None:

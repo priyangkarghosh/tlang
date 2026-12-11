@@ -93,6 +93,22 @@ def tex(gl_ctx):
     return make
 
 
+@pytest.fixture
+def view(gl_ctx):
+    def make(first=0, levels=4):
+        # a texture, and a view of some of its levels
+        t, v = GL.GLuint(), GL.GLuint()
+        GL.glCreateTextures(GL.GL_TEXTURE_2D, 1, t)
+        GL.glTextureStorage2D(t, 4, GL.GL_R32UI, 64, 64)
+        GL.glGenTextures(1, v)
+        GL.glTextureView(v, GL.GL_TEXTURE_2D, t, GL.GL_R32UI, first, levels, 0, 1)
+        sizes = (64, 64), (64 >> first, 64 >> first)
+        t, v = (gl_ctx.external_texture(g.value, s, 1, 0, 'u4') for g, s in zip((t, v), sizes))
+        for x in (t, v): x.filter = 0x2600, 0x2600
+        return t, v
+    return make
+
+
 def held(b) -> list[int]:
     return np.frombuffer(b.read(), np.uint32).tolist()
 
@@ -589,34 +605,47 @@ def test_levels_of_a_texture_are_apart_but_sampling_takes_all(gl_ctx, k, tex):
     assert epochs(g) == [['store', 'store'], ['down']]
 
 
-def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, tex):
-    t, view, b, g = tex(), tex(), buf(), Graph(gl_ctx)
+def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, view):
+    (t, v), b, g = view(), buf(), Graph(gl_ctx)
 
     def order():
         g.clear()
         g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
-        g.dispatch_for(k.sampled, 8, 8, _tex=view, dst=b)
+        g.dispatch_for(k.sampled, 8, 8, _tex=v, dst=b)
         return len(epochs(g))
 
     assert order() == 1
-    alias(t, view)
+    alias(t, v)
     assert order() == 2
 
 
-def test_a_texture_given_a_released_views_name_is_no_view(gl_ctx, k, buf, tex):
-    t, view, b, g = tex(), tex(), buf(), Graph(gl_ctx)
-    alias(t, view)
-    view.release()
+def test_a_views_levels_are_counted_from_its_first(gl_ctx, k, view):
+    (t, v), g = view(first=2, levels=2), Graph(gl_ctx)
+    alias(t, v)
+
+    def order(level):
+        g.clear()
+        g.dispatch_for(k.store, 8, 8, _out=v, amount=1)
+        g.dispatch_for(k.store, 8, 8, _out=(t, False, True, level, 0), amount=1)
+        return len(epochs(g))
+
+    assert [order(level) for level in range(4)] == [1, 1, 2, 1]
+
+
+def test_a_texture_given_a_deleted_views_name_is_no_view(gl_ctx, k, buf, tex, view):
+    (t, v), b, g = view(), buf(), Graph(gl_ctx)
+    alias(t, v)
+    GL.glDeleteTextures([v.glo])
     new = tex()
-    assert new.glo == view.glo
+    assert new.glo == v.glo
     g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
     g.dispatch_for(k.sampled, 8, 8, _tex=new, dst=b)
     assert len(epochs(g)) == 1
 
 
 @pytest.mark.parametrize('both', [False, True])
-def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, tex, both):
-    s, s_view, t, t_view, b, g = tex(), tex(), tex(), tex(), buf(), Graph(gl_ctx)
+def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, view, both):
+    (s, s_view), (t, t_view), b, g = view(), view(), buf(), Graph(gl_ctx)
     alias(s, s_view)
     alias(t, t_view)
     g.swap(s, t)
