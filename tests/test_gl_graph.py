@@ -384,6 +384,15 @@ def test_binding_another_resource_takes_its_place(gl_ctx, k, buf):
     assert held(c)[0] == 4
 
 
+def test_a_buffer_resized_in_place_is_bound_whole(gl_ctx, k, buf):
+    a, b, g = gl_ctx.buffer(np.full(2 * N, 1, np.uint32).tobytes()), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, 2 * N, src=a, dst=b, amount=1)
+    g.launch()
+    b.orphan(8 * N)
+    g.launch()
+    assert held(b) == [4] * 2 * N
+
+
 def test_binding_the_same_again_costs_nothing(gl_ctx, k, buf):
     a, b, g = buf(1), buf(), Graph(gl_ctx)
     g.bind(src=a, amount=1)

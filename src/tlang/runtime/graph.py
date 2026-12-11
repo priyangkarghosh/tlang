@@ -229,6 +229,7 @@ class Graph:
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer used
+        self._sizes: list[tuple[mgl.Buffer, int]] = []
         self._changed()
 
     def _changed(self) -> None:
@@ -461,6 +462,7 @@ class Graph:
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in dispatches: held |= {id(r): r for r in p.resources}
         self._held = list(held.values())
+        self._sizes = [(r, r.size) for r in self._held if isinstance(r, mgl.Buffer)]
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
@@ -571,6 +573,9 @@ class Graph:
                 raise TlangBindingError(
                     f'{held!r} is in the graph and was released: clear() the graph and lay it out '
                     f'again, or bind() another')
+
+        # orphan() can resize a buffer in place
+        if any(buffer.size != size for buffer, size in self._sizes): self._build(self._names)
 
         # something else set uniforms since the last launch
         if self._writes != kernels.uniform_writes[0]:
