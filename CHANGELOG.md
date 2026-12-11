@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `bump_*_table_generation`, whose place `invalidate_bindings()` takes.
 
 ### Changed
+- Running a kernel, pipeline or graph with a uniform that was never set is an error, as it is with a buffer or
+  texture. It was silently zero. `uniform float gain = 1.0;` has a default, so needs no value.
 - `ShaderManager(dir, constants)` takes the folder first. The rest go by name, and `ctx` and `version` default to
   the current context and the GLSL it has.
 - `bind()` may be given some of what a kernel needs. What is missing raises when it runs. A name that no
@@ -30,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like a GLSL function gives a warning.
 
 ### Added
+- `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
 - `pipeline.render()` and the like take bindings, as a dispatch does.
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.

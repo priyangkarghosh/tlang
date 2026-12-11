@@ -41,6 +41,18 @@ _MODERNGL_STAGE = {
 }
 
 
+_UNIFORM = re.compile(r'\buniform\b[^;{}]*=[^;{}]*;')
+
+
+def _uniform_defaults(src: str) -> set[str]:
+    """The uniforms that have a default, as `uniform float gain = 1.0;` has."""
+    found: set[str] = set()
+    for declaration in _UNIFORM.findall(src):
+        bare = re.sub(r'\([^()]*\)', '', declaration)
+        found.update(re.findall(r'(\w+)\s*(?:\[[^\]]*\]\s*)*=', bare))
+    return found
+
+
 class Shader:
     """A module's kernels and pipelines, and what it declares."""
 
@@ -154,6 +166,7 @@ class Shader:
             bindings={self._handles.get(name, name): at for name, at in bindings.buffers.items()},
             atomic_counters=bindings.counters,
         )
+        artifact._defaults = frozenset().union(*map(_uniform_defaults, sources.values()))
         if plan.is_kernel:
             artifact._scan_writes = partial(scan_writes, sources[ShaderStage.COMP])
             self._kernels[plan.name] = artifact

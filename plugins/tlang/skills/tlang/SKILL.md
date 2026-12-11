@@ -132,6 +132,8 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
 - **Bind everything by name**, with `kernel.bind(**resources)` or in the dispatch. What is bound stays
   bound to that kernel. Names that only other shaders use are ignored, so pass one dict to many kernels. A
   name that no shader mentions is an error, and so is running a kernel without something it needs.
+- **Size buffers with `shaders.layout('name')`**: `.size(n)` in bytes, `.offset('member')` and a numpy `.dtype`.
+  Don't count bytes by hand.
 - **A dispatch already has the right barrier** for buffers, images and atomic counters. Pass `barrier=` only
   for another (indirect dispatches need `COMMAND_BARRIER_BIT`), or `False` for none.
 - **Prefer `kernel.dispatch_for(n)`** to `dispatch(groups)`. It counts threads, so nothing has to know the

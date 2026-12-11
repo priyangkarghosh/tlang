@@ -62,7 +62,8 @@ kernel until it is replaced, whatever other kernels bind.
 
 - **A name that only other shaders use is ignored**, so one dict can serve many kernels. One that no shader
   mentions is an error that suggests the right one.
-- **What a kernel needs and doesn't have raises when it runs**, naming it. `allow_unbound={'Name'}` lets it run.
+- **What a kernel uses and doesn't have raises when it runs**, uniforms too, unless the GLSL gives them a
+  default (`uniform float gain = 1.0;`). `allow_unbound={'Name'}` lets it run.
 - A value of the wrong kind raises before anything is bound. `shaders.name_conflicts` has the names that
   kernels declare differently, which one dict can't serve.
 - Don't use binding numbers: they change. `kernel.bound` has what is bound, by name.
@@ -71,6 +72,30 @@ kernel until it is replaced, whatever other kernels bind.
 given. It looks again each time the kernel runs.
 
 tlang doesn't see what raw GL binds. Call `tlang.invalidate_bindings()` after it.
+
+## Sizing and filling buffers
+
+```glsl
+struct Particle { vec3 position; float mass; };
+[buffer] Particle particles[];
+```
+
+```python
+layout = shaders.layout('particles')
+buf = ctx.buffer(reserve=layout.size(n))     # the bytes that n items take
+
+data = np.zeros(n, layout.dtype)             # a numpy dtype, with the fields of Particle
+data['position'] = positions
+buf.write(data)
+```
+
+tlang gets the layout from the driver, so don't count bytes, or write a dtype, by hand.
+
+- `layout.size()` takes no count if the buffer doesn't end in an array without a size.
+- `layout.offset('member')` is where a member starts, such as an indirect dispatch's counts.
+- `layout.dtype` is that of one item if the buffer ends in such an array, else of the whole buffer.
+  A buffer of a header and items is read as `np.frombuffer(buf.read(), layout.dtype, offset=layout.size(0))`.
+- A `vec3` in an array has 4 components, as in memory.
 
 ## Running a kernel
 
@@ -117,7 +142,8 @@ graph.launch(exposure=e)                          # every frame
 tlang knows what each kernel reads and writes, so it places the barriers and overlaps passes that don't
 depend on each other. A launch replays GL calls that were worked out once, so it costs little CPU time.
 
-- **What changes every frame goes to `launch()`**, and must be a uniform. Changing anything else makes
+- **What changes every frame goes to `launch()`**, and must be a uniform. Leaving out one that nothing else
+  gives is an error. Changing anything else makes
   the next launch work everything out again, which takes some milliseconds.
 - A pass's resources come from its dispatch, then `graph.bind()`, then `buffer_source`. What the kernel
   was bound to elsewhere doesn't count.

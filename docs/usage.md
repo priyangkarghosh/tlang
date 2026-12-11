@@ -187,6 +187,30 @@ failure. Include-heavy projects depend on this stripping to fit.
 
 Exceeding the per-stage limit raises a `TlangBindingError` naming the artifact and its blocks.
 
+### Sizing and filling buffers
+
+```glsl
+struct Particle { vec3 position; float mass; };
+[buffer] Particle particles[];
+```
+
+```python
+layout = shaders.layout('particles')
+buf = ctx.buffer(reserve=layout.size(n))     # the bytes that n items take
+
+data = np.zeros(n, layout.dtype)             # a numpy dtype, with the fields of Particle
+data['position'] = positions
+buf.write(data)
+```
+
+tlang gets the layout from the driver, so don't count bytes, or write a dtype, by hand.
+
+- `layout.size()` takes no count if the buffer doesn't end in an array without a size.
+- `layout.offset('member')` is where a member starts, such as an indirect dispatch's counts.
+- `layout.dtype` is that of one item if the buffer ends in such an array, else of the whole buffer.
+  A buffer of a header and items is read as `np.frombuffer(buf.read(), layout.dtype, offset=layout.size(0))`.
+- A `vec3` in an array has 4 components, as in memory.
+
 ## Declaring resources as structs
 
 Varyings, uniforms and SSBOs can be declared once, as a struct, and referenced by name

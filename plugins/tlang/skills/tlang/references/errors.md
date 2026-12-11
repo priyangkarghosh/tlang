@@ -272,13 +272,12 @@ demo:7: function 'vs_main' has stage 'vert' but is not referenced by any [progra
 blur: 'blur' was given '_scnee', which no shader mentions. Did you mean '_scene'?
 ```
 
-**Dispatching with a required storage block never bound on this kernel.** The block is
-in `kernel.bindings`, so the code reachable from `main()` touches it, but nothing bound
-it — the kernel would otherwise read whatever another kernel left at that index:
+**A kernel that runs without something it uses**: a buffer, a texture, an image, or a uniform that was
+never set and has no default in the GLSL (`uniform float gain = 1.0;`). It names all of them:
 ```
-cs_go: Kernel 'cs_go' dispatched with required buffer(s) never bound: B (bind them first, or pass allow_unbound={...})
+cs_go: Kernel 'cs_go' dispatched with nothing bound for: B, gain (bind them first, or pass allow_unbound={...})
 ```
-Fix by binding it, with `kernel.bind(B=buffer)`.
+Fix by binding it, with `kernel.bind(B=buffer, gain=2.0)`.
 `dispatch(..., allow_unbound={'Name'})` opts out deliberately.
 
 **A `TempHandle` recorded on a kernel was freed back to the `BufferPool`** before the

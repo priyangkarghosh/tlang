@@ -115,6 +115,6 @@ def test_missing_required_texture_still_raises_and_allow_unbound_still_opts_out(
     one, _, texture, result = rig
     one.bind(Result=result())
     one.bind(scale=1.0, offset=(0.0, 0.0))
-    with pytest.raises(TlangBindingError, match='required texture'):
+    with pytest.raises(TlangBindingError, match='nothing bound for: tex'):
         one.dispatch()
     one.dispatch(allow_unbound={'tex'})

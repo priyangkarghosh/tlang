@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tlang.compiler.shader import Shader
+    from tlang.runtime.buffer_layout import BufferLayout
     from tlang.runtime.kernel import Kernel
     from tlang.runtime.pipeline import Pipeline
 
@@ -69,6 +70,28 @@ class ShaderGroup:
     def bind(self, **resources: Any) -> None:
         """Binds these to every kernel and pipeline. Each takes the names it uses."""
         for artifact in self._all(): artifact._bind(resources)
+
+    def layout(self, buffer: str) -> BufferLayout:
+        """How a buffer's members are laid out, from a kernel or pipeline that uses it."""
+        from tlang.runtime.buffer_layout import layout_of
+
+        found: dict[str, BufferLayout] = {}
+        names: set[str] = set()
+        for artifact in self._all():
+            used = {*artifact.bindings, *artifact.uniform_blocks}
+            if buffer in used: found[artifact.name] = layout_of(artifact, buffer)
+            names |= used
+        if not found:
+            near = difflib.get_close_matches(buffer, names, n=1)
+            raise KeyError(f"no kernel or pipeline uses a buffer '{buffer}'"
+                           + (f". Did you mean '{near[0]}'?" if near else ''))
+
+        (first, layout), *others = found.items()
+        for other, its_layout in others:
+            if its_layout == layout: continue
+            raise KeyError(f"'{first}' and '{other}' declare buffer '{buffer}' differently: "
+                           f"get it from one of their modules")
+        return layout
 
     def _all(self) -> Iterator[Kernel | Pipeline]:
         # with those of each variant

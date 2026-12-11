@@ -99,7 +99,7 @@ def test_nothing_is_bound_when_any_value_mismatches(kernel, res):
     with pytest.raises(TlangBindingError):
         kernel.bind(**(_valid(res) | {'hits': res['tex']}))
     assert kernel.mglo['gain'].value == pytest.approx(2.0)  # gain=0.5 was not applied
-    with pytest.raises(TlangBindingError, match='never bound: Out'):
+    with pytest.raises(TlangBindingError, match='nothing bound for: Out'):
         kernel.dispatch(1)                                    # nor was the buffer
 
 
