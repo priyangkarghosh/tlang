@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import os
+import pickle
 import sys
 import tempfile
 import time
@@ -227,7 +228,7 @@ def dependency_versions() -> tuple[tuple[str, str], ...]:
 
 def _canonical(value: Any) -> str:
     """Type-qualified text for a key. Sets and dicts are canonicalised by sorting, so the text
-    does not depend on the hash seed."""
+    does not depend on the hash seed. Raises for a value it can't tell from another."""
     kind = f'{type(value).__module__}.{type(value).__qualname__}'
     if isinstance(value, (set, frozenset)):
         return f'{kind}:{{{",".join(sorted(_canonical(v) for v in value))}}}'
@@ -236,7 +237,9 @@ def _canonical(value: Any) -> str:
         return f'{kind}:{{{",".join(items)}}}'
     if isinstance(value, (list, tuple)):
         return f'{kind}:[{",".join(_canonical(v) for v in value)}]'
-    return f'{kind}:{value!r}'
+    if value is None or isinstance(value, (bool, int, float, str, bytes)): return f'{kind}:{value!r}'
+    # a repr may say less than the value: numpy's leaves out the middle of a long array
+    return f'{kind}:{pickle.dumps(value).hex()}'
 
 
 def tree_key(

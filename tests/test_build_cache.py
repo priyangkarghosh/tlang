@@ -616,3 +616,27 @@ def test_a_build_still_logs_when_logging_is_not_configured(monkeypatch):
         logger.warning('loud')
     assert seen == ['loud']
     assert [line.message for line in capture.lines] == ['loud']
+
+
+def test_constants_whose_text_is_the_same_have_different_keys():
+    class Opaque:
+        def __repr__(self): return 'Opaque()'
+
+    import numpy as np
+    from tlang.compiler.build_cache import tree_key
+
+    def key(value): return tree_key({}, {'C': value}, '460', {}, {})
+
+    a, b = np.zeros(5000), np.zeros(5000)
+    b[2500] = 1
+    assert repr(a) == repr(b) and key(a) != key(b)
+    with pytest.raises(Exception):
+        key(Opaque())  # a local class: there is no telling two apart
+
+
+@pytest.mark.gl
+def test_constants_that_cannot_be_hashed_build_uncached(gl_ctx, make_shader_dir):
+    from tlang import ShaderManager
+    directory = make_shader_dir({'m.tlang': "[shader('compute'), numthreads(1)]\nvoid k() { int x = {{ f() }}; }\n"})
+    sm = ShaderManager(gl_ctx, '460 core', str(directory), constants={'f': lambda: 1}, cache=True)
+    assert sm.cache_status == 'off'

@@ -192,13 +192,17 @@ class ShaderManager:
         store: BuildCache | None = None
         key = ''
         if ctx is not None and cache_enabled(cache):
+            try:
+                key = tree_key(
+                    {name: text for name, _, text in sources}, constants, version,
+                    {'strict': strict, 'keep_sources': keep_sources, 'debug': debug,
+                     'debug_log_capacity': debug_log_capacity},
+                    context_limits(ctx),
+                )
+            except Exception as e:
+                logger.info("Not caching this build, as its constants can't be hashed: %s", e)
+        if key:
             store = BuildCache(cache_dir)
-            key = tree_key(
-                {name: text for name, _, text in sources}, constants, version,
-                {'strict': strict, 'keep_sources': keep_sources, 'debug': debug,
-                 'debug_log_capacity': debug_log_capacity},
-                context_limits(ctx),
-            )
             record, self.cache_status = store.get(key)
             if record is not None and not self._load_tree(ctx, version, record, keep_sources, debug):
                 first = next(iter(self._failures.values()))[0]
