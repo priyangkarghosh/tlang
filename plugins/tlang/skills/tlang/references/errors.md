@@ -245,14 +245,14 @@ duplicates in the tree are collected and reported together.
 
 **Two included modules declare the same `const`:**
 ```
-const 'EPSILON' is declared twice across the include closure (first at a:1, again at b:1)
+const 'EPSILON' is declared twice: at a:1 and at b:1
 ```
 
 **Two included modules declare a raw `buffer`/`uniform` block with the same name**
 (not the `[buffer]` attribute form -- that's caught separately, and
 earlier, by `InterfaceTable.add` above):
 ```
-buffer block 'Config' is declared twice across the include closure (first at a:1, again at b:1)
+buffer block 'Config' is declared twice: at a:1 and at b:1
 ```
 
 ## `[program(...)]` errors
@@ -450,7 +450,7 @@ emitted `#extension` lines before concluding the GPU can't do it.
 
 **Circular `[include]`:**
 ```
-a: Circular dependency detected at 'a'
+a:1: Circular [include]: a -> b -> a
 ```
 
 **Missing `[include]` target:**
@@ -496,7 +496,7 @@ demo:3: Undefined template constant in 'demo': 'MISSING' is undefined
 parses as Jinja, not GLSL) — fix with a space (`{ {1.0, 0.0}, ... }`) or constructor
 form:
 ```
-demo:4: Template syntax error while rendering 'demo': unexpected '}'
+demo:4: Template syntax error while rendering 'demo': unexpected '}'. If it is GLSL, put a space inside '{{', '{%' or '{#'.
 ```
 
 ## Compile / link errors

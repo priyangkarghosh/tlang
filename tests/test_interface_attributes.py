@@ -48,6 +48,28 @@ def test_the_error_for_uniforms_shows_the_glsl_to_write(src):
     assert 'demo:1' in msg
 
 
+STAGES = '[varyings]\nstruct A { vec2 uv; };\n[varyings]\nstruct B { vec2 uv; vec4 c; };\n'
+
+
+@pytest.mark.parametrize('attrs, message', [
+    ('[in(A)]\n[out(A)]', "^demo:7: 'g' has 'uv' in its "),
+    ('[in(B)]\n[out(A)]', "^demo:7: 'g' has 'uv' in its "),
+    ('[out(vec4 c)]', r'For GLSL, write \[glsl\(out vec4 c;\)\]'),
+])
+def test_a_wrong_in_or_out_is_an_error(attrs, message):
+    process = _processor('demo', f'{STAGES}[geometry]\n{attrs}\nvoid g() {{}}\n')
+    with pytest.raises(TlangAttributeError, match=message):
+        process.resolve_interfaces(process.interfaces)
+
+
+def test_one_mistake_is_reported_once():
+    source = '[varyings]\nstruct V { Odd x; };\n[vertex]\n[out(V)]\nvoid v() {}\n[fragment]\n[in(V)]\nvoid f() {}\n'
+    process = _processor('demo', source)
+    with pytest.raises(TlangAttributeError) as caught:
+        process.resolve_interfaces(process.interfaces)
+    assert str(caught.value).count('\n') == 0
+
+
 def test_varyings_emits_no_module_text():
     src = "[varyings]\nstruct VertexOut { vec3 color; };\n\nuniform float k;\n"
     proc = _processor('demo', src)

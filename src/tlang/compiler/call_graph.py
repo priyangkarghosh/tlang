@@ -35,9 +35,11 @@ class CallGraph:
         """Each module's functions, its own text, and what gives its includes and itself, in order."""
         self._includes = includes
         self._helpers: dict[str, dict[str, list[FunctionDef]]] = {}
+        self._stages: dict[str, dict[str, FunctionDef]] = {}
         self._macros: dict[str, dict[str, set[str]]] = {}
         for module, found in funcs.items():
             helpers = self._helpers[module] = {}
+            self._stages[module] = {f.name: f for f in found if f.stage is not None}
             for f in found:
                 if f.stage is None: helpers.setdefault(f.name, []).append(f)
 
@@ -85,12 +87,19 @@ class CallGraph:
 
         code = mask(source_text(func.line_body)).partition('{')[2]
         names = set(CALL_SITE_PATTERN.findall(code))
+        for name in names - macros.keys(): self._check_call(func, name)
         unread, read = words(code).keys() & macros.keys(), set()
         while unread:
             read.add(macro := unread.pop())
             names |= macros[macro]
             unread |= (macros[macro] & macros.keys()) - read
         return names
+
+    def _check_call(self, caller: FunctionDef, name: str) -> None:
+        modules = self._includes(caller.module)
+        if not any(name in self._stages[m] for m in modules) or any(name in self._helpers[m] for m in modules): return
+        raise TlangAttributeError(f"'{caller.name}' calls '{name}', which is a stage. Move what they share to a "
+                                  f"function of its own.", _location(caller))
 
     def _check(self, funcs: list[FunctionDef]) -> None:
         first: dict[tuple[str, tuple[str, ...]], FunctionDef] = {}

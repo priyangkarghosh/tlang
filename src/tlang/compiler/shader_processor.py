@@ -217,6 +217,9 @@ class ShaderProcessor:
             problems.append(f"{loc}: Program '{name}' is already defined (first defined at {prev})")
             return
         program_locs[name] = loc
+        if any(f.stage is ShaderStage.COMP for f in self.funcs.keyed_items.get(name, ())):
+            problems.append(f"{loc}: Program '{name}' has the name of a kernel. Rename one.")
+            return
 
         ok = not unnamed
         stages: dict[ShaderStage, FunctionDef] = {}
@@ -284,8 +287,13 @@ class ShaderProcessor:
             )
 
     def _process_function_attrs(self) -> None:
+        stages: dict[str, FunctionDef] = {}
         for func in self.funcs.items:
             self._resolve_func(func)
+            if func.stage is None or (other := stages.setdefault(func.name, func)) is func: continue
+            first, second = (SourceLocation(self.name, f.line_start) for f in (other, func))
+            self.diagnostics.fail(f"'{func.name}' is two stages, at {first} and at {second}. Rename one, or put any "
+                                  f"#if inside it.", second)
 
     def _resolve_func(self, func: FunctionDef) -> None:
         if not func.attrs: return
@@ -333,14 +341,15 @@ class ShaderProcessor:
             self._validate_program_interfaces(pdef, table, quiet, problems)
 
         if problems:
-            message = '\n'.join(problems)
-            if self.strict: raise TlangAttributeError(message)
+            problems = list(dict.fromkeys(problems))  # stages may share a struct
+            if self.strict: raise TlangAttributeError('\n'.join(problems))
             for line in problems: logger.warning("%s (continuing: strict=False)", line)
 
     def _resolve_func_iface_refs(
         self, func: FunctionDef, table: InterfaceTable, quiet: Diagnostics, problems: list[str],
     ) -> None:
         seen: dict[str, InterfaceRef] = {}
+        named: set[str] = set()
         for ref in func.iface_refs:
             if (existing := seen.get(ref.direction)) is not None:
                 problems.append(
@@ -360,6 +369,7 @@ class ShaderProcessor:
 
             if (decl := table.resolve(ref.name, ref.location, quiet)) is None:
                 suggestion = _did_you_mean(ref.name, sorted(d.name for d in table))
+                if not ref.name.isidentifier(): suggestion = f" For GLSL, write [glsl({ref.direction} {ref.name};)]."
                 problems.append(
                     f"{ref.location}: [{ref.direction}({ref.name})]: no interface named '{ref.name}' is declared "
                     f"or included.{suggestion}"
@@ -373,6 +383,12 @@ class ShaderProcessor:
                     f"referenced with [{ref.direction}(...)]"
                 )
                 continue
+
+            if both := ', '.join(f"'{m.name}'" for m in decl.members if m.name in named):
+                problems.append(f"{ref.location}: '{func.name}' has {both} in its [in(...)] and its [out(...)], "
+                                f"which need different names")
+                continue
+            named |= {m.name for m in decl.members}
 
             arrayed = func.stage is not None and is_arrayed(func.stage, ref.direction)
             try:

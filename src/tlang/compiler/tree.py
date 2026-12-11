@@ -8,6 +8,7 @@
 
 import itertools
 import logging
+import re
 from dataclasses import replace
 from typing import Any, Mapping
 
@@ -23,6 +24,8 @@ from tlang.frontend.interface_registry import InterfaceTable, extern_literal
 from tlang.shader_source_line import source_text
 
 logger = logging.getLogger(__name__)
+
+_IF = re.compile(r'\s*#\s*(?:el)?if\b(.*)')
 
 
 class TreePlanner:
@@ -128,7 +131,7 @@ class TreePlanner:
         """
         warned: set[str] = set()
         for name in self._modules:
-            problems = self._duplicates(name)
+            problems = self._duplicates(name) + self._unseen_constants(name)
             if not self._options.strict:
                 problems = [p for p in problems if p not in warned]
                 warned.update(problems)
@@ -141,12 +144,22 @@ class TreePlanner:
         def declare(kind: str, shown: str, at: SourceLocation) -> None:
             if (other := first.setdefault((kind == 'const', shown), at)) is at: return
             a, b = sorted((other, at), key=lambda l: (l.module or '', l.line or 0))
-            problems.append(f"{kind} '{shown}' is declared twice across the include closure (first at {a}, again at {b})")
+            problems.append(f"{kind} '{shown}' is declared twice: at {a} and at {b}")
 
         for dep in self._includes.resolve_dependencies(name):
             for decl in self._modules[dep].funcs.decls:
                 declare('const' if decl.kind == 'const' else f'{decl.kind} block', decl.name, SourceLocation(dep, decl.line))
         return list(dict.fromkeys(problems))
+
+    def _unseen_constants(self, name: str) -> list[str]:
+        """The `[extern]` constants that an #if of the module names, where they read as 0."""
+        externs = {e for dep in self._includes.resolve_dependencies(name) for e in self._modules[dep].externs}
+        if not externs: return []
+        process = self._modules[name]
+        lines = [*process.src_map.items(), *(line for f in process.funcs.items for line in f.line_body.items())]
+        return [f"{name}:{index}: an #if can't see [extern] '{extern}', which isn't a macro. Use an if statement."
+                for index, line in lines if (m := _IF.match(line.data))
+                for extern in sorted(externs & set(re.findall(r'\w+', m.group(1))))]
 
     def _fill_in_constants(self) -> dict[str, str]:
         """Each module's text, after that of its includes."""

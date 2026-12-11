@@ -67,7 +67,7 @@ def test_duplicate_raw_uniform_block_raises(make_shader_dir):
 @pytest.mark.parametrize('declared', ['const float EPSILON = 1.0;\n', 'buffer Globals { float time; };\n'])
 def test_a_duplicate_after_a_function_raises(make_shader_dir, declared):
     files = {'a.tlang': 'void f() {\n}\n' + declared, 'b.tlang': declared, 'demo.tlang': '[include(a)]\n[include(b)]\n'}
-    with pytest.raises(TlangAttributeError, match='first at a:3, again at b:1'):
+    with pytest.raises(TlangAttributeError, match='twice: at a:3 and at b:1'):
         _build(make_shader_dir, files)
 
 

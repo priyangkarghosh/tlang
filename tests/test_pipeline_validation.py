@@ -37,6 +37,20 @@ def test_program_missing_vertex_stage_raises():
     assert 'vertex' in str(exc_info.value)
 
 
+@pytest.mark.parametrize('body', [
+    '[compute]\nvoid k() {}\n[compute]\nvoid k() {}\n',
+    '#if A\n[compute]\nvoid k() {}\n#else\n[compute]\nvoid k() {}\n#endif\n',
+])
+def test_two_stages_cannot_have_one_name(body):
+    with pytest.raises(TlangAttributeError, match=r"^demo:\d: 'k' is two stages, at demo:\d and at demo:\d"):
+        ShaderProcessor('demo', body)
+
+
+def test_a_program_cannot_have_a_kernels_name():
+    with pytest.raises(TlangAttributeError, match="Program 'cs' has the name of a kernel"):
+        ShaderProcessor('demo', FUNCS_SRC + "[program('cs', vertex='vs', fragment='fs')]\n")
+
+
 def test_program_nonexistent_entry_point_raises():
     src = f"[program('p', vertex='nope', fragment='fs')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
