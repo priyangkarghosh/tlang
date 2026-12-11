@@ -188,6 +188,13 @@ def test_wrong_indirect_counts(k, counts, offset, says):
     with pytest.raises(TlangBindingError, match=says): g.launch()
 
 
+@pytest.mark.parametrize('size', [3, 12, 16, 4096])
+def test_a_buffer_of_any_size_is_cleared(gl_ctx, size):
+    b = Buffer(bytes([7]) * size)
+    b.clear()
+    assert b.read() == bytes(size)
+
+
 # what would be ignored
 
 def test_a_size_has_no_name(k):

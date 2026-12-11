@@ -95,8 +95,10 @@ class Buffer:
 
     def clear(self) -> None:
         """Fills it with zeros."""
-        gl_raw.call(GL.glClearNamedBufferData, self._written().glo, GL.GL_R8UI, GL.GL_RED_INTEGER,
-                    GL.GL_UNSIGNED_BYTE, None)
+        # on the GPU, unlike moderngl's. wide texels are the fastest, and must fill it exactly
+        if self.size % 16 == 0: texel = GL.GL_RGBA32UI, GL.GL_RGBA_INTEGER, GL.GL_UNSIGNED_INT
+        else: texel = GL.GL_R8UI, GL.GL_RED_INTEGER, GL.GL_UNSIGNED_BYTE
+        gl_raw.call(GL.glClearNamedBufferData, self._written().glo, *texel, None)
 
     def release(self) -> None:
         if is_released(self): return
