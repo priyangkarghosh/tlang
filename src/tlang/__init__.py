@@ -2,7 +2,7 @@
 # @file          __init__.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-18
-# @description   Initializes the tlang package
+# @description   tlang's public API.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -15,26 +15,13 @@ from pathlib import Path as _Path
 try:
     __version__ = _metadata.version('tlang')
 except _metadata.PackageNotFoundError:
-    # Not installed via pip/uv (e.g. run straight from a checkout with no
-    # egg-info) -- there's no distribution metadata to read the version from.
-    __version__ = 'unknown'
+    __version__ = 'unknown'  # run from a checkout
 
 
 def build_info() -> dict:
-    """Answer "what am I actually running?" -- the question that isn't
-    answerable from `__version__` alone. A stale, non-editable copy of this
-    package (e.g. left behind in a venv's site-packages after the source
-    moved on) can report a version number and still resolve imports, so the
-    version alone can't tell you whether an install is current.
+    """Which tlang this is: its version, its folder, and whether it is a checkout.
 
-    Returns a dict with:
-      - "version": same string as `tlang.__version__`.
-      - "package_dir": the directory this package was actually imported
-        from (``Path(tlang.__file__).parent``) -- the load-bearing fact,
-        since two installs can share a version but live in different places.
-      - "editable": best-effort guess at whether this is an editable/source
-        checkout (True) vs. a copied site-packages install (False), based on
-        whether `package_dir` sits under a `site-packages` directory.
+    Two installs can have the same version, so the folder tells them apart.
     """
     package_dir = _Path(__file__).parent.resolve()
     editable = 'site-packages' not in package_dir.parts
