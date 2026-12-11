@@ -8,6 +8,7 @@
 
 import regex as re
 
+from tlang.compiler.glsl_scan import source_location
 from tlang.errors import SourceLocation, TlangAttributeError
 from tlang.runtime.printf_log import (
     BUFFER_HANDLE, CAS_SPIN_LIMIT, DATA_FIELD, DROPPED_FIELD, MAX_PRINTF_ARGS, READY_FIELD,
@@ -120,32 +121,6 @@ def _unescape(raw: str) -> str:
     return ''.join(out)
 
 
-# the text comes from several modules, and these say where each part is from
-_LINE_DIRECTIVE = re.compile(r'^#line\s+(\d+)\s+"([^"]*)"\s*$', re.MULTILINE)
-
-
-class _LineIndex:
-    """Finds the module and line that a place in `src` is from."""
-
-    __slots__ = ('_entries', '_fallback_module')
-
-    def __init__(self, src: str, fallback_module: str) -> None:
-        self._fallback_module = fallback_module
-        self._entries: list[tuple[int, int, str]] = []
-        for m in _LINE_DIRECTIVE.finditer(src):
-            text_line = src.count('\n', 0, m.start()) + 1
-            self._entries.append((text_line, int(m.group(1)), m.group(2)))
-        self._entries.sort()
-
-    def resolve(self, src: str, offset: int) -> tuple[str, int]:
-        target_line = src.count('\n', 0, offset) + 1
-        module, original = self._fallback_module, target_line
-        for text_line, orig_line, mod in self._entries:
-            if text_line >= target_line: break
-            module, original = mod, orig_line + (target_line - text_line - 1)
-        return module, original
-
-
 def _scan_string_literal(src: str, start: int, loc: SourceLocation) -> tuple[str, int]:
     """The text of the string at `start`, and where it ends."""
     i, n = start + 1, len(src)
@@ -226,7 +201,6 @@ def rewrite_printf_calls(src: str, module: str, table: PrintfTable) -> tuple[str
     """
     if 'printf' not in src: return src, False
     masked = mask_comments_and_strings(src, mask_strings=False)
-    line_index = _LineIndex(src, module)
     # a module's text comes once for each that includes it
     known = {(c.module, c.line, c.format): i for i, c in enumerate(map(table.callsite, range(len(table))))}
     out: list[str] = []
@@ -237,8 +211,7 @@ def rewrite_printf_calls(src: str, module: str, table: PrintfTable) -> tuple[str
         call_start = m.start()
         if call_start < cursor: continue  # inside a call already rewritten
         paren_open = m.end() - 1
-        call_module, call_line = line_index.resolve(src, call_start)
-        loc = SourceLocation(call_module, call_line)
+        loc = source_location(src, call_start, module)
 
         i = paren_open + 1
         while i < len(src) and src[i] in ' \t\r\n': i += 1
@@ -267,8 +240,8 @@ def rewrite_printf_calls(src: str, module: str, table: PrintfTable) -> tuple[str
                 loc,
             )
 
-        if (callsite_id := known.get((call_module, call_line, fmt))) is None:
-            callsite_id = table.register_callsite(call_module, call_line, fmt, specifiers)
+        if (callsite_id := known.get((loc.module, loc.line, fmt))) is None:
+            callsite_id = table.register_callsite(loc.module, loc.line, fmt, specifiers)
         cast_args = [_cast_expr(spec, arg) for spec, arg in zip(specifiers, args)]
         new_call = f'printf({callsite_id}u' + (', ' + ', '.join(cast_args) if cast_args else '') + ')'
         new_call += '\n' * src.count('\n', call_start, call_end)  # keeps the lines of errors right

@@ -21,6 +21,7 @@ from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
+from tlang.compiler.texel_access import rewrite_texels
 from tlang.errors import TlangError
 from tlang.frontend.function_manager import FunctionDef
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind
@@ -100,8 +101,7 @@ class Planner:
 
         text, self._prints = rewrite_printf_calls(text, process.name, options.printf_table)
         if self._prints: text = self._printf_module() + text  # stripped where nothing calls it
-        extensions = [f'#extension {ext}' for ext in sorted(process.ext)]
-        self._shared = '\n'.join(['#line 1 "VCTX_EXTENSION_LIST"', *extensions, text]) + '\n'
+        self._shared = text
 
     def plan(self, externs: Mapping[str, ExternConst]) -> ShaderPlan:
         """The module's plan. `externs` are the values of its constants."""
@@ -153,7 +153,7 @@ class Planner:
         """The GLSL of a stage, but for its bindings."""
         name = self._process.name
         config = '\n'.join(func.config)
-        src = f'#version {self._options.version}\n{self._shared}#line 1 "FUNC_CONFIG({func.name})"\n{config}\n'
+        src = f'{self._shared}#line 1 "FUNC_CONFIG({func.name})"\n{config}\n'
 
         # `line_body`, as `body` still has its attributes
         body = ''.join(map(_text, self._calls.linked(func)))
@@ -172,7 +172,11 @@ class Planner:
         # before the blocks, as functions that go may use some
         src = remove_dead_functions(src)
         src = remove_dead_blocks(src)
-        return remove_dead_opaque(src)
+        src = remove_dead_opaque(src)
+
+        src, needed = rewrite_texels(src, name)
+        extensions = ''.join(f'#extension {ext}\n' for ext in sorted(self._process.ext))
+        return f'#version {self._options.version}\n{extensions}{needed}{src}'
 
 
 def _text(func: FunctionDef) -> str:

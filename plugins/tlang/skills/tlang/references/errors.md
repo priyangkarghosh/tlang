@@ -73,6 +73,19 @@ demo:1: [vertex]: no function follows it
 demo:1: [tess_control]: unexpected argument 'b' (expected: vertices)
 ```
 
+## Texel errors
+
+**An image's texel changed in place**, or only one of its channels written:
+```
+demo:8: '_out' is an image, whose texels can't be changed in place, as another thread may write one between the read and the write. Read it and write it with '=', or use imageAtomicAdd or its like
+demo:8: '_out' is an image, which takes a whole texel at a time: '_out[...] = v'
+```
+
+**A sampler written:**
+```
+demo:8: '_field' is a sampler2D, which can't be written
+```
+
 ## `[varyings]`/`[uses(...)]` errors
 
 **Typo in `[uses(...)]` — reported twice: once at the attribute, once at the

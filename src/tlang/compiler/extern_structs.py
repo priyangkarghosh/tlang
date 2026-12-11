@@ -11,8 +11,7 @@ from typing import Any
 
 import regex as re
 
-from tlang.compiler.dead_code import _function_spans
-from tlang.compiler.glsl_scan import mask, match_brace, splice, split_top_level
+from tlang.compiler.glsl_scan import function_spans, mask, match_brace, redeclared, splice, split_top_level
 from tlang.frontend.interface_registry import EXTERN_TYPES, check_extern_value, extern_literal
 
 _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
@@ -74,9 +73,6 @@ def struct_literal(type_name: str, value: Any, structs: Mapping[str, StructDef],
 
 
 _CONST_PATTERN = re.compile(r'\bconst\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\(')
-# a type, or the comma after a declarator
-_BEFORE_NAME = re.compile(r'(?:([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+|,\s*)$')
-_STATEMENTS = frozenset({'return', 'case', 'else'})
 _STEP_PATTERN = re.compile(r'\s*\.\s*([A-Za-z_]\w*)')
 _LITERALS = {
     'bool': re.compile(r'(?:true|false)$'),
@@ -122,16 +118,10 @@ def _constructor_leaves(text: str, start: int, struct: StructDef, structs: Mappi
 
 def _shadowed_spans(masked: str, names: Mapping[str, int]) -> dict[str, list[tuple[int, int]]]:
     """Where the functions are that declare a name of `names` again."""
-    words = '|'.join(map(re.escape, names))
-    found = []
-    for m in re.finditer(rf'(?<![\w.])({words})\s*(?:\[[^\]]*\]\s*)*([=;,)])', masked):
-        before = _BEFORE_NAME.search(masked, max(0, m.start() - 80), m.start())
-        if before is None or m.start() == names[m.group(1)]: continue
-        if before.group(1) not in _STATEMENTS if before.group(1) else m.group(2) in '=;':
-            found.append((m.group(1), m.start()))
+    found = [(name, at) for name, at in redeclared(masked, names) if at != names[name]]
     if not found: return {}
 
-    functions = _function_spans(masked) or [('', 0, len(masked), 0, len(masked))]
+    functions = function_spans(masked) or [('', 0, len(masked), 0, len(masked))]
     spans: dict[str, list[tuple[int, int]]] = {}
     for name, at in found:
         spans.setdefault(name, []).extend((start, end) for _, start, end, *_ in functions if start <= at < end)

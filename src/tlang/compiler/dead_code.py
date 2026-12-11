@@ -13,9 +13,8 @@ import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.glsl_scan import (
-    macro_bodies, mask, match_brace, splice, split_top_level, statement_field_names, used_macros, words,
+    function_spans, mask, match_brace, splice, split_top_level, statement_field_names, used_macros, words,
 )
-from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -80,41 +79,13 @@ def remove_dead_opaque(src: str) -> str:
     return splice(src, removable)
 
 
-def _function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
-    """Each function in `masked`: its name, where it starts and ends, and where its body does.
-
-    None if a brace never closes.
-    """
-    spans: list[tuple[str, int, int, int, int]] = []
-    pos = 0
-    while (m := FUNC_PATTERN.search(masked, pos)):
-        def_start, header_end = m.span()
-        name = m.group('name')
-        ret_type = m.group('ret_type').strip()
-        ret_last_word = ret_type.rsplit(None, 1)[-1] if ret_type else ''
-
-        if ret_last_word in CONTROL_KEYWORDS or name in CONTROL_KEYWORDS:
-            pos = def_start + 1
-            continue
-
-        open_brace = header_end - 1
-        if (close_brace := match_brace(masked, open_brace)) is None:
-            logger.warning("DFE: unbalanced braces in function '%s' -- keeping everything.", name)
-            return None
-
-        spans.append((name, def_start, close_brace + 1, open_brace + 1, close_brace))
-        pos = close_brace + 1
-
-    return spans
-
-
 def _analyze_reachability(src: str) -> tuple[list[tuple[str, int, int, int, int]], set[str]] | None:
     """The functions, and the names of those that `main` reaches.
 
     Overloads count as one. None if `src` has no `main` or a brace that never closes.
     """
     masked = mask(src)
-    if (spans := _function_spans(masked)) is None: return None
+    if (spans := function_spans(masked)) is None: return None
 
     by_name: dict[str, list[tuple[int, int, int, int]]] = defaultdict(list)
     for name, def_start, def_end, body_start, body_end in spans:

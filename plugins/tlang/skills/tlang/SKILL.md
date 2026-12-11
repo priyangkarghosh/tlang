@@ -129,6 +129,9 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
 - **Blocks are stripped per artifact, by reachability from `main()`.** An entry point
   gets only the functions it reaches, then blocks that none of them names are removed.
   So `kernel.bindings` is "what this kernel's code actually touches".
+- **Read and write texels by index.** `_field[q]` is `texelFetch(_field, q, 0)` for a sampler and `imageLoad` for
+  an image, and `_out[q] = v;` is `imageStore`, for a `v` of 1 to 4 channels. An array of samplers takes its
+  own index first: `_maps[i][q]`. No `+=`, and no writing one channel (`_out[q].r = 1.0`).
 - **Bind everything by name**, with `kernel.bind(**resources)` or in the dispatch. What is bound stays
   bound to that kernel. Names that only other shaders use are ignored, so pass one dict to many kernels. A
   name that no shader mentions is an error, and so is running a kernel without something it needs.

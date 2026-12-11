@@ -16,8 +16,8 @@ struct Frame {
 [compute(8, 8)]
 void tonemap() {
     ivec2 at = ivec2(gl_GlobalInvocationID.xy);
-    vec3 color = texelFetch(_scene, at, 0).rgb;
-    imageStore(_screen, at, vec4(1.0 - exp(-color * exposure), 1.0));
+    vec3 color = _scene[at].rgb;
+    _screen[at] = vec4(1.0 - exp(-color * exposure), 1.0);
 }
 
 [varyings]

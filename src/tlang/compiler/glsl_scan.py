@@ -6,11 +6,17 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import logging
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from functools import lru_cache
 
 import regex as re
+
+from tlang.errors import SourceLocation
+from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
+
+logger = logging.getLogger(__name__)
 
 # unlike shader_utils' mask, this blanks directives, which a .tlang file has attributes among
 MASK_PATTERN = re.compile(
@@ -33,6 +39,8 @@ def mask(src: str) -> str:
 _NOT_NEWLINE = re.compile(r'[^\n]')
 _WORD = re.compile(r'\w+')
 _BRACE = re.compile(r'[{}]')
+_BRACKET = re.compile(r'[][(){}]')
+_LINE = re.compile(r'^#line\s+(\d+)\s+"([^"]*)"', re.MULTILINE)
 
 
 def _blank(match: re.Match) -> str:
@@ -41,13 +49,13 @@ def _blank(match: re.Match) -> str:
     return _NOT_NEWLINE.sub(' ', text)
 
 
-_DEFINE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)((?:\\\n|[^\n])*)', re.MULTILINE)
+DEFINE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)((?:\\\n|[^\n])*)', re.MULTILINE)
 
 
 def macro_bodies(src: str) -> dict[str, str]:
     """Each macro `src` defines, and its text after the name. Several definitions are joined."""
     bodies: dict[str, str] = {}
-    for m in _DEFINE.finditer(src):
+    for m in DEFINE.finditer(src):
         bodies[m.group(1)] = bodies.get(m.group(1), '') + ' ' + m.group(2)
     return bodies
 
@@ -74,6 +82,24 @@ def match_brace(text: str, open_pos: int) -> int | None:
         depth += 1 if m.group() == '{' else -1
         if not depth: return m.start()
     return None
+
+
+def match_bracket(text: str, open_pos: int) -> int | None:
+    """Where the bracket of any kind at `open_pos` closes, or None."""
+    depth = 0
+    for m in _BRACKET.finditer(text, open_pos):
+        depth += 1 if m.group() in '([{' else -1
+        if not depth: return m.start()
+    return None
+
+
+def source_location(src: str, pos: int, module: str) -> SourceLocation:
+    """Where the text at `pos` is from. Where no #line says, it's `module`."""
+    at = pos
+    while (at := src.rfind('#line', 0, at)) >= 0:
+        if m := _LINE.match(src, at):
+            return SourceLocation(m.group(2), int(m.group(1)) + src.count('\n', m.end(), pos) - 1)
+    return SourceLocation(module, src.count('\n', 0, pos) + 1)
 
 
 def splice(src: str, edits: Iterable[tuple[int, int, str]]) -> str:
@@ -116,3 +142,45 @@ def statement_field_names(stmt: str) -> list[str]:
         return declarator_names(stmt)
     close = match_brace(stmt, brace)
     return declarator_names(stmt[close + 1:]) if close is not None else []
+
+
+def function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
+    """Each function in `masked`: its name, where it starts and ends, and where its body does.
+
+    None if a brace never closes.
+    """
+    spans: list[tuple[str, int, int, int, int]] = []
+    pos = 0
+    while (m := FUNC_PATTERN.search(masked, pos)):
+        def_start, header_end = m.span()
+        name = m.group('name')
+        ret_type = m.group('ret_type').strip()
+        ret_last_word = ret_type.rsplit(None, 1)[-1] if ret_type else ''
+
+        if ret_last_word in CONTROL_KEYWORDS or name in CONTROL_KEYWORDS:
+            pos = def_start + 1
+            continue
+
+        open_brace = header_end - 1
+        if (close_brace := match_brace(masked, open_brace)) is None:
+            logger.warning("unbalanced braces in function '%s' -- keeping everything.", name)
+            return None
+
+        spans.append((name, def_start, close_brace + 1, open_brace + 1, close_brace))
+        pos = close_brace + 1
+
+    return spans
+
+
+# a type, or the comma after a declarator
+_BEFORE_NAME = re.compile(r'(?:([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+|,\s*)$')
+_STATEMENTS = frozenset({'return', 'case', 'else', 'do'})
+
+
+def redeclared(masked: str, names: Iterable[str]) -> Iterator[tuple[str, int]]:
+    """Where a name of `names` is declared as a variable or a parameter."""
+    for m in re.finditer(rf'(?<![\w.])({"|".join(names)})\s*(?:\[[^\]]*\]\s*)*([=;,)])', masked):
+        before = _BEFORE_NAME.search(masked, max(0, m.start() - 80), m.start())
+        if before is None: continue
+        if before.group(1) not in _STATEMENTS if before.group(1) else m.group(2) in '=;':
+            yield m.group(1), m.start()
