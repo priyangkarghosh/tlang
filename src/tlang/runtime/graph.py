@@ -1,7 +1,6 @@
 # -------------------------------------------------------------
 # @file          graph.py
-# @description   A frame's passes, laid out once and launched every frame: tlang orders them, places
-#                the barriers and replays the GL calls.
+# @description   Graph: a frame's passes, added once and launched every frame.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -25,12 +24,12 @@ from tlang.runtime.resource_kinds import (
     BUFFER, IMAGE, SAMPLER, UNIFORM, fits_declared, mismatch_error,
 )
 
-# what the passes' writes are visible to after a launch, and either side of a call
+# after a launch, and around a call
 END_BARRIER_BITS = (
     mgl.SHADER_STORAGE_BARRIER_BIT | mgl.COMMAND_BARRIER_BIT | mgl.ATOMIC_COUNTER_BARRIER_BIT
     | mgl.BUFFER_UPDATE_BARRIER_BIT | IMAGE_WRITE_BARRIER_BITS
 )
-# options of a kernel's dispatch that a graph's doesn't have
+# dispatch options a graph doesn't take
 KERNEL_OPTIONS = {'barrier', 'barrier_bits', 'allow_unbound', 'elems_per_thread'}
 INDIRECT_BYTES = 12  # three uints
 IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
@@ -52,17 +51,17 @@ Resource = tuple[str, int]  # 'texture' or 'buffer', then its GL name
 
 @cache
 def _gl(name: str) -> Callable[..., None]:
-    # the driver's own function: PyOpenGL's wrapper costs more than most of these calls
+    # PyOpenGL's wrapper costs more than most of these calls
     address = platform.PLATFORM.getExtensionProcedure(name.encode())
     return ctypes.CFUNCTYPE(None, *_SIGNATURES[name])(address)
 
 
-# a texture view's GL name -> the name of the texture it shows
+# texture view -> the texture it shows
 _viewed: dict[int, int] = {}
 
 
 def alias(texture: Any, view: Any) -> None:
-    """Tells graphs that `view` is a `glTextureView` of `texture`, as GL can't be asked."""
+    """Tells graphs that `view` is a `glTextureView` of `texture`."""
     _viewed[view.glo] = _viewed.get(texture.glo, texture.glo)
 
 
@@ -79,18 +78,18 @@ def _same(a: Any, b: Any) -> bool:
 @dataclass(frozen=True)
 class _Access:
     resource: Resource
-    lo: float  # bytes of a buffer, levels of a texture, hi excluded
+    lo: float  # bytes of a buffer, or levels of a texture
     hi: float
     write: bool
-    bits: int  # the barrier that makes earlier writes visible to it
+    bits: int  # the barrier it needs
 
 
 @dataclass(eq=False)
 class _Pass:
     name: str
     accesses: list[_Access] = field(default_factory=list)
-    part: int = 0  # passes of one disjoint() share it
-    epoch: int = 0  # passes of one epoch run with no barrier between them
+    part: int = 0  # which disjoint() it's in
+    epoch: int = 0  # no barriers within an epoch
 
     @property
     def width(self) -> tuple[int, float]:
@@ -101,7 +100,7 @@ class _Pass:
 @dataclass(eq=False)
 class _Call(_Pass):
     run: Callable[[], None] = lambda: None
-    everything: bool = False  # it touches what it doesn't say
+    everything: bool = False  # it may touch anything
 
 
 @dataclass(eq=False)
@@ -109,8 +108,8 @@ class _Dispatch(_Pass):
     kernel: Kernel = None  # type: ignore[assignment]
     groups: tuple[int, int, int] | None = None
     indirect: tuple[Any, int] | None = None
-    bindings: dict[str, Any] = field(default_factory=dict)  # what the dispatch was given
-    # what the kernel takes of those and of the graph's, by kind
+    bindings: dict[str, Any] = field(default_factory=dict)  # its own
+    # everything its kernel uses
     buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
     textures: dict[int, Any] = field(default_factory=dict)  # per unit
     images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
@@ -118,8 +117,7 @@ class _Dispatch(_Pass):
 
     @property
     def width(self) -> tuple[int, float]:
-        # a wide pass fills the GPU and the next waits for all of it to start, so the narrow go
-        # first
+        # narrow passes first: a wide one fills the GPU and holds up the next
         if self.groups is None: return 1, 0
         threads = 1
         for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
@@ -127,16 +125,16 @@ class _Dispatch(_Pass):
 
 
 class _Usage:
-    """What a kernel's code reads and writes, by name."""
+    """What a kernel reads and writes."""
 
     def __init__(self, kernel: Kernel) -> None:
         writes, self.images = kernel._scan_writes()
-        # per block handle, the byte ranges it uses and whether it may write each
+        # per block, the byte ranges used and whether each may be written
         self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
         handles = {binding: handle for handle, binding in kernel.bindings.items()}
 
         blocks = _resources(kernel.glo, GL.GL_SHADER_STORAGE_BLOCK, GL.GL_BUFFER_BINDING)
-        # per block, each member's first byte and whether it's used
+        # per block, each member's first byte and whether it is used
         members: list[dict[str, list[int]]] = [{} for _ in blocks]
         variables = _resources(kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
                                GL.GL_REFERENCED_BY_COMPUTE_SHADER)
@@ -154,7 +152,7 @@ class _Usage:
 
 
 def _resources(program: int, interface: int, *props: int) -> list[tuple[Any, ...]]:
-    """Each resource of a program's interface: its name, then these properties of it."""
+    """The name and properties of each resource in a program's interface."""
     count, length, out = _I(), _I(), []
     wanted = (_U * len(props))(*props)
     GL.glGetProgramInterfaceiv(program, interface, GL.GL_ACTIVE_RESOURCES, count)
@@ -174,7 +172,7 @@ def _usage(kernel: Kernel) -> _Usage:
 
 
 class Graph:
-    """A frame's passes, laid out once and launched every frame.
+    """A frame's passes, added once and launched every frame.
 
     Example:
         graph = Graph(ctx)
@@ -184,12 +182,8 @@ class Graph:
 
         graph.launch(exposure=e)  # every frame
 
-    A launch gives what running the passes in turn would. Those that touch nothing of each other's
-    overlap on the GPU, and the barriers between the rest come from what each kernel's GLSL reads
-    and writes.
-
-    The first launch, and the first after a change, finds the order. It takes some
-    milliseconds, so what changes every frame goes to `launch()` as a uniform.
+    tlang places the barriers, and overlaps passes that don't depend on each other. Changing the
+    graph makes the next launch slow, so pass per-frame uniforms to `launch()`.
     """
 
     def __init__(self, ctx: mgl.Context) -> None:
@@ -198,32 +192,31 @@ class Graph:
         self.clear()
 
     def clear(self) -> None:
-        """Forgets the passes and the bindings."""
+        """Removes all passes and bindings."""
         self._passes: list[_Pass] = []
         self._bindings: dict[str, Any] = {}
         self._part = self._parts = 0
         self._swaps: list[tuple[Any, Any]] = []
-        # per name a launch gives, the uniforms it sets
+        # the uniforms each launch argument sets
         self._uniforms: dict[str, list[tuple[Kernel, Any]]] = {}
-        # the uniforms every launch leaves as they were
+        # uniforms that are the same every launch
         self._settled: list[tuple[Kernel, str, Any]] = []
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
-        self._held: list[Any] = []  # every texture and buffer the dispatches use
+        self._held: list[Any] = []  # every texture and buffer used
         self._changed()
 
     def _changed(self) -> None:
-        # the next launch builds it again
+        # the next launch rebuilds
         self._epochs: list[list[_Pass]] = []
         self._plans: list[list[tuple[_Pass, list[Op]]]] = []
         self._ops: list[list[Op]] = []
         self._writes = -1
 
     def bind(self, **values: Any) -> None:
-        """Names resources and uniforms for every dispatch, earlier and later ones alike.
+        """Sets resources and uniforms for every pass.
 
-        Each kernel takes the names it declares. A dispatch's own bindings come first, then these,
-        then the kernel's `buffer_source`.
+        A pass's own bindings override these.
         """
         held = self._bindings
         if all(n in held and _same(held[n], v) for n, v in values.items()): return
@@ -232,33 +225,27 @@ class Graph:
 
     @property
     def bindings(self) -> dict[str, Any]:
-        """What `bind()` and the last launch gave, with swapped resources in their places.
-
-        A draw in `call()` binds its pipeline with it, as the graph binds only kernels.
-        """
+        """Everything bound, for a pipeline drawn in `call()`."""
         return {n: self.current(v) for n, v in self._bindings.items()} | self._values
 
     def dispatch(self, kernel: Kernel, x: int = 1, y: int = 1, z: int = 1, /,
                  **bindings: Any) -> None:
-        """Adds `kernel.dispatch(x, y, z, **bindings)`.
-
-        Raises `TlangError` if the kernel has atomic counters or uniform blocks: use `call()`.
-        """
+        """Adds a `kernel.dispatch()`."""
         self._add(kernel, bindings, groups=(x, y, z))
 
     def dispatch_for(self, kernel: Kernel, x: int, y: int = 1, z: int = 1, /,
                      **bindings: Any) -> None:
-        """Adds `kernel.dispatch_for(x, y, z, **bindings)`, which covers that many invocations."""
+        """Adds a `kernel.dispatch_for()`."""
         groups = tuple(-(-n // size) for n, size in zip((x, y, z), kernel.local_size))
         self._add(kernel, bindings, groups=groups)
 
     def dispatch_indirect(self, kernel: Kernel, buffer: mgl.Buffer, offset: int = 0, /,
                           **bindings: Any) -> None:
-        """Adds `kernel.dispatch_indirect(buffer, offset, **bindings)`."""
+        """Adds a `kernel.dispatch_indirect()`."""
         self._add(kernel, bindings, indirect=(buffer, offset))
 
     def _add(self, kernel: Kernel, bindings: dict[str, Any], **size: Any) -> None:
-        # it would otherwise pass for a binding that the kernel doesn't use
+        # else ignored, as a binding the kernel doesn't use
         if options := KERNEL_OPTIONS & bindings.keys():
             raise TlangError(f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}'")
         if kernel.atomic_counters or kernel.uniform_blocks:
@@ -270,10 +257,7 @@ class Graph:
         self._changed()
 
     def swap(self, a: Any, b: Any) -> None:
-        """Has `a` and `b` take each other's place every other launch.
-
-        They are textures, buffers or equally long tuples of them.
-        """
+        """Swaps `a` and `b` (textures, buffers or tuples of them) after every launch."""
         if isinstance(a, (tuple, list)):
             for x, y in zip(a, b, strict=True): self.swap(x, y)
             return
@@ -281,7 +265,7 @@ class Graph:
         self._changed()
 
     def current(self, resource: Any) -> Any:
-        """What took `resource`'s place in the last launch."""
+        """The resource in `resource`'s place, after any swap."""
         in_place = self._launches == 0 or self._launches % 2 == 1
         return resource if in_place else self._swapped().get(id(resource), resource)
 
@@ -292,7 +276,7 @@ class Graph:
     def disjoint(self) -> Iterator[None]:
         """Lets the passes added inside overlap, though they write the same resources.
 
-        They must write different parts of them. tlang can't check that.
+        They must write different parts. tlang can't check that.
         """
         self._parts += 1
         self._part = self._parts
@@ -301,10 +285,9 @@ class Graph:
 
     def call(self, run: Callable[[], None], *, reads: Iterable[Any] | None = None,
              writes: Iterable[Any] = ()) -> None:
-        """Adds a pass that isn't a dispatch, such as a draw or a copy. Every launch calls `run`.
+        """Adds a function to run, such as a draw or a copy.
 
-        `reads` and `writes` are the textures and buffers it uses. Without `reads` it waits for
-        every pass before it, and those after wait for it.
+        `reads` and `writes` are the resources it uses. Without `reads`, nothing overlaps it.
         """
         name = getattr(run, '__name__', 'call')
         node = _Call(name, part=self._part, run=run, everything=reads is None)
@@ -314,7 +297,7 @@ class Graph:
         self._changed()
 
     def _resolve(self, p: _Dispatch) -> None:
-        # finds what the pass's kernel takes, and from where
+        # looks up everything the pass's kernel uses
         k, source = p.kernel, p.kernel.buffer_source or {}
         p.buffers, p.textures, p.images, p.uniforms = {}, {}, {}, {}
         for name, declared in k.resource_declarations.items():
@@ -365,7 +348,7 @@ class Graph:
         return out
 
     def _order(self) -> None:
-        # each pass goes in the epoch after the last one that it conflicts with
+        # a pass goes one epoch after the last it conflicts with
         seen: dict[Resource, list[tuple[_Access, _Pass]]] = {}
         floor, last = 0, -1
         for p in self._passes:
@@ -404,7 +387,7 @@ class Graph:
             for name in names
         }
 
-        # a program's uniforms outlive a dispatch, so one that a pass left out would be another's
+        # a uniform one pass leaves out would keep another's value
         for k in used:
             given = [names | p.uniforms.keys() for p in dispatches if p.kernel is k]
             if partly := set.union(*map(set, given)) - set.intersection(*map(set, given)):
@@ -412,7 +395,7 @@ class Graph:
                     f"kernel '{k.name}' is in the graph {len(given)} times, and not each gives the "
                     f"uniform '{min(partly)}'", SourceLocation(module=k.name))
 
-        # a uniform keeps its value between launches, so each sets only those that change within it
+        # only uniforms that change within a launch are set in it
         order = [p for passes in self._epochs for p in passes if isinstance(p, _Dispatch)]
         last = {(id(p.kernel), name): value for p in order for name, value in p.uniforms.items()}
         changing = {(id(p.kernel), name) for p in order for name, value in p.uniforms.items()
@@ -435,7 +418,7 @@ class Graph:
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], made: '_Made') -> list[tuple[_Pass, list[Op]]]:
-        bound: dict[Any, Any] = {}  # what this launch has left bound so far
+        bound: dict[Any, Any] = {}  # what is bound so far
         values = dict(last)
         plan: list[tuple[_Pass, list[Op]]] = []
 
@@ -501,7 +484,7 @@ class Graph:
         return plan
 
     def _ready(self, values: Mapping[str, Any]) -> int:
-        # builds it if it must, sets the launch's uniforms, and returns which plan is due
+        # rebuilds if needed, sets the uniforms, returns the plan to run
         if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
 
@@ -511,7 +494,7 @@ class Graph:
                     f'{held!r} is in the graph and was released: clear() the graph and lay it out '
                     f'again, or bind() another')
 
-        # something else has set a kernel's uniforms since the last launch
+        # something else set uniforms since the last launch
         if self._writes != kernels.uniform_writes[0]:
             for k, name, value in self._settled: k.set_uniform(name, value)
             for name, targets in self._uniforms.items():
@@ -536,18 +519,14 @@ class Graph:
         kernels.bump_image_table_generation()
 
     def launch(self, **values: Any) -> None:
-        """Runs the passes, with these uniforms in place of any they were given.
-
-        Raises `TlangBindingError` if a kernel isn't given what it needs, or if a resource of the
-        graph was released.
-        """
+        """Runs the passes with these uniforms."""
         due = self._ready(values)
         try:
             for fn, args in self._ops[due]: fn(*args)
         finally: self._done()
 
     def profile(self, **values: Any) -> list[tuple[str, float]]:
-        """Launches with the passes one at a time, and returns each one's name and GPU ms.
+        """Launches one pass at a time, and returns each one's name and GPU ms.
 
         Waits for the GPU.
         """
@@ -569,7 +548,7 @@ class Graph:
 
 
 class _Packed:
-    """Stands in for a moderngl `Uniform`, to keep the bytes that setting one would send."""
+    """Captures the bytes that setting a moderngl `Uniform` sends."""
 
     def __init__(self, uniform: Any) -> None:
         self.__dict__.update(uniform.__dict__)
@@ -580,7 +559,7 @@ class _Packed:
 
 
 class _Made:
-    """What both plans of a graph ask for, made once."""
+    """Values both plans of a graph share."""
 
     def __init__(self) -> None:
         self._formats: dict[tuple[int, int], int] = {}

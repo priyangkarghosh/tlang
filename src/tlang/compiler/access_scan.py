@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          access_scan.py
-# @description   Which buffer members and images a compute kernel's GLSL may write. The driver says
-#                what a kernel uses but not how, so this scans the text. Unsure, it says write.
+# @description   Which buffer members and images a kernel may write, by scanning its GLSL.
+#                Unsure, it says write.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -21,7 +21,7 @@ _IMAGE_READS = frozenset({'imageLoad', 'imageSize'})
 
 
 def _call_around(text: str, pos: int) -> tuple[str, int] | None:
-    """The function `pos` is directly an argument of, and which argument it is."""
+    """The call that `pos` is an argument of, and which argument."""
     depth, arg = 0, 0
     for i in range(pos - 1, -1, -1):
         c = text[i]
@@ -36,7 +36,7 @@ def _call_around(text: str, pos: int) -> tuple[str, int] | None:
 
 
 def _out_args(text: str) -> dict[str, set[int]]:
-    """Per function defined in `text`, the arguments any overload of it may write."""
+    """The arguments each function may write."""
     outs: dict[str, set[int]] = {}
     for m in FUNC_PATTERN.finditer(text):
         for i, param in enumerate(m.group('params').split(',')):
@@ -52,7 +52,7 @@ def _is_write(text: str, start: int, end: int, outs: dict[str, set[int]]) -> boo
 
 
 def written_members(src: str) -> dict[str, set[str]]:
-    """Per buffer block (its name in the GLSL), the members the code may write."""
+    """The members of each buffer block that may be written."""
     masked = mask(src)
     macros = ' '.join(m.group() for m in re.finditer(r'^[ \t]*#[ \t]*define\b.*', src, re.M))
     outs = _out_args(masked)
@@ -73,7 +73,7 @@ def written_members(src: str) -> dict[str, set[str]]:
 
 
 def written_images(src: str) -> set[str]:
-    """The image uniforms the code may write."""
+    """The images that may be written."""
     masked = mask(src)
     found: set[str] = set()
     for m in OPAQUE_PATTERN['image'].finditer(masked):

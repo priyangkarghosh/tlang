@@ -24,17 +24,13 @@ change of its own.
 
 - **Public classes, functions and methods have a docstring**, unless the name and signature already say everything.
   Private ones have one only for what the code can't show.
-- A docstring opens with one capitalized sentence ending in a full stop, which says what the thing is or does. Then,
-  after a blank line, it gives what a caller must know and the signature can't show: units, side effects, what it
-  raises, when it is invalid, what it costs. Add a short example where the call isn't obvious. There are no `Args:`
-  or `Returns:` sections.
-- Docstrings are for callers. How it works inside, and why, goes in a comment beside the code. Design reasoning goes
-  in `docs/`.
+- **Docstrings are short and easy to understand.** Most are one sentence saying what the thing does. Add a second
+  only for what a caller must know, such as a unit or a side effect. A class may have a short example. There are no
+  `Args:` or `Returns:` sections.
+- How it works inside goes in a comment, and design reasoning in `docs/`.
 - Use the exact technical term, not a paraphrase of it: "per-frame", "lazily", "idempotent".
-- Comments say why: what a step or a threshold is for, and what goes wrong without it. Those about GL or a driver
-  name the rule or the error (`C5058`), as nobody can guess it. Don't say what the code already shows.
-- Comments are short and lowercase, without a full stop, unless a why takes sentences. A trailing note gives a unit
-  or a meaning (`INDIRECT_BYTES = 12  # three uints`).
+- **Comments are concise**: one short line in lowercase, without a full stop. They say why, not what the code shows.
+  A GL or driver rule is named (`C5058`), as nobody can guess it.
 - Write short, plain sentences. Split a chain of clauses into sentences, or into a list.
 - Rename, split a function or add a named local before adding a comment.
 - Comments describe the code as it is. They carry no history ("used to", "now", "no longer"), no commented-out code
