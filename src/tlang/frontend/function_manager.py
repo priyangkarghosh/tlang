@@ -53,6 +53,8 @@ FUNC_PATTERN = re.compile(r'''
 
 # the attributes a line starts with, however many lines they take
 _ATTRIBUTES = re.compile(r'^[ \t]*(?:(?P<block>\[(?:[^\[\]]++|(?&block))*+\])[ \t]*)+', re.MULTILINE)
+_IF = re.compile(r'^[ \t]*#[ \t]*if', re.MULTILINE)
+_ENDIF = re.compile(r'^[ \t]*#[ \t]*endif\b', re.MULTILINE)
 _NOT_NEWLINE = re.compile(r'[^\n]')
 
 # GLSL control-flow keywords, so `else if (cond) {` isn't mistaken for a function header.
@@ -90,6 +92,16 @@ def _split_top_level(s: str, sep: str) -> list[str]:
             start = i + 1
     parts.append(s[start:])
     return parts
+
+
+def _depth(mask: str, pos: int) -> int:
+    """How many braces and parentheses are open at `pos`."""
+    return sum(mask.count(c, 0, pos) for c in '({') - sum(mask.count(c, 0, pos) for c in ')}')
+
+
+def _is_conditional(code: str, pos: int) -> bool:
+    """Whether `pos` is inside an #if."""
+    return len(_IF.findall(code, 0, pos)) > len(_ENDIF.findall(code, 0, pos))
 
 
 def _stmt_end(mask: str, start: int) -> int | None:
@@ -156,6 +168,7 @@ class FunctionDef:
     line_body: dict[int, ShaderSourceLine]
 
     exported: bool = False
+    conditional: bool = False  # under an #if, so another may share its name
 
     # FunctionDefs this function depends on via [link(...)]; their bodies are emitted ahead of
     # this function's own in its stage source.
@@ -208,9 +221,6 @@ class FunctionList:
             if (fn := self.items[i]).line_start <= line <= fn.line_end:
                 return fn
         return None
-    
-    def is_within(self, line: int) -> bool:
-        return 0 <= bisect.bisect_right(self.starts, line) - 1 < len(self.items)
 
 class FunctionManager:
     @staticmethod
@@ -221,7 +231,8 @@ class FunctionManager:
         # Mask used only to locate headers and match braces, so comments/strings/`if (x) {`
         # can't be mistaken for a function, nor one a macro defines. Bodies are always sliced from
         # the original `src`.
-        mask = mask_directives(mask_comments_and_strings(src))
+        code = mask_comments_and_strings(src)
+        mask = mask_directives(code)
         mask = _ATTRIBUTES.sub(lambda m: _NOT_NEWLINE.sub(' ', m.group()), mask)
 
         search_pos: int = 0
@@ -272,6 +283,7 @@ class FunctionManager:
                 line_start=line_start,
                 line_end=line_end,
                 line_body=line_body,
+                conditional=_is_conditional(code, func_start),
             )
             funcs.append(fdef)
 
@@ -283,30 +295,30 @@ class FunctionManager:
             search_pos = func_end
 
         result = FunctionList(funcs, keyed_funcs)
-        result.decls = FunctionManager._extract_top_level_decls(src, mask, result)
+        result.decls = FunctionManager._extract_top_level_decls(src, code, mask)
         return result
 
     @staticmethod
-    def _extract_top_level_decls(src: str, mask: str, funcs: FunctionList) -> list[TopLevelDecl]:
+    def _extract_top_level_decls(src: str, code: str, mask: str) -> list[TopLevelDecl]:
         """Raw `const`/`buffer`/`uniform` block declarations outside every function body.
         Runs on the same mask already used for header matching, so a lookalike inside a
-        comment or string never surfaces here either. `funcs.is_within` (built from the
-        function spans just extracted) is what keeps a local inside a function body --
-        e.g. a `const` loop bound, or a parameter's own `const` qualifier -- from being
-        mistaken for a module-scope declaration.
+        comment or string never surfaces here either.
         """
+        def skipped(pos: int) -> bool:
+            # in a body or a parameter list, or one of several alternatives
+            return _depth(mask, pos) > 0 or _is_conditional(code, pos)
+
         decls: list[TopLevelDecl] = []
 
         for m in _BLOCK_RE.finditer(mask):
+            if skipped(m.start()): continue
             line = src[:m.start()].count('\n') + 1
-            if funcs.is_within(line): continue
             decls.append(TopLevelDecl(kind=m.group(1), name=m.group(2), line=line))
 
         pos = 0
         while (m := _CONST_RE.search(mask, pos)):
             pos = m.end()
-            line = src[:m.start()].count('\n') + 1
-            if funcs.is_within(line): continue
+            if skipped(m.start()): continue
 
             if (end := _stmt_end(mask, m.end())) is None: continue
             stmt = mask[m.end():end]

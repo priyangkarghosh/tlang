@@ -78,6 +78,24 @@ def test_duplicate_raw_uniform_block_raises(make_shader_dir):
     assert 'a:1' in msg and 'b:1' in msg
 
 
+@pytest.mark.parametrize('declared', ['const float EPSILON = 1.0;\n', 'buffer Globals { float time; };\n'])
+def test_a_duplicate_after_a_function_raises(make_shader_dir, declared):
+    files = {'a.tlang': 'void f() {\n}\n' + declared, 'b.tlang': declared, 'demo.tlang': '[include(a)]\n[include(b)]\n'}
+    with pytest.raises(TlangAttributeError, match='first at a:3, again at b:1'):
+        _build(make_shader_dir, files)
+
+
+@pytest.mark.parametrize('declared', ['const float X = {};\n', '[export]\nfloat f() {{ return {}; }}\n'])
+def test_the_branches_of_an_if_are_not_duplicates(make_shader_dir, declared):
+    source = f'#ifdef FAST\n{declared.format(1.0)}#else\n{declared.format(2.0)}#endif\n'
+    _build(make_shader_dir, {'a.tlang': source})  # must not raise
+
+
+def test_a_function_s_own_constants_are_not_duplicates(make_shader_dir):
+    body = '[export]\nvoid {}(const int n) {{\n    const int X = 1;\n}}\n'
+    _build(make_shader_dir, {'a.tlang': body.format('f') + body.format('g')})  # must not raise
+
+
 # ---------------------------------------------------------------------------
 # the trap: GLSL overloading is legal and must never be flagged
 # ---------------------------------------------------------------------------

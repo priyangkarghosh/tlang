@@ -88,7 +88,7 @@ def _check_duplicate_declarations(
             process = processors[dep]
 
             for fn in process.funcs.items:
-                if fn.stage is not None or not fn.exported: continue
+                if fn.stage is not None or not fn.exported or fn.conditional: continue
                 if (sig := param_type_signature(fn.params)) is None: continue  # unreadable -- stay quiet
                 key = (fn.name, sig)
                 loc = SourceLocation(dep, fn.line_start)

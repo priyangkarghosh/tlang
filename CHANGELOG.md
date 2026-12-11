@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- A `const` or a block declared twice is reported wherever it is in its file, where one after the first
+  function reached the driver. The alternatives of an `#if` are no longer duplicates of each other.
 - `printf` works in an `[export]`ed helper, which failed to build.
 - Attributes work on the line their function starts on, above a function that returns an array, and with a
   comment between them; each was silently dropped. A missing `]`, an attribute with no function after it, an
