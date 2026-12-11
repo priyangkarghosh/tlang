@@ -29,8 +29,11 @@ END_BARRIER_BITS = (
     mgl.SHADER_STORAGE_BARRIER_BIT | mgl.COMMAND_BARRIER_BIT | mgl.ATOMIC_COUNTER_BARRIER_BIT
     | mgl.BUFFER_UPDATE_BARRIER_BIT | IMAGE_WRITE_BARRIER_BITS
 )
-# dispatch options a graph doesn't take
-KERNEL_OPTIONS = {'barrier', 'barrier_bits', 'allow_unbound', 'elems_per_thread'}
+# what a kernel's dispatch takes by name and a graph's doesn't
+KERNEL_OPTIONS = {
+    'barrier', 'barrier_bits', 'allow_unbound', 'elems_per_thread', 'group_x', 'group_y', 'group_z',
+    'x', 'y', 'z', 'buffer', 'offset',
+}
 INDIRECT_BYTES = 12  # three uints
 IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
 _IMAGE_ACCESS = {
@@ -246,8 +249,11 @@ class Graph:
 
     def _add(self, kernel: Kernel, bindings: dict[str, Any], **size: Any) -> None:
         # else ignored, as a binding the kernel doesn't use
-        if options := KERNEL_OPTIONS & bindings.keys():
-            raise TlangError(f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}'")
+        options = KERNEL_OPTIONS & bindings.keys()
+        if options := options - kernel.resource_declarations.keys():
+            raise TlangError(
+                f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='. Sizes, buffers "
+                f"and offsets are given by position")
         if kernel.atomic_counters or kernel.uniform_blocks:
             raise TlangError(
                 f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "

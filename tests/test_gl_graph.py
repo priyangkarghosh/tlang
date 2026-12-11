@@ -394,6 +394,25 @@ def test_launch_refuses_what_was_released(gl_ctx, k, buf, tex, what):
     with pytest.raises(TlangBindingError, match='released'): g.launch()
 
 
+def test_a_graph_refuses_a_size_by_name(gl_ctx, k, buf):
+    # a kernel's dispatch_indirect takes offset=
+    with pytest.raises(TlangError, match='offset'):
+        Graph(gl_ctx).dispatch_indirect(k.mix3, buf(), offset=16, src=buf(), dst=buf(), amount=1)
+
+
+def test_a_uniform_may_have_a_dispatch_arguments_name(gl_ctx, make_shader_dir, build_manager, buf):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+uniform int offset;
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { dst[0] = uint(offset); }
+"""}), version='460 core')
+    b, g = buf(), Graph(gl_ctx)
+    g.dispatch(sm.c.put, dst=b, offset=3)
+    g.launch()
+    assert held(b)[0] == 3
+
+
 @pytest.mark.parametrize('option', ['barrier', 'elems_per_thread'])
 def test_a_graph_refuses_a_kernels_options(gl_ctx, k, buf, option):
     with pytest.raises(TlangError, match=option):
