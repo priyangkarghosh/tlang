@@ -7,12 +7,14 @@
 import ctypes
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass, field
 from functools import cache
 from math import inf
 from typing import Any
 
 import moderngl as mgl
+import numpy as np
 from OpenGL import GL, platform
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
@@ -105,7 +107,13 @@ def _is_set(held: Any, value: Any) -> bool:
     return fixed and Kernel._values_equal(held, value)
 
 
+def _kept(value: Any) -> Any:
+    # the caller can change a list later
+    return copy(value) if isinstance(value, (list, np.ndarray)) else value
+
+
 def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, np.ndarray): return isinstance(b, np.ndarray) and np.array_equal(a, b)
     return a is b or (type(a) is type(b) and Kernel._values_equal(a, b))
 
 
@@ -257,7 +265,7 @@ class Graph:
         """
         held = self._bindings
         if all(n in held and _same(held[n], v) for n, v in values.items()): return
-        self._bindings |= values
+        self._bindings |= {n: _kept(v) for n, v in values.items()}
         self._changed()
 
     @property
@@ -293,6 +301,7 @@ class Graph:
             raise TlangError(
                 f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
                 f"don't support: dispatch it in graph.call()")
+        bindings = {n: _kept(v) for n, v in bindings.items()}
         node = _Dispatch(kernel.name, part=self._part, kernel=kernel, bindings=bindings, **size)
         self._passes.append(node)
         self._changed()
