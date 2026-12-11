@@ -26,7 +26,7 @@ void extendRay(inout float acc, float x) {
     mergeRadiance(acc, v);
 }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void hrc_extend() {
     float acc = 1.0;
     extendRay(acc, 3.0);
@@ -67,7 +67,7 @@ float a() { return 1.0; }
 float b() { return 2.0; }
 float c() { return 3.0; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs() { float x = c() + a() + b(); }
 """
     assert _order(src, 'cs') == ['a', 'b', 'c']
@@ -78,7 +78,7 @@ def test_a_caller_defined_first_in_the_file_still_waits_for_its_callee():
 float outer() { return inner() + 1.0; }
 float inner() { return 2.0; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs() { float x = outer(); }
 """
     assert _order(src, 'cs') == ['inner', 'outer']
@@ -89,13 +89,13 @@ def test_a_call_inside_a_comment_is_not_a_dependency():
 float a() { return 1.0; /* b() */ }
 float b() { return 2.0; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs() { float x = a() + b(); }
 """
     assert _order(src, 'cs') == ['a', 'b']
 
 
-ENTRY = "[shader('compute'), numthreads(1, 1, 1)]\nvoid cs() "
+ENTRY = "[compute(1)]\nvoid cs() "
 
 
 def test_a_helper_comes_with_those_it_calls():

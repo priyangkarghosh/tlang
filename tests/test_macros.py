@@ -46,5 +46,5 @@ def test_a_function_a_macro_defines_stays_in_the_macro():
 
 
 def test_an_apostrophe_in_a_directive_hides_nothing():
-    processor = ShaderProcessor('m', "#error can't\n[shader('compute'), numthreads(1)]\nvoid k() {}\n")
+    processor = ShaderProcessor('m', "#error can't\n[compute]\nvoid k() {}\n")
     assert [f.name for f in processor.funcs.items] == ['k']

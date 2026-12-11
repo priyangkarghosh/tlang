@@ -23,14 +23,12 @@ SRC = '''\
 layout(std430) buffer BufOne { uint one_data[]; };
 layout(std430) buffer BufTwo { uint two_data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_needs_one() {
     one_data[0] = 111u;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_needs_both() {
     one_data[0] = 111u;
     two_data[0] = 222u;

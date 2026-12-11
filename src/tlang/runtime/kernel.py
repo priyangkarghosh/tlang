@@ -98,9 +98,9 @@ class Kernel(Artifact):
 
     @property
     def local_size(self) -> tuple[int, int, int]:
-        """The size of a work group, from `[numthreads(...)]`."""
+        """The size of a work group, from `[compute(...)]`."""
         if self._local_size is None:
-            # numthreads may be given a macro, which only the driver can resolve
+            # [compute] may be given a macro, which only the driver can resolve
             sizes = (ctypes.c_int * 3)()
             gl_raw.call(glGetProgramiv, self.glo, GL_COMPUTE_WORK_GROUP_SIZE, sizes)
             self._local_size = sizes[0], sizes[1], sizes[2]

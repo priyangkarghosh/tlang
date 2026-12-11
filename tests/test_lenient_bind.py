@@ -24,10 +24,10 @@ uniform sampler2D src;
 uniform float gain;
 uniform float unusedHere;
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_sample() { result = texelFetch(src, ivec2(0, 0), 0).r * gain; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_store() { imageStore(dst, ivec2(0, 0), vec4(gain, 0.0, 0.0, 1.0)); }
 """
 
@@ -91,15 +91,15 @@ def test_a_required_buffer_left_out_still_raises_at_bind(kernels):
 
 
 RASTER_SRC = '''\
-[program('draw', vert='vs_main', frag='fs_main')]
+[program('draw', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [glsl(
     in vec2 vert;
 )]
 void vs_main() { gl_Position = vec4(vert, 0.0, 1.0); }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     uniform sampler2D tex;
     uniform float scale;

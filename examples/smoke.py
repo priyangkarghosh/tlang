@@ -62,7 +62,7 @@ check('a helper comes with what it uses: accumulate reaches Scratch',
 
 # --- local_size read off the linked program, not the attribute text --------
 
-check('[extern] int drives numthreads', tally.local_size == (64, 1, 1), str(tally.local_size))
+check('[extern] int drives the group size', tally.local_size == (64, 1, 1), str(tally.local_size))
 check('[extern] default applied without being supplied',
       'GAIN' in compute.externs, sorted(getattr(compute, 'externs', [])))
 check('local_size differs per kernel', summarise.local_size == (1, 1, 1))

@@ -19,14 +19,12 @@ uniform float scale;
 uniform vec2 offset;
 layout(std430) buffer Result { uint value; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_one() {
     value = uint(texelFetch(tex, ivec2(0, 0), 0).r * 255.0 + 0.5) * uint(scale) + uint(offset.x + offset.y);
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_two() {
     value = uint(texelFetch(tex, ivec2(0, 0), 0).r * 255.0 + 0.5) * uint(scale) + uint(offset.x + offset.y);
 }

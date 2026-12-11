@@ -175,13 +175,12 @@ declaration error.
 ```glsl
 [extern] int BLOCK_SIZE;
 
-[shader('compute')]
-[numthreads(BLOCK_SIZE, 1, 1)]
+[compute(BLOCK_SIZE)]
 void cs_main() { ... }
 ```
 
 `[extern]`'s `const` lands in the module text, which `Planner` always assembles ahead of
-every function's `FUNC_CONFIG` (where `[numthreads(...)]`'s `layout(local_size_x = ...)` lands) --
+every function's `FUNC_CONFIG` (where `[compute(...)]`'s `layout(local_size_x = ...)` lands) --
 so GLSL's declare-before-use rule is satisfied regardless of where in the file `[extern]` is
 written relative to the function that uses it.
 
@@ -191,7 +190,7 @@ verified for real on an RTX 3090 (driver 616.64), NVIDIA's compiler rejects it a
 core` ("non constant expression in layout value") and accepts the identical text unchanged at
 440/450/460. This restriction is specific to layout qualifiers -- an ordinary array sized by an
 `[extern]` constant (`uint scratch[BLOCK_SIZE];`) has no such version floor. Pass
-`ShaderManager(version=...)` >= `'440 core'` if `[numthreads(...)]`/other layout qualifiers need to
+`ShaderManager(version=...)` >= `'440 core'` if `[compute(...)]`/other layout qualifiers need to
 reference an `[extern]` constant.
 
 ### A struct of host settings
@@ -302,7 +301,7 @@ every value this constant will ever take, so a fallback default has nothing left
 Ties one stage function to one declared `[varyings]` interface, in one direction:
 
 ```glsl
-[shader('vertex')]
+[vertex]
 [uses(MeshVertex, dir='in')]     // vertex attributes
 [uses(VertexOut,  dir='out')]    // varyings out
 void vs_main() { ... }
@@ -313,7 +312,7 @@ void vs_main() { ... }
   overwrite.
 - Only accepts a `[varyings]` declaration. Naming a `[uniforms]`/`[buffer]` struct is
   rejected, and the message names the kind it actually is.
-- Compute stages have no in/out to attach to — `[uses(...)]` on a `[shader('compute')]`
+- Compute stages have no in/out to attach to — `[uses(...)]` on a `[compute]`
   function is a build error.
 - `[varyings]` used for vertex attributes (`dir='in'` on the vertex stage) works the
   same as any other varyings interface; there's no separate "attributes" attribute.
@@ -387,17 +386,16 @@ struct VOut { vec3 color; };
 [varyings]
 struct GOut { vec3 gcolor; };
 
-[program('default', vert='vs_main', geom='gs_main', frag='fs_main')]
+[program('default', vertex='vs_main', geometry='gs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [uses(VOut, dir='out')]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('geometry')]
-[geom(in='triangles', out='triangle_strip', max_verts=3)]
+[geometry(in='triangles', out='triangle_strip', max_verts=3)]
 [uses(VOut, dir='in')]
 [uses(GOut, dir='out')]
 void gs_main() {
@@ -409,7 +407,7 @@ void gs_main() {
     EndPrimitive();
 }
 
-[shader('fragment')]
+[fragment]
 [uses(GOut, dir='in')]
 [glsl( out vec4 fragColor; )]
 void fs_main() { fragColor = vec4(gcolor, 1.0); }
@@ -434,7 +432,7 @@ block (`out Block { ... } name;`), a resource whose members mix directions, or G
 syntax the struct parser doesn't accept.
 
 ```glsl
-[shader('fragment')]
+[fragment]
 [glsl(
     out vec4 fragColor;
 )]
@@ -445,7 +443,7 @@ The text is never parsed as attribute arguments, so GLSL that looks like `name=v
 or contains commas is fine — including explicit bindings:
 
 ```glsl
-[shader('compute'), numthreads(16, 16, 1)]
+[compute(16, 16)]
 [glsl(
     layout(rgba16f, binding=0) uniform writeonly image2D _mainTex;   // pinned to image unit 0
     layout(rgba16f) uniform writeonly image2D _accum;                 // tlang picks a free unit
@@ -469,7 +467,7 @@ is caught before the driver ever sees GLSL. A typo in one stage's `[uses(...)]`:
 
 ```
 demo:12: [uses('VertexOu')]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
-demo: program 'default': vert stage 'vs_main' writes interface 'VertexOut' (declared demo:3) but frag stage 'fs_main' reads 'VertexOu' (used at demo:12). Did you mean 'VertexOut'?
+demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:3) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:12). Did you mean 'VertexOut'?
 ```
 
 Two modules declaring the same interface name with different members is caught at

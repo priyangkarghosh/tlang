@@ -64,8 +64,7 @@ ATOMIC_INT64_SRC = '''\
 
 layout(std430) buffer CounterBuf { uint64_t counter[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_atomic_swap() {
     atomicCompSwap(counter[0], 0ul, 42ul);
 }

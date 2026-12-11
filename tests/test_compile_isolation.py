@@ -14,8 +14,7 @@ pytestmark = pytest.mark.gl
 GOOD_A_SRC = """\
 layout(std430) buffer BufGoodA { uint a_data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_good_a() {
     a_data[0] = 1u;
 }
@@ -24,15 +23,14 @@ void cs_good_a() {
 GOOD_B_SRC = """\
 layout(std430) buffer BufGoodB { uint b_data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_good_b() {
     b_data[0] = 2u;
 }
 """
 
-BROKEN_SRC = "[shader('compute')]\n[numthreads(1, 1, 1)]\nvoid cs_broken() {\n    int x = ;\n}\n"
-BROKEN2_SRC = "[shader('compute')]\n[numthreads(1, 1, 1)]\nvoid cs_broken2() {\n    int y = ;\n}\n"
+BROKEN_SRC = "[compute(1)]\nvoid cs_broken() {\n    int x = ;\n}\n"
+BROKEN2_SRC = "[compute(1)]\nvoid cs_broken2() {\n    int y = ;\n}\n"
 
 
 def test_one_broken_module_leaves_others_usable_under_strict_false(gl_ctx, make_shader_dir):

@@ -184,7 +184,7 @@ kernel.atomic_counters     # Mapping[str, tuple[int, int]] -- name -> (binding, 
 kernel.default_barrier_bits   # what a bare dispatch(...) will use -- see "Default barrier bits" below
 ```
 
-`dispatch` takes **workgroup counts, not thread counts**. With `[numthreads(256,1,1)]`,
+`dispatch` takes **workgroup counts, not thread counts**. With `[compute(256)]`,
 covering `n` elements is `kernel.dispatch((n + 255) // 256)`. Passing `n` directly
 launches 256x too many threads — nothing errors, you just get wrong results or an
 out-of-bounds write. Prefer `kernel.dispatch_for(n)` below instead of writing that
@@ -227,8 +227,7 @@ in turn would: tlang finds the order, overlaps what it can and places every barr
 
 ## `local_size` and `dispatch_for` — covering N invocations without redeclaring the block size
 
-`[numthreads(...)]`'s arguments are never coerced to `int` by tlang (see the note in
-`AttributeHandlers.numthreads`) — `[numthreads(BLOCK_SIZE, 1, 1)]` is a legitimate GLSL
+`[compute(...)]`'s arguments are never coerced to `int` by tlang — `[compute(BLOCK_SIZE)]` is a legitimate GLSL
 preprocessor macro name, resolved by the driver at compile time, not a Python integer.
 That means the generated GLSL text is not a reliable place to read the work-group size
 back from. The **linked program** is:
@@ -240,7 +239,7 @@ kernel.local_size   # -> (x, y, z), queried once from the driver and cached fore
 
 This is a real GL query (`glGetProgramiv(glo, GL_COMPUTE_WORK_GROUP_SIZE, ...)`), so it
 resolves any `{{ CONSTANT }}`-templated macro exactly the way the driver did at link
-time — a build with `constants={'BS': 128}` and `[numthreads(BS, 1, 1)]` reports
+time — a build with `constants={'BS': 128}` and `[compute(BS)]` reports
 `local_size == (128, 1, 1)`, not the literal text `'BS'`.
 
 `dispatch_for` derives its group counts from `local_size`, so the caller never redeclares
@@ -268,7 +267,7 @@ replacement for `dispatch((n + local_size[0] - 1) // local_size[0])`, not a sepa
 binding path. `dispatch(groups_x, ...)` remains the explicit, raw-group-count form.
 
 `Pipeline` has no equivalent — work-group size is a compute-only concept (raster stages
-have no `[numthreads(...)]`, and `VAO.render`'s vertex/instance counts are unrelated).
+have no `[compute(...)]`, and `VAO.render`'s vertex/instance counts are unrelated).
 
 `local_size` (like every raw PyOpenGL call tlang makes — atomic-counter binds and queries,
 pinned-buffer mapping and fences, limit queries) is immune to a GL error that some

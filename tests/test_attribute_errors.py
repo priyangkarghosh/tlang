@@ -18,16 +18,18 @@ def kernels(source: str) -> list[str]:
 
 
 @pytest.mark.parametrize('source, message', [
-    ("[shader('compute'), numthreads(8)\n" + KERNEL, "no closing ']'"),
-    ("[shader('compute'] // ]\n" + KERNEL, 'Unbalanced parentheses'),
-    ("[shader('compute')] [numthreads(8)\n" + KERNEL, "no closing ']'"),
-    ("[shader('compute')] void f(float x);\n", 'not on a declaration'),
-    ("[shader('compute')]\nvoid f(float x);\n", 'no function follows it'),
-    ("[shader('compute')]\n", 'no function follows it'),
-    ('[numthreads(8)]\n', 'no function follows it'),
-    ("[shader('computee')]\n" + KERNEL, 'Unknown shader stage'),
-    ("[shader('vertex')]\n[uses(A, out)]\n" + KERNEL, "unexpected argument 'out'"),
-    ("[shader('compute'), numthreads(8, 8, 8, 8)]\n" + KERNEL, "unexpected argument '8'"),
+    ("[compute(8)\n" + KERNEL, "no closing ']'"),
+    ("[compute(8] // ]\n" + KERNEL, 'Unbalanced parentheses'),
+    ("[compute(8)] [shared(uint x)\n" + KERNEL, "no closing ']'"),
+    ("[compute] void f(float x);\n", 'not on a declaration'),
+    ("[compute]\nvoid f(float x);\n", 'no function follows it'),
+    ("[compute]\n", 'no function follows it'),
+    ('[shared(uint x)]\n', 'no function follows it'),
+    ("[computee]\n" + KERNEL, "Did you mean 'compute'"),
+    ('[vertex(3)]\n' + KERNEL, "unexpected argument '3'"),
+    ('[compute] [vertex]\n' + KERNEL, 'already a compute stage'),
+    ("[vertex]\n[uses(A, out)]\n" + KERNEL, "unexpected argument 'out'"),
+    ("[compute(8, 8, 8, 8)]\n" + KERNEL, "unexpected argument '8'"),
 ])
 def test_an_attribute_mistake_is_an_error_at_its_line(source, message):
     with pytest.raises(TlangError, match=message) as caught:
@@ -36,9 +38,9 @@ def test_an_attribute_mistake_is_an_error_at_its_line(source, message):
 
 
 @pytest.mark.parametrize('source', [
-    "[shader('compute'), // [ not a bracket\n numthreads(8)]\n" + KERNEL,
-    "[shader('compute'), numthreads(N[A[0]])]\n" + KERNEL,
-    "[shader('compute')] // a comment (\n[numthreads(8)]\n" + KERNEL,
+    "[compute(8), // [ not a bracket\n shared(uint x)]\n" + KERNEL,
+    "[compute(N[A[0]])]\n" + KERNEL,
+    "[compute(8)] // a comment (\n[shared(uint x)]\n" + KERNEL,
 ])
 def test_brackets_in_comments_and_nested_ones_are_fine(source):
     assert kernels(source) == ['k']
@@ -50,13 +52,13 @@ def test_a_function_returning_an_array_is_one():
 
 
 @pytest.mark.parametrize('source, names', [
-    ("[shader('compute'), numthreads(8)] void a() {}\n[shader('compute'),\n numthreads(8)] void b() {}\n", ['a', 'b']),
-    ("void a() {}\n  [shader('compute')] [numthreads(8)] void b()\n{\n}\n", ['b']),
+    ("[compute(8), shared(uint x)] void a() {}\n[compute(8),\n shared(uint x)] void b() {}\n", ['a', 'b']),
+    ("void a() {}\n  [compute(8)] [shared(uint x)] void b()\n{\n}\n", ['b']),
 ])
 def test_attributes_may_share_their_functions_line(source, names):
     assert kernels(source) == names
 
 
 def test_a_function_on_its_attributes_line_keeps_its_text():
-    entry = ShaderProcessor('m', "[shader('vertex')] void one() {\n    int x = 1;\n}\n").funcs.items[0]
+    entry = ShaderProcessor('m', "[vertex] void one() {\n    int x = 1;\n}\n").funcs.items[0]
     assert '#line 1 "m"\nvoid one() {\n    int x = 1;\n}\n' in source_text(entry.line_body)

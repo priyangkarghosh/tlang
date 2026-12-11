@@ -139,8 +139,7 @@ layout(std430) buffer Out { vec4 outPositions[]; };
 
 [extern(precompile=[false, true])] bool stabilizing;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_solve() {
     outPositions[0] = stabilizing ? ptcPositions[0] : ptcPredictedPositions[0];
 }
@@ -155,8 +154,7 @@ layout(std430) buffer Out { uint data[]; };
 
 [extern(precompile=[1, 2, 4])] int mode;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_mode() {
     data[0] = uint(mode);
 }
@@ -172,8 +170,7 @@ layout(std430) buffer Out { uint data[]; };
 [extern(precompile=[1, 2])] int mode;
 [extern(precompile=[false, true])] bool flag;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_two() {
     data[0] = flag ? uint(mode) : 0u;
 }
@@ -241,7 +238,7 @@ def test_module_with_no_precompile_axis_is_unaffected(gl_ctx, tmp_path_factory):
 
     src = (
         "layout(std430) buffer Out { uint data[]; };\n"
-        "[shader('compute')]\n[numthreads(1, 1, 1)]\n"
+        "[compute(1)]\n"
         "void cs_plain() { data[0] = 7u; }\n"
     )
     d = tmp_path_factory.mktemp('no_axis')

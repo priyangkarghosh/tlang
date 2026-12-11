@@ -89,9 +89,9 @@ def test_a_buffer_without_a_layout_has_one_binding_in_every_kernel(gl_ctx, make_
 
     d = make_shader_dir({'demo.tlang': """buffer Zed { float z[]; };
 buffer Abe { float a[]; };
-[shader('compute')] [numthreads(1, 1, 1)]
+[compute(1)]
 void cs_both() { z[0] = a[0]; }
-[shader('compute')] [numthreads(1, 1, 1)]
+[compute(1)]
 void cs_zed() { z[0] = 1.0; }
 """})
     shader = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))['demo']

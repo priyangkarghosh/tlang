@@ -172,8 +172,7 @@ uniform sampler2D texA;
 uniform sampler2D texB;
 layout(std430) buffer Result { uint out_a; uint out_b; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_sample() {
     out_a = uint(texelFetch(texA, ivec2(0, 0), 0).r * 255.0 + 0.5);
     out_b = uint(texelFetch(texB, ivec2(0, 0), 0).r * 255.0 + 0.5);
@@ -224,8 +223,7 @@ layout(binding = 3) uniform sampler2D pinned;
 uniform sampler2D other;
 layout(std430) buffer Out { float x; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_pinned() {
     x = texelFetch(pinned, ivec2(0, 0), 0).r + texelFetch(other, ivec2(0, 0), 0).r;
 }
@@ -249,8 +247,7 @@ layout(binding = 1) uniform sampler2D a;
 layout(binding = 1) uniform sampler2D b;
 layout(std430) buffer Out { float x; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_conflict() {
     x = texelFetch(a, ivec2(0, 0), 0).r + texelFetch(b, ivec2(0, 0), 0).r;
 }
@@ -271,8 +268,7 @@ layout(std430) buffer Out { uint result; };
 layout(rgba8) uniform image2D img;
 uniform sampler2D tex;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_mixed() {
     vec4 v = texelFetch(tex, ivec2(0, 0), 0);
     imageStore(img, ivec2(0, 0), v);
@@ -316,8 +312,7 @@ uniform sampler2D used;
 uniform sampler2D unused;
 layout(std430) buffer Out { float x; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_unused() {
     x = texelFetch(used, ivec2(0, 0), 0).r;
 }
@@ -349,9 +344,9 @@ def test_set_uniform_still_works_on_sampler_name(gl_ctx, make_shader_dir):
 
 
 RASTER_SRC = '''\
-[program('draw', vert='vs_main', frag='fs_main')]
+[program('draw', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [glsl(
     in vec2 vert;
     out vec2 uv;
@@ -361,7 +356,7 @@ void vs_main() {
     gl_Position = vec4(vert, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     in vec2 uv;
     uniform sampler2D tex;
@@ -412,8 +407,7 @@ layout(rgba32f) uniform writeonly image2D outF;
 layout(rgba32ui) uniform writeonly uimage2D outU;
 layout(rgba32i) uniform writeonly iimage2D outI;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_int_images() {
     ivec2 c = ivec2(gl_GlobalInvocationID.xy);
     imageStore(outF, c, vec4(1.0, 2.0, 3.0, 4.0));
@@ -451,8 +445,7 @@ IMAGE_ARRAYS_SRC = '''\
 layout(rgba32f) uniform writeonly image2DArray outA;
 layout(rgba32f) uniform writeonly image2DArray outB;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_image_arrays() {
     ivec3 c = ivec3(gl_GlobalInvocationID);
     imageStore(outA, c, vec4(1.0));
@@ -484,8 +477,7 @@ layout(std430) buffer Result { uint got[5]; };
 
 uint red(vec4 c) { return uint(c.r * 255.0 + 0.5); }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_array() {
     got[0] = red(texelFetch(first, ivec2(0), 0));
     for (int i = 0; i < 3; i++) got[1 + i] = red(texelFetch(maps[i], ivec2(0), 0));

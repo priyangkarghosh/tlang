@@ -13,41 +13,41 @@ from tlang.compiler.shader_processor import ShaderProcessor
 
 
 FUNCS_SRC = (
-    "[shader('vertex')]\n"
+    "[vertex]\n"
     "void vs() {\n    int x = 0;\n}\n"
     "\n"
-    "[shader('fragment')]\n"
+    "[fragment]\n"
     "void fs() {\n    int x = 0;\n}\n"
     "\n"
-    "[shader('compute')]\n[numthreads(1,1,1)]\n"
+    "[compute(1)]\n"
     "void cs() {\n    int x = 0;\n}\n"
     "\n"
-    "[shader('tess_control')]\n[tesc(vertices=3)]\n"
+    "[tess_control(vertices=3)]\n"
     "void tc() {\n    int x = 0;\n}\n"
     "\n"
-    "[shader('tess_eval')]\n"
+    "[tess_eval]\n"
     "void te() {\n    int x = 0;\n}\n"
 )
 
 
 def test_program_missing_vertex_stage_raises():
-    src = f"[program('p', frag='fs')]\n{FUNCS_SRC}"
+    src = f"[program('p', fragment='fs')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     assert 'vertex' in str(exc_info.value)
 
 
 def test_program_nonexistent_entry_point_raises():
-    src = f"[program('p', vert='nope', frag='fs')]\n{FUNCS_SRC}"
+    src = f"[program('p', vertex='nope', fragment='fs')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     assert 'nope' in str(exc_info.value)
 
 
 def test_program_wrong_stage_for_slot_raises():
-    """'cs' is a compute function; naming it in the vert= slot is a
+    """'cs' is a compute function; naming it in the vertex= slot is a
     stage mismatch, not merely an unknown/missing function."""
-    src = f"[program('p', vert='cs', frag='fs')]\n{FUNCS_SRC}"
+    src = f"[program('p', vertex='cs', fragment='fs')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
@@ -56,7 +56,7 @@ def test_program_wrong_stage_for_slot_raises():
 
 
 def test_program_unknown_kwarg_raises():
-    src = f"[program('p', vert='vs', frag='fs', foo='bar')]\n{FUNCS_SRC}"
+    src = f"[program('p', vertex='vs', fragment='fs', foo='bar')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
@@ -64,42 +64,29 @@ def test_program_unknown_kwarg_raises():
     assert 'unknown' in msg.lower()
 
 
-def test_program_two_aliases_for_same_stage_raises():
-    """'vert' and 'vertex' are both aliases for the VERT stage slot --
-    supplying both must be rejected, not silently let one clobber the
-    other."""
-    src = f"[program('p', vert='vs', vertex='cs', frag='fs')]\n{FUNCS_SRC}"
-    with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderProcessor('t', src)
-    msg = str(exc_info.value)
-    assert 'vert' in msg
-    assert 'multiple aliases' in msg.lower() or 'target the' in msg.lower()
-
-
 def test_program_comp_kwarg_rejected_as_dispatched_not_linked():
     """Compute shaders are dispatched via a kernel, never linked into a
-    [program(...)] -- naming one in comp= must be rejected outright."""
-    src = f"[program('p', vert='vs', frag='fs', comp='cs')]\n{FUNCS_SRC}"
+    [program(...)] -- naming one must be rejected outright."""
+    src = f"[program('p', vertex='vs', fragment='fs', compute='cs')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
-    assert 'compute' in msg.lower()
-    assert 'kernel' in msg.lower() or 'dispatch' in msg.lower()
+    assert "unknown stage 'compute'" in msg
 
 
 def test_program_tesc_without_tese_rejected():
-    src = f"[program('p', vert='vs', frag='fs', tesc='tc')]\n{FUNCS_SRC}"
+    src = f"[program('p', vertex='vs', fragment='fs', tess_control='tc')]\n{FUNCS_SRC}"
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
-    assert 'tesc' in msg
-    assert 'tese' in msg
+    assert 'tess_control' in msg
+    assert 'tess_eval' in msg
 
 
 def test_program_tese_without_tesc_is_legal():
     """tese-alone is legal in GL 4.x (patch size comes from
     glPatchParameteri) -- this combination must NOT raise."""
-    src = f"[program('p', vert='vs', frag='fs', tese='te')]\n{FUNCS_SRC}"
+    src = f"[program('p', vertex='vs', fragment='fs', tess_eval='te')]\n{FUNCS_SRC}"
     proc = ShaderProcessor('t', src)
     assert 'p' in proc.programs
 
@@ -108,8 +95,8 @@ def test_multiple_broken_programs_report_all_problems():
     """strict=True must raise ONE error naming every broken program, not
     stop at the first."""
     src = (
-        "[program('p1', frag='fs')]\n"          # missing vertex
-        "[program('p2', vert='vs', frag='fs', bogus='x')]\n"  # unknown kwarg
+        "[program('p1', fragment='fs')]\n"          # missing vertex
+        "[program('p2', vertex='vs', fragment='fs', bogus='x')]\n"  # unknown kwarg
         f"{FUNCS_SRC}"
     )
     with pytest.raises(TlangAttributeError) as exc_info:
@@ -120,6 +107,6 @@ def test_multiple_broken_programs_report_all_problems():
 
 
 def test_strict_false_downgrades_broken_program_to_warning():
-    src = f"[program('p', frag='fs')]\n{FUNCS_SRC}"  # missing vertex
+    src = f"[program('p', fragment='fs')]\n{FUNCS_SRC}"  # missing vertex
     proc = ShaderProcessor('t', src, strict=False)  # must not raise
     assert 'p' not in proc.programs

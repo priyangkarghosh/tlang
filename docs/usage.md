@@ -71,7 +71,7 @@ surfaces much later as a `KeyError`.
 A `.tlang` file is GLSL. Attributes in square brackets add structure on top:
 
 ```glsl
-[shader('compute'), numthreads(256, 1, 1)]
+[compute(256)]
 void cs_accumulate() {
     uint gid = gl_GlobalInvocationID.x;
     totals[gid] += 1u;
@@ -82,15 +82,7 @@ Attributes are **positional**: a global-scope attribute attaches to the *next* f
 in the file. Blank lines and comments between them are fine; another function in between
 is not.
 
-Several attributes can share one bracket, comma-separated, or sit on their own lines —
-`[shader('compute'), numthreads(256,1,1)]` and
-
-```glsl
-[shader('compute')]
-[numthreads(256, 1, 1)]
-```
-
-are equivalent.
+Several attributes can share one bracket, with commas between, or sit on their own lines.
 
 Each entry point becomes its own GLSL translation unit: tlang emits the shared module
 code, then that one function renamed to `main`. Functions belonging to other stages are
@@ -109,7 +101,7 @@ uint add(uint x, uint y) { return x + y; }
 // shaders/demo.tlang
 [include(math)]
 
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void cs_go() { data[0] = add(1u, 2u); }
 ```
 
@@ -126,18 +118,17 @@ one of GLSL's own, such as `mix`, replaces it and gives a warning.
 Two different things come out of a build:
 
 **Kernels** are compute entry points. They need no declaration beyond
-`[shader('compute')]` — they are dispatched directly.
+`[compute]` — they are dispatched directly.
 
 **Programs** are raster pipelines and must be declared:
 
 ```glsl
-[program('default', vert='vs_main', frag='fs_main')]
+[program('default', vertex='vs_main', fragment='fs_main')]
 ```
 
-Stage keywords accept aliases (`vert`/`vertex`, `frag`/`fragment`, `geom`/`geometry`,
-`tesc`/`tess_control`, `tese`/`tess_eval`). Program declarations are validated at build
-time — an unknown keyword, two aliases for the same stage, a missing entry point, a
-compute function named as a raster stage, or `tesc` without `tese` are all reported with
+The stages are named as their attributes are: `vertex`, `fragment`, `geometry`, `tess_control` and
+`tess_eval`. Programs are checked at build time: an unknown stage, a missing entry point, a compute
+function named as a raster stage, or `tess_control` without `tess_eval` are all reported with
 the specific problem rather than an opaque driver error. All problems across all
 programs in a file are reported together.
 
@@ -202,7 +193,7 @@ instead of hand-written and duplicated across stages:
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-[shader('vertex')]
+[vertex]
 [uses(VertexOut, dir='out')]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
@@ -210,14 +201,14 @@ void vs_main() {
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [uses(VertexOut, dir='in')]
 [glsl(out vec4 fragColor;)]
 void fs_main() {
     fragColor = vec4(color, 1.0);
 }
 
-[program('default', vert='vs_main', frag='fs_main')]
+[program('default', vertex='vs_main', fragment='fs_main')]
 ```
 
 Both stages reference the same declaration, so `layout(location = N)` is assigned once
@@ -251,7 +242,7 @@ nothing until a stage brings it in with `[uses(...)]`.
 interface, in one direction:
 
 ```glsl
-[shader('vertex')]
+[vertex]
 [uses(MeshVertex, dir='in')]     // vertex attributes
 [uses(VertexOut,  dir='out')]    // varyings out
 void vs_main() { ... }
@@ -261,7 +252,7 @@ A stage may reference at most one interface per direction — a second `[uses(..
 on the same function is a build error naming both interfaces and both lines. `[uses(...)]`
 only accepts a `[varyings]` declaration; naming a `[uniforms]` or `[buffer]` struct is
 rejected, naming the kind it actually is. Compute stages have no stage in/out to attach
-to, so `[uses(...)]` on a `[shader('compute')]` function is also an error.
+to, so `[uses(...)]` on a `[compute]` function is also an error.
 
 **Locations come from member order, not an allocator.** The first member gets location
 0; each subsequent member's location is the previous one plus how many location slots
@@ -311,8 +302,7 @@ stages — `[uses(..., dir='in')]` emits the arrayed form for you:
 | tess evaluation | yes | no |
 
 ```glsl
-[shader('geometry')]
-[geom(in='triangles', out='triangle_strip', max_verts=3)]
+[geometry(in='triangles', out='triangle_strip', max_verts=3)]
 [uses(VOut, dir='in')]
 void gs_main() {
     for (int i = 0; i < 3; i++) {
@@ -332,7 +322,7 @@ anything the struct form doesn't cover — an interface block, a resource whose 
 mix directions, or GLSL the struct syntax has no way to express:
 
 ```glsl
-[shader('fragment')]
+[fragment]
 [glsl(out vec4 fragColor;)]
 void fs_main() { fragColor = vec4(1.0); }
 ```
@@ -343,7 +333,7 @@ the GLSL. A one-character typo in one stage's `[uses(...)]`:
 
 ```
 demo:13: [uses('VertexOu')]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
-demo: program 'default': vert stage 'vs_main' writes interface 'VertexOut' (declared demo:2) but frag stage 'fs_main' reads 'VertexOu' (used at demo:13). Did you mean 'VertexOut'?
+demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:2) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:13). Did you mean 'VertexOut'?
 ```
 
 Two modules declaring the same interface name with different members is also caught,
@@ -410,7 +400,7 @@ A bare `dispatch` issues `kernel.default_barrier_bits`: shader-storage always, p
 atomic-counter bit when the kernel uses a counter and the image-access/texture-fetch/
 texture-update/framebuffer bits when it uses an image.
 
-`dispatch` takes **workgroup counts, not thread counts**. With `[numthreads(256,1,1)]`,
+`dispatch` takes **workgroup counts, not thread counts**. With `[compute(256)]`,
 covering `n` elements is:
 
 ```python
@@ -475,7 +465,7 @@ everywhere in the file — global scope, function bodies, and attribute argument
 ```glsl
 #define TILE {{ BLOCK_SIZE }}
 
-[shader('compute'), numthreads({{ BLOCK_SIZE }}, 1, 1)]
+[compute({{ BLOCK_SIZE }})]
 void cs_go() {
     uint n = {{ BLOCK_SIZE }}u;
 }
@@ -540,7 +530,7 @@ from tlang import TlangCompileError
 try:
     sm = ShaderManager(ctx=ctx, version='460 core', dir='shaders')
 except TlangCompileError as e:
-    print(e)          # demo:26: Failed to compile comp shader 'cs_go': ...
+    print(e)          # demo:26: Failed to compile compute shader 'cs_go': ...
     print(e.source)   # the exact GLSL handed to the driver
 
 print(shader.get_source('cs_go'))   # any successfully generated stage

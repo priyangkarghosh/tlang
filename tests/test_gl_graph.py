@@ -34,41 +34,41 @@ struct Args { uvec4 a; uvec4 b; uint tail[]; };
 };
 
 // dst = 3 src + amount. not commutative with itself, so the order shows
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void mix3() { uint i = gl_GlobalInvocationID.x; dst[i] = src[i] * 3u + uint(amount); }
 
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void bump() { uint i = gl_GlobalInvocationID.x; dst[i] = dst[i] * 5u + uint(amount); }
 
 // a local of the buffer's name: dead code as far as the block goes, though the text mentions it
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void shadowed() { uint i = gl_GlobalInvocationID.x; uint other = i, e = 2u; other += e; dst[i] = other; }
 
 #define PUT(b, i, v) b[i] = v
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void put() { uint i = gl_GlobalInvocationID.x; PUT(dst, i, 7u); }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void args_a() { args.a = uvec4(1u, 1u, 1u, 0u); }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void args_b() { args.b = uvec4(1u, 1u, 1u, 0u); }
 
-[shader('compute'), numthreads(8, 8, 1)]
+[compute(8, 8)]
 void store() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(_out, p, uvec4(uint(amount) + uint(p.x))); }
 
-[shader('compute'), numthreads(8, 8, 1)]
+[compute(8, 8)]
 void sampled() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); dst[p.y * 8 + p.x] = texelFetch(_tex, p, 0).x; }
 
 uniform usampler2D maps[2];
 
-[shader('compute'), numthreads(8, 8, 1)]
+[compute(8, 8)]
 void mapped() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     dst[p.y * 8 + p.x] = texelFetch(maps[0], p, 0).x * 100u + texelFetch(maps[1], p, 0).x;
 }
 
-[shader('compute'), numthreads(8, 8, 1)]
+[compute(8, 8)]
 void down() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(_out, p, texelFetch(_tex, p * 2, step - 1)); }
 """}
 
@@ -161,7 +161,7 @@ def test_bind_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_manag
     sm = build_manager(make_shader_dir({'c.tlang': """
 [buffer] uint dst[];
 uniform vec2 at;
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void put() { dst[0] = uint(at.x); }
 """}), version='460 core')
     b, g, at = buf(), Graph(gl_ctx), make([1.0, 0.0])
@@ -182,7 +182,7 @@ def test_a_launch_sees_a_list_in_a_tuple_changed_in_place(gl_ctx, make_shader_di
     sm = build_manager(make_shader_dir({'c.tlang': """
 [buffer] uint dst[];
 uniform vec2 at[2];
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void put() { dst[0] = uint(at[0].x + at[1].y); }
 """}), version='460 core')
     b, g, at = buf(), Graph(gl_ctx), ([1.0, 0.0], [0.0, 1.0])
@@ -198,7 +198,7 @@ def test_a_launch_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_m
     sm = build_manager(make_shader_dir({'c.tlang': """
 [buffer] uint dst[];
 uniform vec2 at;
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void put() { dst[0] = uint(at.x); }
 """}), version='460 core')
     b, g, at = buf(), Graph(gl_ctx), make([1.0, 0.0])
@@ -273,7 +273,7 @@ layout(binding = 1) uniform usampler2D b;
 layout(binding = 3) uniform usampler2D c;
 layout(binding = 4) uniform usampler2D d;
 layout(binding = 5) uniform usampler2D e;
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, p, 0).x + texelFetch(c, p, 0).x
              + texelFetch(d, p, 0).x + texelFetch(e, p, 0).x; }
 """}), version='460 core')
@@ -527,7 +527,7 @@ def test_a_uniform_may_have_a_dispatch_arguments_name(gl_ctx, make_shader_dir, b
     sm = build_manager(make_shader_dir({'c.tlang': """
 [buffer] uint dst[];
 uniform int offset;
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void put() { dst[0] = uint(offset); }
 """}), version='460 core')
     b, g = buf(), Graph(gl_ctx)
@@ -556,7 +556,7 @@ def test_a_dispatch_after_a_call_that_failed_binds_its_own(gl_ctx, k, buf):
 def test_printf(gl_ctx, make_shader_dir):
     shaders = make_shader_dir({'p.tlang': """
 [uniforms] struct Frame { int amount; };
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void say() { printf("amount %d", amount); }
 """})
     sm = ShaderManager(ctx=gl_ctx, version='460 core', dir=str(shaders), debug=True)
@@ -578,7 +578,7 @@ def test_a_graph_refuses_a_temp_buffer(gl_ctx, k, buf):
 def test_a_graph_refuses_an_atomic_counter(gl_ctx, make_shader_dir, build_manager, buf):
     sm = build_manager(make_shader_dir({'c.tlang': """
 layout(binding = 0, offset = 0) uniform atomic_uint hits;
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void tally() { atomicCounterIncrement(hits); }
 """}), version='460 core')
     with pytest.raises(TlangError, match='tally'): Graph(gl_ctx).dispatch(sm.c.tally, hits=buf())
@@ -611,9 +611,9 @@ def test_a_member_the_scan_misses_counts_as_written(gl_ctx, make_shader_dir, bui
     sm = build_manager(make_shader_dir({'c.tlang': """
 layout(std430) buffer Padded { uint head; layout(offset = 64) uint items[]; } padded;
 [buffer] uint dst[];
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void put() { padded.items[0] = 1u; }
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void get() { dst[0] = padded.items[0]; }
 """}), version='460 core')
     a, g = buf(), Graph(gl_ctx)

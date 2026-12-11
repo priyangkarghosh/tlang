@@ -36,15 +36,13 @@ layout(std430) buffer Out { uint out_vals[]; };
 [uniforms]
 struct Params { uint bias; };
 
-[shader('compute')]
-[numthreads(4, 1, 1)]
+[compute(4)]
 void cs_main() {
     uint gid = gl_GlobalInvocationID.x;
     out_vals[gid] = scale(inVals[gid]) + uint(OFFSET) + bias;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_other() {
     out_vals[0] = 7u;
 }
@@ -55,8 +53,7 @@ layout(std430) buffer AxisOut { uint axis_vals[]; };
 
 [extern(precompile=[false, true])] bool flag;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_axis() {
     axis_vals[0] = flag ? 11u : 22u;
 }
@@ -65,14 +62,14 @@ void cs_axis() {
 GFX_SRC = '''\
 layout(std430) buffer FragData { uint frag_vals[]; };
 
-[program('gfx', vert='vs_m', frag='fs_m')]
+[program('gfx', vertex='vs_m', fragment='fs_m')]
 
-[shader('vertex')]
+[vertex]
 void vs_m() {
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     out vec4 fragColor;
 )]
@@ -80,7 +77,7 @@ void fs_m() {
     fragColor = vec4(float(frag_vals[0]));
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     out vec4 fragColor;
 )]
@@ -325,8 +322,7 @@ def test_warnings_are_replayed_on_a_hit(gl_ctx, make_shader_dir, caplog):
 PRINTF_SRC = '''\
 layout(std430) buffer PfOut { uint pf_vals[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_pf() {
     uint gid = gl_GlobalInvocationID.x;
     printf("gid %u\\n", gid);
@@ -639,6 +635,6 @@ def test_constants_whose_text_is_the_same_have_different_keys():
 @pytest.mark.gl
 def test_constants_that_cannot_be_hashed_build_uncached(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
-    directory = make_shader_dir({'m.tlang': "[shader('compute'), numthreads(1)]\nvoid k() { int x = {{ f() }}; }\n"})
+    directory = make_shader_dir({'m.tlang': "[compute(1)]\nvoid k() { int x = {{ f() }}; }\n"})
     sm = ShaderManager(gl_ctx, '460 core', str(directory), constants={'f': lambda: 1}, cache=True)
     assert sm.cache_status == 'off'

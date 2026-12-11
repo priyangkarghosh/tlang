@@ -65,11 +65,11 @@ class Param:
 
 @dataclass(frozen=True, slots=True)
 class AttrSpec:
-    """An attribute. One without a `handler` is left for ShaderProcessor."""
+    """An attribute. ShaderProcessor takes care of those without a `handler`."""
     name: str
     params: tuple[Param, ...] = ()
     handler: Callable[[Any, dict[str, Any]], None] | None = None  # given an AttrCtx, or a FuncCtx
-    stage: ShaderStage | None = None  # the only one it goes on
+    stage: ShaderStage | None = None  # what its function is
     deferred: bool = False       # runs once the function's stage is known
     variadic: bool = False       # takes any keyword, as [program] does
     raw: bool = False            # its argument is GLSL
@@ -197,14 +197,14 @@ def _check_positional(params: tuple[Param, ...], attr: Attribute) -> None:
     named = [f'{p.name}=...' for p in params if p.positional is None]
     raise TlangAttributeError(
         f"{_label(attr)}: unexpected argument '{attr.args[len(takes)]}' "
-        f"(expected: {', '.join(takes + named)})", attr.location,
+        f"(expected: {', '.join(takes + named) or '(none)'})", attr.location,
     )
 
-def bind_given(params: tuple[Param, ...], attr: Attribute, variadic: bool = False) -> dict[str, Any]:
-    """The values of the parameters that were given. `variadic` allows others."""
+def bind_params(params: tuple[Param, ...], attr: Attribute, variadic: bool = False) -> dict[str, Any]:
+    """The value of every parameter. `variadic` allows arguments that are none of them."""
     label, loc = _label(attr), attr.location
     if not variadic:
-        if params: _check_positional(params, attr)
+        _check_positional(params, attr)
         names = [p.name for p in params]
         if unknown := next((k for k in attr.kwargs if k not in names), None):
             raise TlangAttributeError(f"{label}: unknown argument '{unknown}' (expected: {', '.join(names) or '(none)'})", loc)
@@ -213,17 +213,12 @@ def bind_given(params: tuple[Param, ...], attr: Attribute, variadic: bool = Fals
     for p in params:
         if p.name in attr.kwargs: raw = attr.kwargs[p.name]
         elif p.positional is not None and p.positional < len(attr.args): raw = attr.args[p.positional]
-        else: continue
+        elif p.default is _MISSING:
+            raise TlangAttributeError(f"{label}: missing required argument '{p.name}'", loc)
+        else:
+            bound[p.name] = p.default
+            continue
         bound[p.name] = _coerce_param(p, raw, label, loc)
-    return bound
-
-
-def bind_params(params: tuple[Param, ...], attr: Attribute, variadic: bool = False) -> dict[str, Any]:
-    """The value of every parameter."""
-    bound = bind_given(params, attr, variadic)
-    for p in params:
-        if bound.setdefault(p.name, p.default) is _MISSING:
-            raise TlangAttributeError(f"{_label(attr)}: missing required argument '{p.name}'", attr.location)
     return bound
 
 
@@ -275,11 +270,10 @@ def _cell(text: str) -> str:
 def generate_docs(registry: AttrRegistry) -> str:
     """The registry as a Markdown table."""
     lines = [
-        "| Name | Stage | Params | Summary | Example |",
-        "|---|---|---|---|---|",
+        "| Name | Params | Summary | Example |",
+        "|---|---|---|---|",
     ]
     for spec in registry:
-        stage = spec.stage.value if spec.stage else 'any'
         params = 'raw GLSL (verbatim, not parsed as arguments)' if spec.raw else '; '.join(
             f"{p.name}: {p.type.__name__}"
             + (f" ∈ {{{','.join(p.choices)}}}" if p.choices else "")
@@ -288,11 +282,11 @@ def generate_docs(registry: AttrRegistry) -> str:
         ) or '—'
         summary = _cell(spec.summary) or '—'
         example = '<br>'.join(f"`{line}`" for line in spec.example.splitlines()) or '—'
-        lines.append(f"| `{spec.name}` | {stage} | {params} | {summary} | {example} |")
+        lines.append(f"| `{spec.name}` | {params} | {summary} | {example} |")
     return '\n'.join(lines)
 
 
 __all__ = [
     'Direction', 'Param', 'AttrSpec', 'LayoutQualifier', 'RawDecl', 'StageConfig', 'AttrCtx', 'FuncCtx',
-    'Diagnostics', 'AttrRegistry', 'bind_given', 'bind_params', 'parse_glsl_block', 'generate_docs',
+    'Diagnostics', 'AttrRegistry', 'bind_params', 'parse_glsl_block', 'generate_docs',
 ]

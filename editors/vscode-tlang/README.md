@@ -12,7 +12,7 @@ Syntax highlighting for `.tlang` files -- GLSL plus tlang's two extra syntaxes.
   `mix`, `imageLoad`, `barrier`, ...), built-in variables (`gl_Position`,
   `gl_GlobalInvocationID`, `gl_TessCoord`, ...), numbers (int/float/hex, with
   `u`/`f` suffixes), strings, and `//` / `/* */` comments.
-- **Attribute blocks** -- `[shader('compute'), numthreads(64, 1, 1)]` at file
+- **Attribute blocks** -- `[compute(64)]` at file
   scope, and bare (no-parens)
   forms like `[buffer]`. The attribute name is highlighted distinctly
   (`entity.other.attribute-name`) from its arguments; string and numeric

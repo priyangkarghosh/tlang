@@ -341,8 +341,7 @@ PRINTF_SRC = '''\
 layout(std430) buffer Out { uint out_vals[]; };
 layout(std430) buffer OutB { uint out_vals_b[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_printf_mixed() {
     uint gid = gl_GlobalInvocationID.x;
     float depth = float(gid) * 0.5;
@@ -350,16 +349,14 @@ void cs_printf_mixed() {
     out_vals[gid] = gid;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_printf_single() {
     uint gid = gl_GlobalInvocationID.x;
     printf("gid %u\\n", gid);
     out_vals_b[gid] = gid;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_no_printf() {
     out_vals[gl_GlobalInvocationID.x] = 99u;
 }
@@ -402,7 +399,7 @@ def slow(gl_ctx, make_shader_dir):
 
     d = make_shader_dir({'m.tlang': '''
 [buffer] uint dst[];
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void slow() {
     uint x = gl_GlobalInvocationID.x;
     for (int i = 0; i < 100000; i++) x = x * 1664525u + 1013904223u;
@@ -619,8 +616,7 @@ def test_dedup_collapses_identical_records_with_repeat_count(gl_ctx, make_shader
     src = '''\
 layout(std430) buffer Out { uint out_vals[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_same() {
     printf("hit\\n");
     out_vals[gl_GlobalInvocationID.x] = 1u;
@@ -680,8 +676,7 @@ def test_rate_limit_suppresses_a_flood_without_crashing(gl_ctx, make_shader_dir)
     src = '''\
 layout(std430) buffer Out { uint out_vals[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_flood() {
     uint gid = gl_GlobalInvocationID.x;
     printf("gid %u\\n", gid);
@@ -727,8 +722,7 @@ void cs_flood() {
 MIXED_ARITY_SRC = '''\
 layout(std430) buffer Out { uint out_vals[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_mixed_arities() {
     printf("a1 %d\\n", -5);
     printf("a2 %d %f\\n", 7, 2.5);
@@ -784,8 +778,8 @@ _PRINTING_TREE = {
     'lib.tlang': 'float shown(float x) {\n    printf("x %f\\n", x);\n    return x;\n}\n',
     'use.tlang': (
         "[include(lib)]\n"
-        "[shader('compute'), numthreads(1)]\nvoid prints() {\n    float x = shown(2.0);\n    printf(\"done\\n\");\n}\n"
-        "[shader('compute'), numthreads(1)]\nvoid silent() {}\n"
+        "[compute(1)]\nvoid prints() {\n    float x = shown(2.0);\n    printf(\"done\\n\");\n}\n"
+        "[compute(1)]\nvoid silent() {}\n"
     ),
 }
 

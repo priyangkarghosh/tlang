@@ -176,8 +176,7 @@ def test_memory_qualifier_error_names_source_location_across_lines():
 COHERENT_BUFFER_SRC = """\
 [buffer] coherent uint xs[];
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_go() {{
     xs[0] = xs[0] + 1u;
 }}

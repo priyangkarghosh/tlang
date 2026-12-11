@@ -24,33 +24,33 @@ struct First { float first; };
 [uniforms(std140)]
 struct Second { float second; };
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_pair() { result[0] = pair.x + pair.y; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_tex() { result[0] = texelFetch(tex, ivec2(0), 0).r * 255.0; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_many() {
     float both = texelFetch(many[0], ivec2(0), 0).r + texelFetch(many[1], ivec2(0), 0).r;
     result[0] = both * 255.0;
 }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_first() { result[0] = first; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_second() { result[0] = second; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_both() { result[0] = first + second; }
 
-[program('draw', vert='vs', frag='fs')]
+[program('draw', vertex='vs', fragment='fs')]
 
-[shader('vertex')]
+[vertex]
 void vs() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }
 
-[shader('fragment')]
+[fragment]
 [glsl(out vec4 color;)]
 void fs() { color = vec4(pair, texelFetch(tex, ivec2(0), 0).r, 1.0); }
 '''

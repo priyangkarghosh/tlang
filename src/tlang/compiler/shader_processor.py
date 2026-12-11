@@ -18,7 +18,7 @@ from tlang.compiler.extern_structs import module_structs, struct_literal
 from tlang.frontend.attribute import Attribute
 from tlang.frontend.attribute_handlers import REGISTRY
 from tlang.frontend.attribute_manager import AttributeManager
-from tlang.frontend.attribute_registry import Diagnostics, FuncCtx, StageConfig, bind_given, bind_params
+from tlang.frontend.attribute_registry import Diagnostics, FuncCtx, StageConfig, bind_params
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.frontend.function_manager import FunctionDef, FunctionManager, InterfaceRef
 from tlang.frontend.interface_registry import (
@@ -33,7 +33,7 @@ from tlang.frontend.interface_registry import (
     is_arrayed,
 )
 from tlang.shader_source_line import ShaderSourceLine
-from tlang.shader_stages import ShaderStage, _SHADER_STAGE_ALIASES
+from tlang.shader_stages import ShaderStage
 from tlang.shader_utils import EXTENSION_GROUPS, mask_comments_and_strings
 
 
@@ -212,61 +212,46 @@ class ShaderProcessor:
         program_locs[name] = loc
 
         ok = True
-        by_stage: dict[ShaderStage, list[tuple[str, str]]] = {}
-        for token, entry_name in attr.kwargs.items():
-            if (stage := _SHADER_STAGE_ALIASES.get(token)) is None:
-                valid = ', '.join(sorted(_SHADER_STAGE_ALIASES))
-                suggestion = _did_you_mean(token, sorted(_SHADER_STAGE_ALIASES))
-                problems.append(f"{loc}: Program '{name}': unknown stage kwarg '{token}' (valid: {valid}).{suggestion}")
-                ok = False
-                continue
-            by_stage.setdefault(stage, []).append((token, entry_name))
-
         stages: dict[ShaderStage, FunctionDef] = {}
-        for stage, entries in by_stage.items():
-            if len(entries) > 1:
-                shown = ', '.join(f"{k}='{v}'" for k, v in entries)
-                problems.append(f"{loc}: Program '{name}': multiple aliases target the {stage.value} stage ({shown}); use only one")
+        for token, entry_name in attr.kwargs.items():
+            if token not in (valid := sorted(s.value for s in _RASTER_STAGES)):
+                suggestion = _did_you_mean(token, valid)
+                problems.append(f"{loc}: Program '{name}': unknown stage '{token}' (valid: {', '.join(valid)}).{suggestion}")
                 ok = False
                 continue
-            (alias, entry_name), = entries
-
-            if stage not in _RASTER_STAGES:
-                problems.append(f"{loc}: Program '{name}': {alias}='{entry_name}' -- compute shaders are dispatched as kernels, not linked into a [program(...)]")
-                ok = False
-                continue
+            stage = ShaderStage(token)
 
             if not (candidates := self.funcs.keyed_items.get(entry_name)):
                 suggestion = _did_you_mean(entry_name, sorted(self.funcs.keyed_items))
-                problems.append(f"{loc}: Program '{name}': {alias}='{entry_name}' -- no such function.{suggestion}")
+                problems.append(f"{loc}: Program '{name}': {token}='{entry_name}' -- no such function.{suggestion}")
                 ok = False
                 continue
             if len(candidates) > 1:
-                problems.append(f"{loc}: Program '{name}': {alias}='{entry_name}' is ambiguous ({len(candidates)} overloads of '{entry_name}' exist)")
+                problems.append(f"{loc}: Program '{name}': {token}='{entry_name}' is ambiguous ({len(candidates)} overloads of '{entry_name}' exist)")
                 ok = False
                 continue
             fn = candidates[0]
 
             if fn.stage is None:
-                problems.append(f"{loc}: Program '{name}': {alias}='{entry_name}' names a plain helper function with no [shader(...)] stage")
+                problems.append(f"{loc}: Program '{name}': {token}='{entry_name}' has no stage, such as [vertex]")
                 ok = False
                 continue
 
             if fn.stage != stage:
                 problems.append(
-                    f"{loc}: Program '{name}': {alias}='{entry_name}' is in the {stage.value} slot, "
-                    f"but '{entry_name}' is declared [shader('{fn.stage.value}')], not {stage.value}"
+                    f"{loc}: Program '{name}': {token}='{entry_name}' is in the {stage.value} slot, "
+                    f"but '{entry_name}' is [{fn.stage.value}], not [{stage.value}]"
                 )
                 ok = False
                 continue
 
             stages[stage] = fn
 
-        if ShaderStage.VERT not in by_stage:
-            problems.append(f"{loc}: Program '{name}' requires a vertex stage entry point (vert=...); none was given")
+        if ShaderStage.VERT.value not in attr.kwargs:
+            problems.append(f"{loc}: Program '{name}' requires a vertex stage entry point (vertex=...); none was given")
             ok = False
         if ShaderStage.TESC in stages and ShaderStage.TESE not in stages:
-            problems.append(f"{loc}: Program '{name}' declares a tesc stage without a tese stage; GL requires both or neither (tese alone is fine, tesc alone is a link error)")
+            problems.append(f"{loc}: Program '{name}' has a tess_control stage but no tess_eval stage, which it needs")
             ok = False
         # TESE without TESC is legal: its patch size is from glPatchParameteri
 
@@ -289,28 +274,25 @@ class ShaderProcessor:
 
     def _resolve_func(self, func: FunctionDef) -> None:
         config = StageConfig()
-        # the settings of its stage, as [geom(...)] gives them
-        own = REGISTRY.get(func.stage.value) if func.stage else None
-        params = own.params if own else ()
-        settings = {p.name: p.default for p in params}
-
+        others: list[Attribute] = []
         for attr in func.attrs:
             spec = REGISTRY.get(attr.name)
-            if spec.stage and spec.stage != func.stage:
-                self.diagnostics.fail(
-                    f"'{attr.name}' is not valid on a {func.stage.value if func.stage else '<unassigned stage>'} "
-                    f"function (valid on: {spec.stage.value})", attr.location,
-                )
-            elif spec is own: settings |= bind_given(params, attr)
-            else: spec.handler(FuncCtx(self.name, attr, func, config), bind_params(spec.params, attr))
+            if spec.stage is None:
+                others.append(attr)
+                continue
+            if func.stage:
+                self.diagnostics.fail(f"'{func.name}' is already a {func.stage.value} stage", attr.location)
+                continue
 
-        # after all of them, as another may change a setting
-        by_direction: dict[str, dict[str, str | None]] = {}
-        for p in params:
-            if (tok := p.render(settings[p.name])) is not None:
-                by_direction.setdefault(p.direction, {})[tok[0]] = tok[1]
-        for direction, tokens in by_direction.items():
-            config.set_layout(direction, tokens, origin=f"stage defaults for '{own.name}'")
+            func.stage = spec.stage
+            args = bind_params(spec.params, attr)
+            for p in spec.params:
+                if (token := p.render(args[p.name])) is not None:
+                    config.set_layout(p.direction, dict([token]), f'[{attr.name}] at {attr.location}')
+
+        for attr in others:
+            spec = REGISTRY.get(attr.name)
+            spec.handler(FuncCtx(self.name, attr, func, config), bind_params(spec.params, attr))
 
         func.config = config.emit(func.name)
 

@@ -21,7 +21,7 @@ from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
-from tlang.errors import SourceLocation, TlangAttributeError, TlangError
+from tlang.errors import TlangError
 from tlang.frontend.function_manager import FunctionDef
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
@@ -163,9 +163,6 @@ class Planner:
         body, prints = rewrite_printf_calls(body, name, self._options.printf_table)
         if prints and not self._prints: src += self._printf_module()
         src += body
-        if func.stage == ShaderStage.COMP and 'local_size' not in src:
-            raise TlangAttributeError(f"compute shader '{func.name}' has no [numthreads(...)]",
-                                      SourceLocation(name, func.line_start))
 
         # before anything looks for blocks
         src = normalize_declarations(resolve_bindings(src, name))

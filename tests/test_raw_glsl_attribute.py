@@ -14,7 +14,7 @@ from tlang.frontend.attribute_manager import AttributeManager
 
 
 DOWNSTREAM_SRC = """\
-[shader('compute'), numthreads(16, 16, 1)]
+[compute(16, 16)]
 [glsl(
     layout(rgba16f, binding=0) uniform writeonly image2D _mainTex;
     uniform sampler2D _mergeTex;
@@ -38,8 +38,8 @@ def test_raw_attribute_yields_no_args_or_kwargs():
 
 
 def test_ordinary_attributes_still_split_their_arguments():
-    attr = AttributeManager.match_attr("program('draw', vert='vs', frag='fs')")
-    assert attr.args == ['draw'] and attr.kwargs == {'vert': 'vs', 'frag': 'fs'}
+    attr = AttributeManager.match_attr("program('draw', vertex='vs', fragment='fs')")
+    assert attr.args == ['draw'] and attr.kwargs == {'vertex': 'vs', 'fragment': 'fs'}
 
 
 def test_glsl_with_binding_kwarg_shaped_glsl_processes():
@@ -53,7 +53,7 @@ def test_glsl_with_binding_kwarg_shaped_glsl_processes():
 
 def test_glsl_text_reaches_config_verbatim_including_commas_and_assignments():
     src = """\
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 [glsl(
     const int A = 1, B = 2;  // a comment, with = signs
     layout(std430, binding = 5) buffer Pinned { uint v[]; };
@@ -68,11 +68,11 @@ void cs() { v[0] = uint(A + B); }
 
 def test_glsl_layout_in_line_is_still_conflict_checked():
     """Raw does not mean unexamined: a verbatim `layout(...) in;` still merges with the stage's
-    generated layout, so it collides with [numthreads] exactly as before."""
+    generated layout, so it collides with [compute]."""
     from tlang.errors import TlangAttributeError
 
     src = """\
-[shader('compute'), numthreads(8, 1, 1)]
+[compute(8)]
 [glsl(layout(local_size_x = 4) in;)]
 void cs() { }
 """
@@ -95,7 +95,7 @@ def test_downstream_glsl_compiles_and_honours_the_pinned_image_unit(build_manage
 
 
 PINNED_AND_FREE_SRC = """\
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 [glsl(
     layout(rgba8, binding=0) uniform writeonly image2D pinned;
     layout(rgba8) uniform writeonly image2D free;

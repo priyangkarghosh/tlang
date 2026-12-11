@@ -38,22 +38,6 @@ class AttributeHandlers:
     """What the attributes do that a row of REGISTRY can't say."""
 
     @staticmethod
-    def shader(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        if not (fn := ctx.funcs.find_next(ctx.index)):
-            ctx.diagnostics.fail("[shader]: no function follows it", ctx.attr.location)
-            return
-        if fn.stage: raise TlangAttributeError(f"Function '{fn.name}' already has a stage set.", ctx.attr.location)
-        try: fn.stage = ShaderStage.from_token(args['stage'])
-        except ValueError as exc: raise TlangAttributeError(f"[shader]: {exc}", ctx.attr.location) from None
-
-    @staticmethod
-    def numthreads(ctx: FuncCtx, args: dict[str, Any]) -> None:
-        """The sizes stay text, as one may be a macro's name."""
-        tokens = {'local_size_x': args['x'], 'local_size_y': args['y'], 'local_size_z': args['z']}
-        origin = f"[numthreads({ctx.attr.raw_args})] at {ctx.attr.location}"
-        ctx.config.set_layout('in', tokens, origin, loc=ctx.attr.location)
-
-    @staticmethod
     def glsl(ctx: FuncCtx, args: dict[str, Any]) -> None:
         claims, remainder = parse_glsl_block(ctx.attr.raw_args)
         origin = f"[glsl] at {ctx.attr.location}"
@@ -418,38 +402,83 @@ def _token(value: str) -> tuple[str, None]:
     return value, None
 
 
-# an attribute named like a stage holds that stage's settings
 SPECS: list[AttrSpec] = [
     AttrSpec(
-        name='shader', params=(Param('stage', str, positional=0),), handler=AttributeHandlers.shader,
-        summary="Assigns the shader stage of the next function.",
-        example="[shader('compute')]",
+        name='compute', stage=ShaderStage.COMP, deferred=True,
+        params=(
+            # text, as one may be a macro's name
+            Param('x', str, positional=0, default='1', direction='in', render=lambda v: ('local_size_x', v)),
+            Param('y', str, positional=1, default='1', direction='in', render=lambda v: ('local_size_y', v)),
+            Param('z', str, positional=2, default='1', direction='in', render=lambda v: ('local_size_z', v)),
+        ),
+        summary="Makes the next function a compute kernel, with work groups of this size.",
+        example="[compute(16, 16)]",
     ),
     AttrSpec(
-        name='program', params=(Param('name', str, positional=0),), variadic=True,
-        summary="Declares a linked program, mapping stage kwargs (vert=, frag=, ...) to entry points.",
-        example="[program('default', vert='vs_main', frag='fs_main')]",
+        name='vertex', stage=ShaderStage.VERT, deferred=True,
+        summary="Makes the next function a vertex stage.", example="[vertex]",
     ),
     AttrSpec(
-        name='include', summary="Pulls another module's declarations and functions into this one.",
-        example="[include(math)]",
+        name='fragment', stage=ShaderStage.FRAG, deferred=True,
+        params=(
+            Param('early_tests', bool, default=False, direction='in',
+                  render=lambda v: ('early_fragment_tests', None) if v else None),
+        ),
+        summary="Makes the next function a fragment stage.", example="[fragment(early_tests=true)]",
     ),
     AttrSpec(
-        name='extend', summary="Enables a GLSL extension, or one of tlang's groups of them.",
-        example="[extend(int64)]",
+        name='geometry', stage=ShaderStage.GEOM, deferred=True,
+        params=(
+            Param('in', str, choices=('points', 'lines', 'triangles', 'lines_adjacency', 'triangles_adjacency'),
+                  default='triangles', direction='in', render=_token),
+            Param('out', str, choices=('points', 'line_strip', 'triangle_strip'), default='triangle_strip',
+                  direction='out', render=_token),
+            Param('max_verts', int, default=3, direction='out', render=lambda v: ('max_vertices', str(v))),
+            Param('stream', int, default=None, direction='out',
+                  render=lambda v: ('stream', str(v)) if v is not None else None),
+        ),
+        summary="Makes the next function a geometry stage.",
+        example="[geometry(in='points', out='triangle_strip', max_verts=6)]",
+    ),
+    AttrSpec(
+        name='tess_control', stage=ShaderStage.TESC, deferred=True,
+        params=(
+            Param('vertices', int, default=0, direction='out',
+                  render=lambda v: ('vertices', str(v)) if v else None),
+        ),
+        summary="Makes the next function a tessellation control stage.", example="[tess_control(vertices=3)]",
+    ),
+    AttrSpec(
+        name='tess_eval', stage=ShaderStage.TESE, deferred=True,
+        params=(
+            Param('in', str, choices=('triangles', 'quads', 'isolines'), default='triangles',
+                  direction='in', render=_token),
+            Param('spacing', str, choices=('equal_spacing', 'fractional_even_spacing', 'fractional_odd_spacing'),
+                  default='equal_spacing', direction='in', render=_token),
+            Param('order', str, choices=('cw', 'ccw'), default='ccw', direction='in', render=_token),
+            Param('point_mode', bool, default=False, direction='in',
+                  render=lambda v: ('point_mode', None) if v else None),
+        ),
+        summary="Makes the next function a tessellation evaluation stage.",
+        example="[tess_eval(in='quads', spacing='fractional_odd_spacing')]",
     ),
 
     AttrSpec(
-        name='numthreads', deferred=True,
-        params=(
-            Param('x', str, positional=0, default='1'),
-            Param('y', str, positional=1, default='1'),
-            Param('z', str, positional=2, default='1'),
-        ),
-        handler=AttributeHandlers.numthreads,
-        summary="Sets the compute work-group size (local_size_x/y/z).",
-        example="[numthreads(64, 1, 1)]",
+        name='program', params=(Param('name', str, positional=0),), variadic=True,
+        summary="Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval.",
+        example="[program('default', vertex='vs_main', fragment='fs_main')]",
     ),
+    AttrSpec(
+        name='include', variadic=True,
+        summary="Pulls another module's declarations and functions into this one.",
+        example="[include(math)]",
+    ),
+    AttrSpec(
+        name='extend', variadic=True,
+        summary="Enables a GLSL extension, or one of tlang's groups of them.",
+        example="[extend(int64)]",
+    ),
+
     AttrSpec(
         name='glsl', deferred=True, raw=True, handler=AttributeHandlers.glsl,
         summary="Escapes into raw GLSL: injects the text verbatim immediately before this function's body. "
@@ -513,49 +542,6 @@ SPECS: list[AttrSpec] = [
         handler=AttributeHandlers.uses,
         summary="References a declared varyings interface for this function's stage, in the given direction.",
         example="[uses(VertexOut, dir='out')]",
-    ),
-
-    AttrSpec(
-        name='frag', stage=ShaderStage.FRAG, deferred=True,
-        params=(
-            Param('early_tests', bool, default=False, direction='in',
-                  render=lambda v: ('early_fragment_tests', None) if v else None),
-        ),
-        summary="Fragment-stage settings.", example="[frag(early_tests=true)]",
-    ),
-    AttrSpec(
-        name='geom', stage=ShaderStage.GEOM, deferred=True,
-        params=(
-            Param('in', str, choices=('points', 'lines', 'triangles', 'lines_adjacency', 'triangles_adjacency'),
-                  default='triangles', direction='in', render=_token),
-            Param('out', str, choices=('points', 'line_strip', 'triangle_strip'), default='triangle_strip',
-                  direction='out', render=_token),
-            Param('max_verts', int, default=3, direction='out', render=lambda v: ('max_vertices', str(v))),
-            Param('stream', int, default=None, direction='out',
-                  render=lambda v: ('stream', str(v)) if v is not None else None),
-        ),
-        summary="Geometry-stage settings.", example="[geom(in='points', out='triangle_strip', max_verts=6)]",
-    ),
-    AttrSpec(
-        name='tesc', stage=ShaderStage.TESC, deferred=True,
-        params=(
-            Param('vertices', int, default=0, direction='out',
-                  render=lambda v: ('vertices', str(v)) if v else None),
-        ),
-        summary="Tessellation-control-stage settings.", example="[tesc(vertices=3)]",
-    ),
-    AttrSpec(
-        name='tese', stage=ShaderStage.TESE, deferred=True,
-        params=(
-            Param('in', str, choices=('triangles', 'quads', 'isolines'), default='triangles',
-                  direction='in', render=_token),
-            Param('spacing', str, choices=('equal_spacing', 'fractional_even_spacing', 'fractional_odd_spacing'),
-                  default='equal_spacing', direction='in', render=_token),
-            Param('order', str, choices=('cw', 'ccw'), default='ccw', direction='in', render=_token),
-            Param('point_mode', bool, default=False, direction='in',
-                  render=lambda v: ('point_mode', None) if v else None),
-        ),
-        summary="Tessellation-evaluation-stage settings.", example="[tese(in='quads', spacing='fractional_odd_spacing')]",
     ),
 ]
 

@@ -225,7 +225,7 @@
     },
 
     "attribute-block": {
-      "comment": "[shader('compute'), numthreads(64,1,1)] at file scope. Only recognized at the start of a line (mod whitespace), matching how AttributeManager distinguishes an attribute block from a GLSL array subscript such as data[gid].",
+      "comment": "[compute(64)] at file scope. Only recognized at the start of a line (mod whitespace), matching how AttributeManager distinguishes an attribute block from a GLSL array subscript such as data[gid].",
       "name": "meta.attribute.tlang",
       "begin": "^(\\s*)(\\[)",
       "beginCaptures": {

@@ -19,9 +19,9 @@ struct Frame { vec4 tint; };
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-[program('default', vert='vs_main', frag='fs_main')]
+[program('default', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [uses(VertexOut, dir='out')]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
@@ -29,7 +29,7 @@ void vs_main() {
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [uses(VertexOut, dir='in')]
 [glsl(
     out vec4 fragColor;
@@ -38,7 +38,7 @@ void fs_main() {
     fragColor = vec4(color, uv.x) * tint;
 }
 
-[shader('compute'), numthreads(BLOCK_SIZE, 1, 1)]
+[compute(BLOCK_SIZE)]
 void cs_go() {
     uint gid = gl_GlobalInvocationID.x;
     scratch[gid] = add(mul(gid, 2u), 1u);

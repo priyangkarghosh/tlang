@@ -12,7 +12,7 @@ from tlang.errors import TlangDependencyError, TlangSyntaxError
 
 
 def test_a_form_feed_is_not_a_line():
-    source = "// one\fstill one\u2028\n[shader('compute'), numthreads(1)]\n" + 'void k() {}\n'
+    source = "// one\fstill one\u2028\n[compute]\n" + 'void k() {}\n'
     processor = ShaderProcessor('m', source)
     assert [f.name for f in processor.funcs.items if f.stage] == ['k']
 

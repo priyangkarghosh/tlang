@@ -36,10 +36,9 @@ def test_parameterless_attribute_parses():
 
 
 def test_split_attr_block_multiple_attrs_with_args():
-    attrs = AttributeManager.split_attr_block("shader('compute'), numthreads(256, 1, 1)")
-    assert [a.name for a in attrs] == ['shader', 'numthreads']
-    assert attrs[0].args == ['compute']
-    assert attrs[1].args == ['256', '1', '1']
+    attrs = AttributeManager.split_attr_block("compute(256, 1, 1), shared(uint x)")
+    assert [a.name for a in attrs] == ['compute', 'shared']
+    assert attrs[0].args == ['256', '1', '1']
 
 
 # ---------------------------------------------------------------------------
@@ -47,11 +46,10 @@ def test_split_attr_block_multiple_attrs_with_args():
 # ---------------------------------------------------------------------------
 
 def test_frag_early_tests_false_emits_no_qualifier():
-    """Regression: the string 'false' was truthy, so [frag(early_tests=false)]
+    """Regression: the string 'false' was truthy, so [fragment(early_tests=false)]
     silently turned the feature ON instead of off."""
     src = (
-        "[shader('fragment')]\n"
-        "[frag(early_tests=false)]\n"
+        "[fragment(early_tests=false)]\n"
         "void fs_main() {\n"
         "    int x = 0;\n"
         "}\n"
@@ -63,8 +61,7 @@ def test_frag_early_tests_false_emits_no_qualifier():
 
 def test_frag_early_tests_true_emits_qualifier():
     src = (
-        "[shader('fragment')]\n"
-        "[frag(early_tests=true)]\n"
+        "[fragment(early_tests=true)]\n"
         "void fs_main() {\n"
         "    int x = 0;\n"
         "}\n"
@@ -75,11 +72,10 @@ def test_frag_early_tests_true_emits_qualifier():
 
 
 def test_tesc_vertices_zero_emits_nothing():
-    """Regression: the string '0' was truthy, so [tesc(vertices=0)] emitted
+    """Regression: the string '0' was truthy, so [tess_control(vertices=0)] emitted
     `layout(vertices = 0) out;` -- invalid GLSL (must be > 0 if present)."""
     src = (
-        "[shader('tess_control')]\n"
-        "[tesc(vertices=0)]\n"
+        "[tess_control(vertices=0)]\n"
         "void tc_main() {\n"
         "    int x = 0;\n"
         "}\n"
@@ -91,8 +87,7 @@ def test_tesc_vertices_zero_emits_nothing():
 
 def test_tesc_vertices_three_emits_layout():
     src = (
-        "[shader('tess_control')]\n"
-        "[tesc(vertices=3)]\n"
+        "[tess_control(vertices=3)]\n"
         "void tc_main() {\n"
         "    int x = 0;\n"
         "}\n"
@@ -106,28 +101,16 @@ def test_tesc_vertices_three_emits_layout():
 # Stage validation / unknown-name diagnostics
 # ---------------------------------------------------------------------------
 
-def test_wrong_stage_use_raises_naming_valid_stages():
-    """[tese] on a geometry function must raise, and the message must name the valid stage."""
-    src = (
-        "[shader('geometry')]\n"
-        "[tese(in='quads')]\n"
-        "void gs_main() {\n"
-        "    int x = 0;\n"
-        "}\n"
-    )
-    with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderProcessor('t', src)
-    msg = str(exc_info.value)
-    assert 'tese' in msg
-    assert 'geom' in msg
+def test_the_arguments_of_another_stage_are_refused():
+    with pytest.raises(TlangAttributeError, match=r"t:1: \[geometry\].*spacing"):
+        ShaderProcessor('t', "[geometry(spacing='equal_spacing')]\nvoid gs_main() {}\n")
 
 
 def test_unknown_attribute_suggests_close_match():
     """Regression target: an unknown attribute name should raise with a
     did-you-mean suggestion, not an opaque failure."""
     src = (
-        "[shader('compute')]\n"
-        "[numthredz(64, 1, 1)]\n"
+        "[comptue(64)]\n"
         "void cs_main() {\n"
         "    int x = 0;\n"
         "}\n"
@@ -135,40 +118,26 @@ def test_unknown_attribute_suggests_close_match():
     with pytest.raises(TlangAttributeError) as exc_info:
         ShaderProcessor('t', src)
     msg = str(exc_info.value)
-    assert 'numthredz' in msg
-    assert 'numthreads' in msg
+    assert "Did you mean 'compute'" in msg
 
 
-def test_duplicate_numthreads_raises_conflict():
-    """Two conflicting [numthreads(...)] on the same function must raise
-    instead of the second one silently overwriting the first's config."""
-    src = (
-        "[shader('compute')]\n"
-        "[numthreads(64, 1, 1)]\n"
-        "[numthreads(32, 1, 1)]\n"
-        "void cs_main() {\n"
-        "    int x = 0;\n"
-        "}\n"
-    )
-    with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderProcessor('t', src)
-    msg = str(exc_info.value)
-    assert 'local_size_x' in msg
-    assert 'twice' in msg or 'onflict' in msg
+def test_a_function_has_one_stage():
+    with pytest.raises(TlangAttributeError, match="t:2: 'cs_main' is already a compute stage"):
+        ShaderProcessor('t', "[compute(64)]\n[compute(32)]\nvoid cs_main() {}\n")
 
 
 # ---------------------------------------------------------------------------
 # Syntax
 # ---------------------------------------------------------------------------
 
-def test_shader_attribute_sets_stage():
-    src = "[shader('vertex')]\nvoid vs_main() {\n    int x = 0;\n}\n"
+def test_a_stage_attribute_sets_the_stage():
+    src = "[vertex]\nvoid vs_main() {\n    int x = 0;\n}\n"
     proc = ShaderProcessor('t', src)
     assert proc.funcs.items[0].stage == ShaderStage.VERT
 
 
-def test_shader_and_numthreads_combo_on_one_line():
-    src = "[shader('compute'), numthreads(256, 1, 1)]\nvoid cs_main() {\n    int x = 0;\n}\n"
+def test_compute_sets_the_stage_and_the_size():
+    src = "[compute(256)]\nvoid cs_main() {\n    int x = 0;\n}\n"
     proc = ShaderProcessor('t', src)
     fn = proc.funcs.items[0]
     assert fn.stage == ShaderStage.COMP
@@ -177,7 +146,7 @@ def test_shader_and_numthreads_combo_on_one_line():
 
 def test_multiline_glsl():
     src = (
-        "[shader('fragment')]\n"
+        "[fragment]\n"
         "[glsl(\n"
         "    out vec4 fragColor;\n"
         "    uniform float time;\n"
@@ -203,9 +172,9 @@ def test_define_with_brackets_untouched_by_attribute_scanner():
 # --- malformed attribute blocks are diagnosed, not silently dropped ---
 
 @pytest.mark.parametrize("block,fragment", [
-    ("shader('compute'",                     "missing ')'"),
-    ("shader('compute'))",                   "unexpected ')'"),
-    ("shader('compute', numthreads(1,1,1)",  "missing ')'"),
+    ("compute(8",                     "missing ')'"),
+    ("compute(1))",                   "unexpected ')'"),
+    ("vertex, compute(8",  "missing ')'"),
 ])
 def test_unbalanced_attribute_block_raises(block, fragment):
     """A malformed block used to yield [] silently, so the build 'succeeded'
@@ -216,25 +185,25 @@ def test_unbalanced_attribute_block_raises(block, fragment):
     assert block.strip() in str(exc.value)
 
 
-@pytest.mark.parametrize("block", ["!!!", "shader('a') junk", "foo bar"])
+@pytest.mark.parametrize("block", ["!!!", "compute(8) junk", "foo bar"])
 def test_unparseable_attribute_raises(block):
     with pytest.raises(TlangSyntaxError):
         AttributeManager.split_attr_block(block)
 
 
 def test_digit_prefixed_name_parses_then_fails_as_unknown():
-    """`1shader` is a syntactically valid name, so it parses here and is caught
+    """`1compute` is a syntactically valid name, so it parses here and is caught
     downstream by the registry, which offers a did-you-mean."""
-    attrs = AttributeManager.split_attr_block("1shader('compute')")
-    assert [a.name for a in attrs] == ["1shader"]
+    attrs = AttributeManager.split_attr_block("1compute(8)")
+    assert [a.name for a in attrs] == ["1compute"]
 
 
 @pytest.mark.parametrize("block,count", [
-    ("export", 1),
-    ("shader('compute')", 1),
-    ("shader('compute'), numthreads(64, 1, 1)", 2),
-    ("numthreads(BLOCK_SIZE, 1, 1)", 1),
-    ("program('d', vert='vs', frag='fs')", 1),
+    ("vertex", 1),
+    ("compute(64)", 1),
+    ("compute, shared(uint x)", 2),
+    ("compute(BLOCK_SIZE)", 1),
+    ("program('d', vertex='vs', fragment='fs')", 1),
     ("glsl(\n  out vec4 c;\n)", 1),
     ("", 0),
 ])
@@ -246,10 +215,10 @@ def test_malformed_block_reports_location_and_honours_strict(caplog):
     """With a Diagnostics collector, strict=False logs instead of raising."""
     loc = SourceLocation("demo", 7)
     with pytest.raises(TlangSyntaxError) as exc:
-        AttributeManager.split_attr_block("shader('x'", loc, Diagnostics(strict=True))
+        AttributeManager.split_attr_block("compute('x'", loc, Diagnostics(strict=True))
     assert "demo:7" in str(exc.value)
 
     with caplog.at_level(logging.ERROR):
-        out = AttributeManager.split_attr_block("shader('x'", loc, Diagnostics(strict=False))
+        out = AttributeManager.split_attr_block("compute('x'", loc, Diagnostics(strict=False))
     assert out == []
     assert "demo:7" in caplog.text

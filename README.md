@@ -13,7 +13,7 @@ struct Frame {
     float exposure;
 };
 
-[shader('compute'), numthreads(8, 8, 1)]
+[compute(8, 8)]
 void tonemap() {
     ivec2 at = ivec2(gl_GlobalInvocationID.xy);
     vec3 color = texelFetch(_scene, at, 0).rgb;
@@ -23,16 +23,16 @@ void tonemap() {
 [varyings]
 struct Corner { vec2 uv; };
 
-[program('present', vert='vs_present', frag='fs_present')]
+[program('present', vertex='vs_present', fragment='fs_present')]
 
-[shader('vertex')]
+[vertex]
 [uses(Corner, dir='out')]
 void vs_present() {
     uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
     gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [uses(Corner, dir='in')]
 [glsl(out vec4 color;)]
 void fs_present() {

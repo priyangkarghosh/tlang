@@ -1,7 +1,7 @@
 # -------------------------------------------------------------
 # @file          test_dispatch_for.py
 # @description   GL-marked tests for Kernel.local_size and Kernel.dispatch_for: querying the
-#                linked program's actual work-group size (including when [numthreads(...)]'s
+#                linked program's actual work-group size (including when [compute(...)]'s
 #                argument is a {{ CONSTANT }}-templated macro name rather than a literal, the
 #                case that proves querying the driver beats parsing the attribute), deriving
 #                dispatch_for's group counts from it with ceiling division, elems_per_thread,
@@ -28,14 +28,12 @@ layout(std430) buffer Data { uint data[]; };
 [uniforms]
 struct Params { uint n; };
 
-[shader('compute')]
-[numthreads(64, 2, 1)]
+[compute(64, 2)]
 void cs_local_size_literal() {
     data[0] = 0u;
 }
 
-[shader('compute')]
-[numthreads(256, 1, 1)]
+[compute(256)]
 void cs_touch() {
     uint gid = gl_GlobalInvocationID.x;
     if (gid < n) {
@@ -43,16 +41,14 @@ void cs_touch() {
     }
 }
 
-[shader('compute')]
-[numthreads(128, 1, 1)]
+[compute(128)]
 void cs_group_count_1d() {
     if (gl_GlobalInvocationID.x == 0u) {
         data[0] = gl_NumWorkGroups.x;
     }
 }
 
-[shader('compute')]
-[numthreads(8, 4, 1)]
+[compute(8, 4)]
 void cs_group_count_2d() {
     if (gl_GlobalInvocationID.x == 0u && gl_GlobalInvocationID.y == 0u) {
         data[0] = gl_NumWorkGroups.x;
@@ -67,8 +63,7 @@ layout(std430) buffer Data { uint data[]; };
 
 #define BS {{ BS }}
 
-[shader('compute')]
-[numthreads(BS, 1, 1)]
+[compute(BS)]
 void cs_templated() {
     data[0] = 0u;
 }
@@ -104,9 +99,9 @@ def test_local_size_is_cached(main_shader):
 
 
 def test_local_size_resolves_templated_constant(gl_ctx, make_shader_dir):
-    """The case that proves querying the linked program beats parsing [numthreads(...)]'s
+    """The case that proves querying the linked program beats parsing [compute(...)]'s
     argument text: `BS` is a GLSL macro name (via `{{ BS }}` -> `#define BS 128`), never
-    coerced to a Python int by tlang itself (see AttributeHandlers.numthreads) -- only the
+    coerced to a Python int by tlang itself -- only the
     driver-resolved, linked program can say what it actually compiled to."""
     from tlang import ShaderManager
 

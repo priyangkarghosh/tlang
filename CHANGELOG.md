@@ -15,12 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it reaches, in whatever order they are written, so a tree builds sooner. A call takes the function of its own
   module first, and two that one entry point reaches with the same name and parameters are an error. One
   named like a GLSL function gives a warning.
+- A function's stage is an attribute of its own, with the stage's settings: `[compute(16, 16)]`, `[vertex]`,
+  `[fragment(early_tests=true)]`, `[geometry(in='points')]`, `[tess_control(vertices=3)]` and `[tess_eval]`.
+  `[program(...)]` takes the same names. A size that `[compute]` isn't given is 1.
 
 ### Removed
-- `[link(...)]` and `[export]`.
+- `[link(...)]`, `[export]`, `[shader(...)]` and `[numthreads(...)]`.
 - `[extend!(...)]` and `[require(...)]`: write `[extend(...)]`.
 - `[triangles]`, `[quads]`, `[max_verts(n)]`, `[cw]`, `[early_fragment_tests]` and the other attributes that
-  were one setting of `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` or `[frag(...)]`.
+  were one setting of a stage, and `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` and `[frag(...)]`.
 - `[unroll]`, `[loop]`, `[branch]`, `[flatten]`, `[fastopt]` and `[noopt]`, which drivers ignore.
 - `#name<args>` for an attribute, and `[resourceblock(...)]` for `[glsl(...)]`.
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
@@ -68,11 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   array of blocks says what to do.
 - A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source. It
   raised `TlangLinkError`, which named only the program.
-- With `strict=False`, an entry point with a wrong `printf` or no `[numthreads]` no
-  longer takes its module's other kernels with it.
+- With `strict=False`, an entry point with a wrong `printf` no longer takes its module's other kernels with it.
 - Calling one of GLSL's functions no longer fails when an included module has a private function of that name.
-- A compile error in `[glsl(...)]`, or with warnings before it, points at its own line. A compute
-  shader with no `[numthreads]` is an error that says so.
+- A compile error in `[glsl(...)]`, or with warnings before it, points at its own line.
 - An `[include]` of a module that isn't there names its line and suggests a close name.
 - An interface member may be `float[4] x` or `float x[2][2]`, and an `[extern]` default may be `16u` or
   `0xFF`. An infinite or NaN `[extern]` float is an error, where it made invalid GLSL.

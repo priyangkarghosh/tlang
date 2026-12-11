@@ -29,7 +29,7 @@ def test_exceeding_stage_block_limit_raises_naming_artifact(gl_ctx, make_shader_
     body = '\n    '.join(f'v{i}[0] = 0u;' for i in range(n))
     src = (
         f"{decls}\n\n"
-        "[shader('compute')]\n[numthreads(1, 1, 1)]\n"
+        "[compute(1)]\n"
         f"void cs_overflow() {{\n    {body}\n}}\n"
     )
     d = make_shader_dir({'overflow.tlang': src})
@@ -45,7 +45,7 @@ def test_compile_error_raises_with_stage_and_entry_point(gl_ctx, make_shader_dir
     from tlang import ShaderManager
     from tlang.errors import TlangCompileError
 
-    src = "[shader('compute')]\n[numthreads(1, 1, 1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
+    src = "[compute(1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
     d = make_shader_dir({'bad.tlang': src})
 
     with pytest.raises(TlangCompileError) as exc_info:
@@ -63,7 +63,7 @@ def test_compile_error_strict_false_logs_and_continues(gl_ctx, make_shader_dir):
     that merely looks empty. `allow_failed=True` still reaches it for diagnosis."""
     from tlang import ShaderManager
 
-    src = "[shader('compute')]\n[numthreads(1, 1, 1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
+    src = "[compute(1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
     d = make_shader_dir({'bad2.tlang': src})
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
@@ -76,25 +76,20 @@ def test_compile_error_strict_false_logs_and_continues(gl_ctx, make_shader_dir):
     assert 'cs_bad' not in shader.kernels
 
 
-def test_a_compute_shader_with_no_size_is_named(build_manager, make_shader_dir):
-    with pytest.raises(TlangAttributeError, match=r"m:2: compute shader 'k' has no \[numthreads"):
-        build_manager(make_shader_dir({'m.tlang': "[shader('compute')]\nvoid k() {}\n"}))
-
-
 def test_a_stage_that_tlang_rejects_fails_alone(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': """[program('bad', vertex='vs', fragment='fs_bad')]
 [program('good', vertex='vs', fragment='fs_good')]
-[shader('compute')] [numthreads(1, 1, 1)]
+[compute(1)]
 void cs_bad() { printf("%d"); }
-[shader('compute')] [numthreads(1, 1, 1)]
+[compute(1)]
 void cs_good() {}
-[shader('vertex')]
+[vertex]
 void vs() { gl_Position = vec4(0); }
-[shader('fragment')]
+[fragment]
 void fs_bad() { printf("%d"); }
-[shader('fragment')]
+[fragment]
 void fs_good() { gl_FragDepth = 0.5; }
 """})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
@@ -110,9 +105,9 @@ def test_a_programs_stage_that_fails_to_compile_is_named(gl_ctx, make_shader_dir
     from tlang.errors import TlangCompileError
 
     d = make_shader_dir({'demo.tlang': """[program('p', vertex='vs', fragment='fs')]
-[shader('vertex')]
+[vertex]
 void vs() { gl_Position = vec4(0); }
-[shader('fragment')]
+[fragment]
 void fs() { gl_FragDepth = broken_ident; }
 """})
     with pytest.raises(TlangCompileError, match="demo:5: Failed to compile frag shader 'fs' of program 'p'") as exc_info:
@@ -125,15 +120,14 @@ void fs() { gl_FragDepth = broken_ident; }
 @pytest.mark.parametrize('attrs, line', [
     ("[glsl(uniform float a = broken_ident;)]\n", 1),
     ("[glsl(\n    uniform float a;\n    uniform float b = broken_ident;\n)]\n", 3),
-    ("[glsl(\n    layout(local_size_x = 1) in;\n    uniform float b = broken_ident;\n)]\n", 3),
+    ("[glsl(\n    shared int c;\n    uniform float b = broken_ident;\n)]\n", 3),
     ("[glsl(uniform float a;),\n glsl(\n    uniform float b = broken_ident;\n)]\n", 3),
 ])
 def test_an_error_in_glsl_has_its_own_line(gl_ctx, make_shader_dir, attrs, line):
     from tlang import ShaderManager
     from tlang.errors import TlangCompileError
 
-    size = '' if 'local_size' in attrs else '[numthreads(1, 1, 1)]\n'
     use = 'float x = a;' if 'float a = ' in attrs else 'float x = b;'
-    d = make_shader_dir({'demo.tlang': f"{attrs}[shader('compute')]\n{size}void cs() {{ {use} }}\n"})
+    d = make_shader_dir({'demo.tlang': f"{attrs}[compute]\nvoid cs() {{ {use} }}\n"})
     with pytest.raises(TlangCompileError, match=f'^demo:{line}: '):
         ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))

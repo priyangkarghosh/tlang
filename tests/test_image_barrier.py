@@ -26,13 +26,13 @@ layout(std430) buffer Out { float result; };
 layout(rgba8) uniform writeonly image2D dst;
 uniform sampler2D src;
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_write() { imageStore(dst, ivec2(0, 0), vec4(0.25, 0.5, 0.75, 1.0)); }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_sample() { result = texelFetch(src, ivec2(0, 0), 0).g; }
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_plain() { result = 1.0; }
 """
 

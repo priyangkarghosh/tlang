@@ -15,7 +15,7 @@ pytestmark = pytest.mark.gl
 def kernel_src(*names: str) -> str:
     out = 'layout(std430) buffer Data { uint data[]; };\n[uniforms]\nstruct Params { uint value; };\n'
     for name in names:
-        out += f"\n[shader('compute')]\n[numthreads(1, 1, 1)]\nvoid {name}() {{ data[0] = value; }}\n"
+        out += f"\n[compute]\nvoid {name}() {{ data[0] = value; }}\n"
     return out
 
 
@@ -89,7 +89,7 @@ VARIANT_SRC = (
     '[extern(precompile=[0, 1, 2])] uint FRUSTUM;\n'
     '[extern(precompile=[false, true])] bool FLIP;\n'
     'layout(std430) buffer Data { uint data[]; };\n'
-    "[shader('compute')]\n[numthreads(1, 1, 1)]\n"
+    "[compute(1)]\n"
     'void recip_pixel() { data[0] = FRUSTUM * 10u + uint(FLIP); }\n'
 )
 

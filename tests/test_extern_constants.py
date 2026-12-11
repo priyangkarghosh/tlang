@@ -9,7 +9,7 @@
 #
 #                GL-free except the two @pytest.mark.gl tests that prove the
 #                declaration-before-use ordering a real GLSL build requires
-#                (`[numthreads(BS, 1, 1)]` resolving a declared-above
+#                (`[compute(BS)]` resolving a declared-above
 #                `[extern] int BS;`) and that an [extern]-sized array
 #                actually compiles.
 #
@@ -21,7 +21,7 @@
 #                GLSL only relaxed layout-qualifier constant expressions to
 #                allow a named `const` (not just a literal) from 4.40 on.
 #                This suite's usual default ('430 core', see conftest.py's
-#                `build_manager`) predates that, so the numthreads-ordering
+#                `build_manager`) predates that, so the size-ordering
 #                test below pins a newer version explicitly. `[extern]`
 #                sizing an ordinary array (not a layout qualifier) has no
 #                such restriction -- see the array test, which passes at 430.
@@ -294,7 +294,7 @@ def test_jinja_templating_still_works_alongside_extern(make_shader_dir):
 
 
 # ---------------------------------------------------------------------------
-# GL: declaration-before-use ordering, for real -- [numthreads(BS, 1, 1)]
+# GL: declaration-before-use ordering, for real -- [compute(BS)]
 # resolving a module-scope [extern] int BS, queried back from the linked
 # kernel's actual work-group size (not a text-level inspection).
 # ---------------------------------------------------------------------------
@@ -304,8 +304,7 @@ layout(std430) buffer Data { uint data[]; };
 
 [extern] int BS;
 
-[shader('compute')]
-[numthreads(BS, 1, 1)]
+[compute(BS)]
 void cs_extern() {
     data[0] = 0u;
 }
@@ -313,7 +312,7 @@ void cs_extern() {
 
 
 @pytest.mark.gl
-def test_gl_extern_constant_resolves_ordering_for_numthreads(gl_ctx, make_shader_dir):
+def test_gl_extern_constant_resolves_ordering_for_the_group_size(gl_ctx, make_shader_dir):
     """version='440 core', not this suite's usual '430 core' -- see the module docstring's
     note on GLSL_VERSION_FOR_CONST_LAYOUT: a `const` inside `layout(local_size_x = ...)` is
     only a constant-foldable integer expression from GLSL 4.40 on. NVIDIA's compiler (verified
@@ -339,8 +338,7 @@ layout(std430) buffer Data { uint data[]; };
 
 [extern] int N;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_array() {
     uint local_scratch[N];
     for (int i = 0; i < N; i++) local_scratch[i] = uint(i);

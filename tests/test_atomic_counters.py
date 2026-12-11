@@ -212,8 +212,7 @@ layout(std430) buffer Out { uint a_val; uint b_val; };
 uniform atomic_uint a;
 uniform atomic_uint b;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_count() {
     atomicCounterIncrement(a);
     atomicCounterIncrement(a);
@@ -258,8 +257,7 @@ layout(std430) buffer Out { uint x; };
 layout(binding = 2, offset = 0) uniform atomic_uint pinned;
 uniform atomic_uint other;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_pinned() {
     x = atomicCounterIncrement(pinned) + atomicCounterIncrement(other);
 }
@@ -280,8 +278,7 @@ layout(std430) buffer Out { uint x; };
 layout(binding = 1, offset = 0) uniform atomic_uint a;
 layout(binding = 1, offset = 0) uniform atomic_uint b;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_conflict() {
     x = atomicCounterIncrement(a) + atomicCounterIncrement(b);
 }
@@ -302,8 +299,7 @@ layout(std430) buffer Out { uint x; };
 layout(binding = 0, offset = 0) uniform atomic_uint used;
 uniform atomic_uint unused;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_unused_counter() {
     x = atomicCounterIncrement(used);
 }
@@ -340,8 +336,7 @@ def test_declared_but_unused_counter_does_not_break_dispatch(gl_ctx, make_shader
 NO_COUNTER_SRC = '''\
 layout(std430) buffer Out { uint x; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_no_counter() {
     x = 1u;
 }
@@ -374,8 +369,7 @@ LEGACY_SRC = '''\
 layout(std430) buffer Out { uint x; };
 layout(binding = 0, offset = 0) uniform atomic_uint c;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_legacy() {
     x = atomicCounterIncrement(c);
     x = atomicCounterIncrement(c);
@@ -404,9 +398,9 @@ def test_legacy_bind_atomic_counter_still_works(gl_ctx, make_shader_dir):
 
 
 RASTER_SRC = '''\
-[program('draw', vert='vs_main', frag='fs_main')]
+[program('draw', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [glsl(
     in vec2 vert;
 )]
@@ -414,7 +408,7 @@ void vs_main() {
     gl_Position = vec4(vert, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     uniform atomic_uint hits;
     out vec4 fragColor;
@@ -440,8 +434,7 @@ def test_pipeline_bind_counter_binds_immediately_and_dispatch_free_kernel_reads_
     layout(std430) buffer Out { uint val; };
     layout(binding = 0, offset = 0) uniform atomic_uint hits;
 
-    [shader('compute')]
-    [numthreads(1, 1, 1)]
+    [compute(1)]
     void cs_read() {
         val = atomicCounter(hits);
     }

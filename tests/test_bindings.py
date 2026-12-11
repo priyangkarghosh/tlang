@@ -70,8 +70,7 @@ def test_a_block_tlang_cannot_bind_is_an_error(gl_ctx, make_shader_dir, decl, us
 
     d = make_shader_dir({'m.tlang': f"""{decl}
 buffer Out {{ float o[]; }};
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs() {{ {use} = 1.0; }}
 """})
     with pytest.raises(TlangBindingError, match=message):

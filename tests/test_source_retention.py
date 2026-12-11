@@ -15,28 +15,24 @@ pytestmark = pytest.mark.gl
 
 
 HEALTHY_SRC = """\
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_healthy() {
     float unused = 1.0;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_healthy_2() {
     float unused = 2.0;
 }
 """
 
 FAILING_SRC = """\
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_healthy() {
     float unused = 1.0;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_bad() {
     float unused = broken_ident;
 }
@@ -115,8 +111,7 @@ def test_default_retains_substantially_less_than_keep_sources_true(gl_ctx, make_
 
     big_src = HEALTHY_SRC + ''.join(
         f"""
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_extra_{i}() {{
     float unused = {i}.0;
 }}
@@ -147,8 +142,7 @@ def test_a_failed_kernels_error_has_the_source_the_driver_got(gl_ctx, make_shade
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': """layout(std430) buffer Data { uint data[]; };
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_bad() { data[0] = broken_ident; }
 """})
     sh = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False).get_shader('demo', allow_failed=True)
@@ -164,11 +158,11 @@ def test_a_stage_of_two_programs_keeps_the_source_of_the_one_that_failed(gl_ctx,
 layout(std140) uniform Late { vec4 late; };
 [program('bad', vertex='vs', fragment='fs_bad')]
 [program('good', vertex='vs', fragment='fs_good')]
-[shader('vertex')]
+[vertex]
 void vs() { gl_Position = late; }
-[shader('fragment')]
+[fragment]
 void fs_bad() { gl_FragDepth = early.x + broken_ident; }
-[shader('fragment')]
+[fragment]
 void fs_good() { gl_FragDepth = late.x; }
 """})
     sh = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False).get_shader('demo', allow_failed=True)

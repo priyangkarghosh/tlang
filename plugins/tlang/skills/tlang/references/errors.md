@@ -39,17 +39,12 @@ demo: 'cs_go': source was not retained (built with keep_sources=False) -- rebuil
 
 **Unknown attribute — did-you-mean:**
 ```
-demo:2: Unknown attribute 'shadr'. Did you mean 'shader'?
+demo:2: Unknown attribute 'vertx'. Did you mean 'vertex'?
 ```
 
-**Stage-specific attribute on the wrong stage** — names the stage it's valid on:
+**Two stages on one function:**
 ```
-demo:3: 'frag' is not valid on a comp function (valid on: frag)
-```
-
-**Conflicting duplicate attribute** (two `[numthreads(...)]` on one function):
-```
-demo:4: Layout qualifier 'local_size_x' for 'in' is set twice: first by '[numthreads(64,1,1)] at demo:3', again by '[numthreads(128,1,1)] at demo:4'
+demo:2: 'cs_go' is already a compute stage
 ```
 
 **Malformed interface struct** (an instance name after the closing brace — a flat
@@ -76,13 +71,13 @@ attribute rather than spinning.
 
 **An attribute with no closing bracket, or with no function after it** (a prototype isn't one):
 ```
-demo:1: '[shader('compute')' has no closing ']'
-demo:1: [shader]: no function follows it
+demo:1: '[compute' has no closing ']'
+demo:1: [vertex]: no function follows it
 ```
 
 **An argument an attribute doesn't take:**
 ```
-demo:1: [shader]: unexpected argument 'b' (expected: stage)
+demo:1: [tess_control]: unexpected argument 'b' (expected: vertices)
 ```
 
 ## `[varyings]`/`[uses(...)]` errors
@@ -91,7 +86,7 @@ demo:1: [shader]: unexpected argument 'b' (expected: stage)
 program's cross-stage check, both with did-you-mean:**
 ```
 demo:12: [uses('VertexOu')]: no interface named 'VertexOu' is declared or included. Did you mean 'VertexOut'?
-demo: program 'default': vert stage 'vs_main' writes interface 'VertexOut' (declared demo:3) but frag stage 'fs_main' reads 'VertexOu' (used at demo:12). Did you mean 'VertexOut'?
+demo: program 'default': vertex stage 'vs_main' writes interface 'VertexOut' (declared demo:3) but fragment stage 'fs_main' reads 'VertexOu' (used at demo:12). Did you mean 'VertexOut'?
 ```
 
 **Two modules declare the same interface name with different members:**
@@ -263,18 +258,18 @@ buffer block 'Config' is declared twice across the include closure (first at a:1
 
 **Compute entry point named as a raster stage:**
 ```
-demo:2: Program 'default': vert='cs_x' is in the vert slot, but 'cs_x' is declared [shader('comp')], not vert
+demo:2: Program 'default': vertex='cs_x' is in the vertex slot, but 'cs_x' is [compute], not [vertex]
 ```
 
-**`tesc` without `tese`** (GL requires both or neither — `tese` alone is fine):
+**`tess_control` without `tess_eval`** (`tess_eval` alone is fine):
 ```
-demo:2: Program 'default' declares a tesc stage without a tese stage; GL requires both or neither (tese alone is fine, tesc alone is a link error)
+demo:2: Program 'default' has a tess_control stage but no tess_eval stage, which it needs
 ```
 
 **A raster stage function no `[program(...)]` references** — a warning, not a raised
 error, even under `strict=True`; the function is compiled then discarded:
 ```
-demo:7: function 'vs_main' has stage 'vert' but is not referenced by any [program(...)] -- likely a typo or a stale entry point
+demo:7: function 'vs_main' has stage 'vertex' but is not referenced by any [program(...)] -- likely a typo or a stale entry point
 ```
 
 ## Binding errors
@@ -335,7 +330,7 @@ cs_x: 'Data' is not a uniform
 etc., read from the driver, not hardcoded — this GPU reports 16) — names the
 artifact, the count, and every block name:
 ```
-cs_overflow: Artifact 'cs_overflow': comp stage references 17 SSBO blocks ['Blk0', 'Blk1', 'Blk10', 'Blk11', 'Blk12', 'Blk13', 'Blk14', 'Blk15', 'Blk16', 'Blk2', 'Blk3', 'Blk4', 'Blk5', 'Blk6', 'Blk7', 'Blk8', 'Blk9'] but the driver allows only 16 (GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS)
+cs_overflow: Artifact 'cs_overflow': compute stage references 17 SSBO blocks ['Blk0', 'Blk1', 'Blk10', 'Blk11', 'Blk12', 'Blk13', 'Blk14', 'Blk15', 'Blk16', 'Blk2', 'Blk3', 'Blk4', 'Blk5', 'Blk6', 'Blk7', 'Blk8', 'Blk9'] but the driver allows only 16 (GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS)
 ```
 
 **A block that tlang can't bind** — one that a macro declares, or an array of blocks:
@@ -536,7 +531,7 @@ demo:4: Template syntax error while rendering 'demo': unexpected '}'
 **A genuine GLSL compile error** — carries `.stage`, `.entry_point`, `.source` (the
 exact GLSL handed to the driver, with `#line` directives):
 ```
-demo:4: Failed to compile comp shader 'cs_bad': GLSL Compiler failed
+demo:4: Failed to compile compute shader 'cs_bad': GLSL Compiler failed
 
 compute_shader
 ==============
@@ -545,7 +540,7 @@ demo(4) : error C0000: syntax error, unexpected ';', expecting "::" at token ";"
 
 **One in a program's stage** — the same, and it says which program:
 ```
-demo:5: Failed to compile frag shader 'fs' of program 'p': GLSL Compiler failed
+demo:5: Failed to compile fragment shader 'fs' of program 'p': GLSL Compiler failed
 
 fragment_shader
 ===============

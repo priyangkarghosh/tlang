@@ -26,20 +26,16 @@ layout(std430, binding = 0) buffer Shared { uint shared_data[]; };
 layout(std430, binding = 0) buffer Other { uint other_data[]; };
 layout(std430) buffer Second { uint second_data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_a() { shared_data[0] = 111u; }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_b() { shared_data[1] = 222u; }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_other() { other_data[0] = 333u; }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_pair() { other_data[1] = 444u; second_data[0] = 555u; }
 '''
 
@@ -276,16 +272,13 @@ WRAP_SRC = '''layout(std430) buffer WrapP { uint wrap_p[]; };
 layout(std430) buffer WrapQ { uint wrap_q[]; };
 layout(std430) buffer WrapR { uint wrap_r[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_q() { wrap_q[0] = 11u; }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_r() { wrap_r[0] = 22u; }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_qr() { wrap_q[1] = 33u; wrap_r[1] = 44u; }
 '''
 
@@ -323,12 +316,10 @@ def test_indices_shared_through_wrap_and_clash_never_cross_wire(gl_ctx, make_sha
 REL_SRC = '''layout(std430, binding = 0) buffer RelX { uint rel_x[]; };
 layout(std430, binding = 1) buffer RelY { uint rel_y[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_x() { rel_x[0] = 5u; }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_y() { rel_y[0] = 6u; }
 '''
 

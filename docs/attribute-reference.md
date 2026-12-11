@@ -8,28 +8,25 @@ parsing and validation, so this table cannot drift from the implementation.
 An attribute is written at file level. One for a function goes above it, or at the
 start of its line.
 
-**Stage** is the only stage that accepts the attribute, or `any`. Using it on another
-is a build error that names the one it *is* valid on.
-
 **Params** shows each argument's name, type, permitted values (`∈ {...}`) and
-default. Values are coerced to the declared type, so `[frag(early_tests=false)]`
+default. Values are coerced to the declared type, so `[fragment(early_tests=false)]`
 is a real boolean `False`, not the truthy string `"false"`.
 
-| Name | Stage | Params | Summary | Example |
-|---|---|---|---|---|
-| `buffer` | any | layout: str ∈ {std430,std140} = 'std430'; name: str = None | Declares an SSBO block from the following struct, or from a single declarator ('[buffer] vec2 x[];'), which binds by the member's own name -- the emitted GLSL block name is synthesised and never binds to anything. Override the handle with name='...'. | `[buffer(std430)]`<br>`struct Particles { vec4 pos[]; };`<br>`[buffer] vec2 ptcPositions[];` |
-| `extend` | any | — | Enables a GLSL extension, or one of tlang's groups of them. | `[extend(int64)]` |
-| `extern` | any | — | Declares a host-supplied constant (int/uint/float/bool), emitted as a GLSL 'const'; resolved from ShaderManager(constants={...}) or the declaration's own '= default'. Replaces the '#define X {{ X }}' idiom where a typed, reflectable, checked-before-the-driver constant is wanted. [extern(precompile=[...])] instead declares a variant axis with no default artifact at all: one fully compiled 'const'-specialised Shader per listed value (Shader.get_kernel(name, X=value)), all at ordinary build time -- selecting a value is mandatory, and one outside the list is a build-time-shaped error, not an on-demand compile. | `[extern] int BLOCK_SIZE;`<br>`[extern] float WARP_SCALE = 1.0;`<br>`[extern(precompile=[1, 2, 4])] int mode;`<br>`[extern(precompile=[false, true])] bool stabilizing;` |
-| `frag` | frag | early_tests: bool = False | Fragment-stage settings. | `[frag(early_tests=true)]` |
-| `geom` | geom | in: str ∈ {points,lines,triangles,lines_adjacency,triangles_adjacency} = 'triangles'; out: str ∈ {points,line_strip,triangle_strip} = 'triangle_strip'; max_verts: int = 3; stream: int = None | Geometry-stage settings. | `[geom(in='points', out='triangle_strip', max_verts=6)]` |
-| `glsl` | any | raw GLSL (verbatim, not parsed as arguments) | Escapes into raw GLSL: injects the text verbatim immediately before this function's body. The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine. | `[glsl(out vec4 fragColor;)]` |
-| `include` | any | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
-| `numthreads` | any | x: str = '1'; y: str = '1'; z: str = '1' | Sets the compute work-group size (local_size_x/y/z). | `[numthreads(64, 1, 1)]` |
-| `program` | any | name: str | Declares a linked program, mapping stage kwargs (vert=, frag=, ...) to entry points. | `[program('default', vert='vs_main', frag='fs_main')]` |
-| `shader` | any | stage: str | Assigns the shader stage of the next function. | `[shader('compute')]` |
-| `shared` | any | raw GLSL (verbatim, not parsed as arguments) | Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits 'shared Type name;' before its body. Type may be a struct (read as name.member). | `[shared(uint groupTotal)]`<br>`[shared(Reduction reduction)]` |
-| `tesc` | tesc | vertices: int = 0 | Tessellation-control-stage settings. | `[tesc(vertices=3)]` |
-| `tese` | tese | in: str ∈ {triangles,quads,isolines} = 'triangles'; spacing: str ∈ {equal_spacing,fractional_even_spacing,fractional_odd_spacing} = 'equal_spacing'; order: str ∈ {cw,ccw} = 'ccw'; point_mode: bool = False | Tessellation-evaluation-stage settings. | `[tese(in='quads', spacing='fractional_odd_spacing')]` |
-| `uniforms` | any | layout: str ∈ {,std140} = '' | Declares loose uniforms (default), or a std140 UBO block, from the following struct. | `[uniforms(std140)]`<br>`struct Frame { mat4 view; float time; };` |
-| `uses` | any | name: str; dir: str ∈ {in,out} = 'in' | References a declared varyings interface for this function's stage, in the given direction. | `[uses(VertexOut, dir='out')]` |
-| `varyings` | any | locations: bool = True | Declares a flat varying interface from the following struct; emits GLSL only per [uses(...)] reference, one direction per stage. | `[varyings]`<br>`struct VertexOut { vec3 color; vec2 uv; };` |
+| Name | Params | Summary | Example |
+|---|---|---|---|
+| `buffer` | layout: str ∈ {std430,std140} = 'std430'; name: str = None | Declares an SSBO block from the following struct, or from a single declarator ('[buffer] vec2 x[];'), which binds by the member's own name -- the emitted GLSL block name is synthesised and never binds to anything. Override the handle with name='...'. | `[buffer(std430)]`<br>`struct Particles { vec4 pos[]; };`<br>`[buffer] vec2 ptcPositions[];` |
+| `compute` | x: str = '1'; y: str = '1'; z: str = '1' | Makes the next function a compute kernel, with work groups of this size. | `[compute(16, 16)]` |
+| `extend` | — | Enables a GLSL extension, or one of tlang's groups of them. | `[extend(int64)]` |
+| `extern` | — | Declares a host-supplied constant (int/uint/float/bool), emitted as a GLSL 'const'; resolved from ShaderManager(constants={...}) or the declaration's own '= default'. Replaces the '#define X {{ X }}' idiom where a typed, reflectable, checked-before-the-driver constant is wanted. [extern(precompile=[...])] instead declares a variant axis with no default artifact at all: one fully compiled 'const'-specialised Shader per listed value (Shader.get_kernel(name, X=value)), all at ordinary build time -- selecting a value is mandatory, and one outside the list is a build-time-shaped error, not an on-demand compile. | `[extern] int BLOCK_SIZE;`<br>`[extern] float WARP_SCALE = 1.0;`<br>`[extern(precompile=[1, 2, 4])] int mode;`<br>`[extern(precompile=[false, true])] bool stabilizing;` |
+| `fragment` | early_tests: bool = False | Makes the next function a fragment stage. | `[fragment(early_tests=true)]` |
+| `geometry` | in: str ∈ {points,lines,triangles,lines_adjacency,triangles_adjacency} = 'triangles'; out: str ∈ {points,line_strip,triangle_strip} = 'triangle_strip'; max_verts: int = 3; stream: int = None | Makes the next function a geometry stage. | `[geometry(in='points', out='triangle_strip', max_verts=6)]` |
+| `glsl` | raw GLSL (verbatim, not parsed as arguments) | Escapes into raw GLSL: injects the text verbatim immediately before this function's body. The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine. | `[glsl(out vec4 fragColor;)]` |
+| `include` | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
+| `program` | name: str | Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval. | `[program('default', vertex='vs_main', fragment='fs_main')]` |
+| `shared` | raw GLSL (verbatim, not parsed as arguments) | Work-group shared memory for this compute kernel only: '[shared(Type name)]' emits 'shared Type name;' before its body. Type may be a struct (read as name.member). | `[shared(uint groupTotal)]`<br>`[shared(Reduction reduction)]` |
+| `tess_control` | vertices: int = 0 | Makes the next function a tessellation control stage. | `[tess_control(vertices=3)]` |
+| `tess_eval` | in: str ∈ {triangles,quads,isolines} = 'triangles'; spacing: str ∈ {equal_spacing,fractional_even_spacing,fractional_odd_spacing} = 'equal_spacing'; order: str ∈ {cw,ccw} = 'ccw'; point_mode: bool = False | Makes the next function a tessellation evaluation stage. | `[tess_eval(in='quads', spacing='fractional_odd_spacing')]` |
+| `uniforms` | layout: str ∈ {,std140} = '' | Declares loose uniforms (default), or a std140 UBO block, from the following struct. | `[uniforms(std140)]`<br>`struct Frame { mat4 view; float time; };` |
+| `uses` | name: str; dir: str ∈ {in,out} = 'in' | References a declared varyings interface for this function's stage, in the given direction. | `[uses(VertexOut, dir='out')]` |
+| `varyings` | locations: bool = True | Declares a flat varying interface from the following struct; emits GLSL only per [uses(...)] reference, one direction per stage. | `[varyings]`<br>`struct VertexOut { vec3 color; vec2 uv; };` |
+| `vertex` | — | Makes the next function a vertex stage. | `[vertex]` |

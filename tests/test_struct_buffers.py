@@ -76,8 +76,7 @@ struct Pairs { uint pairCount; uvec2 pairs[]; };
 [buffer] Pairs pairList;
 [buffer] Pairs pairListPrev;
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_sum() {
     uint sum = 0u;
     for (uint i = 0u; i < uint(counts.values.length()); i++) sum += counts.values[i];

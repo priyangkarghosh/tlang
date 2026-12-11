@@ -82,7 +82,7 @@ SRC = """\
 layout(std430) buffer Out { uint value; };
 uniform atomic_uint hits;
 
-[shader('compute'), numthreads(4, 2, 1)]
+[compute(4, 2)]
 void cs_count() { value = atomicCounterIncrement(hits) + 1u; }
 """
 
@@ -159,7 +159,7 @@ def test_building_images_and_counters_logs_no_fallback_warning(gl_ctx, make_shad
     src = SRC + """
 layout(rgba8) uniform writeonly image2D img;
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_img() { imageStore(img, ivec2(0), vec4(1.0)); }
 """
     d = make_shader_dir({'a.tlang': src, 'b.tlang': src.replace('cs_', 'cs_b_')})

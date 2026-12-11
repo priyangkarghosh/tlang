@@ -30,14 +30,12 @@ layout(std430, binding = 0) buffer BufOne { uint one_data[]; };
 layout(std430, binding = 0) buffer BufTwo { uint two_data[]; };
 layout(std430, binding = 1) buffer BufThree { uint three_data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_one() {
     one_data[0] = 111u;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_two() {
     two_data[0] = 222u;
     three_data[0] = 333u;
@@ -48,8 +46,7 @@ OPTIONAL_SRC = '''\
 layout(std430) buffer KeepData { uint keep_data[]; };
 layout(std430) buffer SkipData { uint skip_data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_optional() {
     keep_data[0] = 7u;
     skip_data[0] = 9u;

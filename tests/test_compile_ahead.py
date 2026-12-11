@@ -13,13 +13,13 @@ from tlang.errors import TlangCompileError
 pytestmark = pytest.mark.gl
 
 KERNEL = """[buffer] uint data[];
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void {name}() {{ {body} }}
 """
-DRAW = """[program('draw', vert='vs', frag='fs')]
-[shader('vertex')]
+DRAW = """[program('draw', vertex='vs', fragment='fs')]
+[vertex]
 void vs() { gl_Position = vec4(0.0); }
-[shader('fragment')]
+[fragment]
 [glsl(out vec4 color;)]
 void fs() { color = vec4(1.0); }
 """

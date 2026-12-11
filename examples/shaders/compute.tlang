@@ -42,7 +42,7 @@ uint weigh(uint v) {
 // entry points
 // ---------------------------------------------------------------------------
 
-[shader('compute'), numthreads(BLOCK, 1, 1)]
+[compute(BLOCK)]
 [glsl(
     uniform uint elementCount;
 )]
@@ -55,7 +55,7 @@ void tally() {
     }
 }
 
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 [glsl(
     uniform uint elementCount;
 )]
@@ -67,7 +67,7 @@ void accumulate() {
 
 // Touches only Totals, so DCE strips every other block from this artifact --
 // kernel.bindings is what main() reaches, not what the file declares.
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void summarise() {
     hits = 1u;
     misses = 2u;

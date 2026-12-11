@@ -57,8 +57,7 @@ def test_t14_body_survives_through_shader_processor():
     from tlang.compiler.shader_processor import ShaderProcessor
 
     src = (
-        "[shader('compute')]\n"
-        "[numthreads(1, 1, 1)]\n"
+        "[compute(1)]\n"
         f"[{T14_BODY}]\n"
         "void cs_main() {\n"
         "    int x = 0;\n"
@@ -157,20 +156,19 @@ def test_balanced_parens_in_glsl_prose_now_match():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("block,count", [
-    ("export", 1),
-    ("shader('compute')", 1),
-    ("numthreads(64,1,1)", 1),
-    ("program('x', vert='a', frag='b')", 1),
+    ("vertex", 1),
+    ("compute(64)", 1),
+    ("program('x', vertex='a', fragment='b')", 1),
 ])
 def test_existing_forms_still_parse(block, count):
     attrs = AttributeManager.split_attr_block(block)
     assert len(attrs) == count
 
 
-def test_numthreads_with_nested_call_still_parses():
-    attrs = AttributeManager.split_attr_block("numthreads(BLOCK(1), 1, 1)")
+def test_compute_with_nested_call_still_parses():
+    attrs = AttributeManager.split_attr_block("compute(BLOCK(1), 1, 1)")
     assert len(attrs) == 1
-    assert attrs[0].name == 'numthreads'
+    assert attrs[0].name == 'compute'
     assert attrs[0].args == ['BLOCK(1)', '1', '1']
 
 
@@ -188,8 +186,8 @@ def test_multiline_attribute_block_still_parses():
 
 
 def test_program_named_args_with_quotes_still_parse():
-    attrs = AttributeManager.split_attr_block("program('x', vert='a', frag='b')")
+    attrs = AttributeManager.split_attr_block("program('x', vertex='a', fragment='b')")
     assert len(attrs) == 1
     attr = attrs[0]
     assert attr.args == ['x']
-    assert attr.kwargs == {'vert': 'a', 'frag': 'b'}
+    assert attr.kwargs == {'vertex': 'a', 'fragment': 'b'}

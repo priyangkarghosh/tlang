@@ -15,8 +15,7 @@ from tlang.errors import TlangDependencyError
 KERNEL = '''[include(lib.math)]
 layout(std430) buffer Data { uint data[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void run() { data[0] = seven(); }
 '''
 

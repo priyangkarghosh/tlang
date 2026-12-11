@@ -23,8 +23,7 @@ struct Images {
 
 struct Reduction { uint most; uint seen; };
 
-[shader('compute')]
-[numthreads(2, 2, 1)]
+[compute(2, 2)]
 [shared(Reduction reduction)]
 [shared(uint perLane[4], spare)]
 void cs_scale() {
@@ -103,8 +102,7 @@ struct Outputs {
     layout(r32f) writeonly image2D _out8;
 };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_one() { imageStore(_out8, ivec2(0), vec4(5.0)); }
 '''
 

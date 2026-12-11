@@ -20,7 +20,7 @@ MAIN = """\
 [include(lib)]
 layout(std430) buffer Out { float result; };
 
-[shader('compute'), numthreads(1)]
+[compute(1)]
 void cs() { result = quarter(8.0); }
 """
 
@@ -45,8 +45,7 @@ def test_glsls_own_function_is_not_an_includes(gl_ctx, make_shader_dir):
         'lib.tlang': 'float mix(float a) { return a; }\n',
         'demo.tlang': """[include('lib')]
 layout(std430) buffer Out { float o[]; };
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs() { o[0] = mix(1.0, 3.0, 0.5); }
 """,
     })

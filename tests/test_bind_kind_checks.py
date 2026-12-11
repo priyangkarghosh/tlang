@@ -26,7 +26,7 @@ uniform float gain;
 uniform vec2 offset;
 uniform atomic_uint hits;
 
-[shader('compute'), numthreads(1, 1, 1)]
+[compute(1)]
 void cs_all() {
     atomicCounterIncrement(hits);
     result = texelFetch(src, ivec2(0, 0), 0).r * gain + offset.x;
@@ -123,13 +123,13 @@ def test_unused_names_are_ignored_whatever_their_value(kernel, res, gl_ctx):
 
 
 RASTER_SRC = '''\
-[program('draw', vert='vs_main', frag='fs_main')]
+[program('draw', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [glsl( in vec2 vert; )]
 void vs_main() { gl_Position = vec4(vert, 0.0, 1.0); }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     uniform sampler2D tex;
     uniform float scale;
@@ -154,14 +154,14 @@ def test_pipeline_bind_is_type_checked(build_manager, make_shader_dir, res):
 
 def _uniform_kernel(entry: str, decl: str, use: str) -> str:
     return (f"layout(std430) buffer Out_{entry} {{ float r_{entry}; }};\n{decl}\n"
-            f"[shader('compute'), numthreads(1, 1, 1)]\nvoid {entry}() {{ r_{entry} = {use}; }}\n")
+            f"[compute(1)]\nvoid {entry}() {{ r_{entry} = {use}; }}\n")
 
 
 def test_a_name_used_as_two_kinds_is_reported_once(build_manager, make_shader_dir, caplog):
     d = make_shader_dir({
         'a.tlang': _uniform_kernel('cs_a', 'uniform float gain;', 'gain'),
         'b.tlang': "[buffer] float gain[];\nlayout(std430) buffer OutB { float rb; };\n"
-                   "[shader('compute'), numthreads(1, 1, 1)]\nvoid cs_b() { rb = gain[0]; }\n",
+                   "[compute(1)]\nvoid cs_b() { rb = gain[0]; }\n",
     })
     with caplog.at_level(logging.WARNING, logger='tlang'):
         sm = build_manager(d)

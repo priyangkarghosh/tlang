@@ -10,7 +10,7 @@ read back. Copy and adapt rather than starting from scratch.
 ```glsl
 layout(std430) buffer Data { uint data[]; };
 
-[shader('compute'), numthreads(256, 1, 1)]
+[compute(256)]
 void cs_add_one() {
     uint gid = gl_GlobalInvocationID.x;
     data[gid] = data[gid] + 1u;
@@ -48,9 +48,9 @@ struct VertexOut { vec3 color; vec2 uv; };
 [uniforms]
 struct Frame { float time; };
 
-[program('default', vert='vs_main', frag='fs_main')]
+[program('default', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [uses(MeshVertex, dir='in')]
 [uses(VertexOut, dir='out')]
 void vs_main() {
@@ -59,7 +59,7 @@ void vs_main() {
     gl_Position = vec4(position + vec3(0.0, 0.0, sin(time)), 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [uses(VertexOut, dir='in')]
 [glsl(
     out vec4 fragColor;
@@ -94,7 +94,7 @@ float cube(float x) { return x * x * x; }
 
 layout(std430) buffer Out { float results[]; };
 
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void cs_eval() {
     uint gid = gl_GlobalInvocationID.x;
     results[gid] = square(float(gid)) + cube(float(gid));
@@ -113,17 +113,16 @@ struct VOut { vec3 color; };
 [varyings]
 struct GOut { vec3 gcolor; };
 
-[program('default', vert='vs_main', geom='gs_main', frag='fs_main')]
+[program('default', vertex='vs_main', geometry='gs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [uses(VOut, dir='out')]
 void vs_main() {
     color = vec3(1.0, 0.0, 0.0);
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('geometry')]
-[geom(in='triangles', out='triangle_strip', max_verts=3)]
+[geometry(in='triangles', out='triangle_strip', max_verts=3)]
 [uses(VOut, dir='in')]
 [uses(GOut, dir='out')]
 void gs_main() {
@@ -135,7 +134,7 @@ void gs_main() {
     EndPrimitive();
 }
 
-[shader('fragment')]
+[fragment]
 [uses(GOut, dir='in')]
 [glsl(
     out vec4 fragColor;
@@ -156,7 +155,7 @@ struct Lights { vec4 positions[16]; int count; };
 
 layout(std430) buffer Out { vec4 results[]; };
 
-[shader('compute'), numthreads(16, 1, 1)]
+[compute(16)]
 void cs_sum() {
     uint gid = gl_GlobalInvocationID.x;
     vec4 acc = vec4(0.0);
@@ -181,16 +180,16 @@ print(dict(k.bindings))                   # {'Out': 0} -- SSBO pool, unaffected 
 [varyings(locations=false)]
 struct Batch { vec4 items[{{ N }}]; };
 
-[program('default', vert='vs_main', frag='fs_main')]
+[program('default', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [uses(Batch, dir='out')]
 void vs_main() {
     for (int i = 0; i < {{ N }}; i++) items[i] = vec4(float(i));
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [uses(Batch, dir='in')]
 [glsl(
     out vec4 fragColor;

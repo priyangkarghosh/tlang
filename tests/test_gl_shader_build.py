@@ -58,36 +58,31 @@ uint doubled(uint x) {
 layout(std430, binding = 5) buffer Pinned { uint pinned_data[]; };
 layout(std430) buffer AutoAssigned { uint auto_data[]; };
 
-[shader('compute')]
-[numthreads(BLOCK_SIZE, 1, 1)]
+[compute(BLOCK_SIZE)]
 void cs_const() {
     if (gl_LocalInvocationID.x == 0u) {
         a_data[0] = scaled(7u);
     }
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_kernel_b() {
     b_data[0] = helper_add(1u, 2u);
     c_data[0] = 0u;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_kernel_c() {
     d_data[0] = 0u;
     e_data[0] = 0u;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_doubled() {
     f_data[0] = doubled(4u);
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_pins() {
     pinned_data[0] = 1u;
     auto_data[0] = 2u;
@@ -198,14 +193,14 @@ def test_explicit_binding_pin_is_honoured_and_does_not_collide(gl_ctx, main_shad
 GFX_SRC = '''\
 layout(std430) buffer FragData { uint frag_vals[]; };
 
-[program('gfx', vert='vs_m', frag='fs_m')]
+[program('gfx', vertex='vs_m', fragment='fs_m')]
 
-[shader('vertex')]
+[vertex]
 void vs_m() {
     gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     out vec4 fragColor;
 )]
@@ -229,7 +224,7 @@ def test_graphics_program_links_and_binds_ssbo(gl_ctx, make_shader_dir):
 
 
 def test_a_missing_entry_point_is_named_with_those_there_are(build_manager, make_shader_dir):
-    src = "[shader('compute'), numthreads(1)] void a() {}\n[shader('compute'), numthreads(1)] void b() {}\n"
+    src = "[compute] void a() {}\n[compute] void b() {}\n"
     shader = build_manager(make_shader_dir({'m.tlang': src})).get_shader('m')
     assert shader.get_kernel('b').name == 'b'
     with pytest.raises(KeyError, match="module 'm' has no kernel 'c': it has a, b"):

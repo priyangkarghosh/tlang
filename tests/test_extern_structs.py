@@ -94,8 +94,7 @@ def test_gl_struct_member_sizes_an_array_and_reaches_a_kernel(gl_ctx, make_shade
     src = CFG_SRC + '''
 layout(std430) buffer Data { uint data[]; };
 shared uint scratch[optics.dirs];
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs() { scratch[0] = optics.dirs + uint(optics.trace.steps); data[0] = scratch[0] + uint(optics.flip); }
 '''
     d = make_shader_dir({'cfg.tlang': src})

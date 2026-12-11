@@ -39,14 +39,12 @@ SRC = '''\
 layout(std430) buffer Data { uint data[]; };
 layout(std430) buffer Result { uint result[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_double_into_result() {
     result[0] = data[0] * 2u;
 }
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_gpu_writes_data() {
     data[0] = 777u;
 }

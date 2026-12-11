@@ -437,8 +437,7 @@ BUFFER_SHORTHAND_SRC = """\
 [buffer]
 float values[];
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_go() {{
     values[0] = values[0] * 2.0;
 }}
@@ -470,8 +469,7 @@ def test_gl_shorthand_buffer_binds_by_handle_and_dispatches(gl_ctx, make_shader_
 SAME_LINE_BUFFER_SHORTHAND_SRC = """\
 [buffer] float values[];
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_go() {{
     values[0] = values[0] * 2.0;
 }}

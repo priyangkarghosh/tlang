@@ -1,6 +1,6 @@
 ---
 name: tlang
-description: Write, debug, and build .tlang shader files — a GLSL preprocessor for Python/ModernGL that keeps every pipeline stage in one file using [shader(...)] attributes, struct-declared varyings/uniforms/buffers matched across stages by name, cross-file [include], and {{ CONSTANT }} templating. Use this whenever you encounter a .tlang file, the tlang package, ShaderManager/Shader/Kernel/Pipeline/BufferPool, or are asked to write, fix, or compile GLSL compute/vertex/fragment/geometry/tessellation shaders in a project that has tlang as a dependency — including when the user just says "the shader" or "the compute kernel" and the repo contains .tlang files.
+description: Write, debug, and build .tlang shader files — a GLSL preprocessor for Python/ModernGL that keeps every pipeline stage in one file using [vertex], [fragment] and [compute(...)] attributes, struct-declared varyings/uniforms/buffers matched across stages by name, cross-file [include], and {{ CONSTANT }} templating. Use this whenever you encounter a .tlang file, the tlang package, ShaderManager/Shader/Kernel/Pipeline/BufferPool, or are asked to write, fix, or compile GLSL compute/vertex/fragment/geometry/tessellation shaders in a project that has tlang as a dependency — including when the user just says "the shader" or "the compute kernel" and the repo contains .tlang files.
 ---
 
 # tlang
@@ -10,7 +10,8 @@ plus attributes in `[...]`. One file holds every stage of a pipeline; tlang comp
 it into ModernGL `Program`/`ComputeShader` objects at runtime, in-process. **No CLI,
 no file output** — everything happens through `ShaderManager`.
 
-Each `[shader(...)]` function becomes its own GLSL translation unit: tlang emits the
+Each stage function (`[compute(...)]`, `[vertex]`, `[fragment]`, `[geometry(...)]`,
+`[tess_control(...)]`, `[tess_eval(...)]`) becomes its own GLSL translation unit: tlang emits the
 shared module code, then that function renamed to `main`. Other stages' functions are
 excluded, so stages never collide.
 
@@ -45,7 +46,7 @@ pool.persistent_buffer('Particles', size=n * 16)
 sm.buffer_source = pool                    # or any Mapping[str, Buffer]
 
 kernel.bind()                              # binds exactly what this kernel declares
-kernel.dispatch_for(n)                     # work-group count derived from numthreads
+kernel.dispatch_for(n)                     # work-group count derived from [compute(...)]
 ```
 
 `bind(**extra)` overrides or supplements the source for one call; a required block the
@@ -76,9 +77,9 @@ struct VertexOut { vec3 color; vec2 uv; };
 [uniforms]
 struct Frame { float time; };
 
-[program('default', vert='vs_main', frag='fs_main')]   // required to link a raster stage
+[program('default', vertex='vs_main', fragment='fs_main')]   // required to link a raster stage
 
-[shader('vertex')]
+[vertex]
 [uses(MeshVertex, dir='in')]     // vertex attributes in
 [uses(VertexOut,  dir='out')]    // varyings out
 void vs_main() {
@@ -87,7 +88,7 @@ void vs_main() {
     gl_Position = vec4(position + vec3(0.0, 0.0, sin(time)), 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [uses(VertexOut, dir='in')]      // SAME declaration -> matches by construction
 [glsl(                  // escape hatch for anything structs can't express
     out vec4 fragColor;
@@ -102,7 +103,7 @@ A compute kernel needs no `[program(...)]` — it's dispatched directly:
 ```glsl
 layout(std430) buffer Data { uint data[]; };   // binding auto-assigned
 
-[shader('compute'), numthreads(256, 1, 1)]
+[compute(256)]
 void cs_go() {
     uint gid = gl_GlobalInvocationID.x;
     data[gid] = data[gid] + 1u;
@@ -114,7 +115,7 @@ kernel = shader.get_kernel('cs_go')
 kernel.bind(Data=buf, Unused=other)           # bind BY NAME; extras are ignored
 kernel.dispatch_for(n)                        # covers n invocations -- derives group count
                                                # from the LINKED kernel's local_size, not a
-                                               # Python-side redeclaration of [numthreads(...)]
+                                               # Python-side redeclaration of [compute(...)]
 ```
 
 ## Rules that prevent the frequent mistakes
@@ -174,7 +175,7 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   `TlangBindingError`; pass `allow_unbound={'Name'}` to opt out.
 - **Prefer `kernel.dispatch_for(n)` over hand-rolled ceiling division.** It reads the
   linked kernel's actual work-group size off the driver (`kernel.local_size`) and derives
-  the group count itself — `[numthreads(...)]`'s argument can be a GLSL macro name, not a
+  the group count itself — `[compute(...)]`'s argument can be a GLSL macro name, not a
   Python integer, so a Python-side redeclaration of the block size can silently drift
   from the shader's. `dispatch(groups)` (raw group counts) is still there as the explicit
   form.
@@ -190,7 +191,7 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   constant. The shader declares what it needs, so a missing one is a tlang error naming
   it and what to add to `constants=`, and a wrong type is caught before the driver sees
   it. Emits `const int BLOCK_SIZE = 256;`, which GLSL accepts everywhere a `#define`
-  works — including `[numthreads(BLOCK_SIZE, 1, 1)]` and array sizes. A default
+  works — including `[compute(BLOCK_SIZE)]` and array sizes. A default
   (`[extern] int WARP = 32;`) makes it optional. `{{ }}` still works and is still the
   only option when substituting into arbitrary text rather than a value.
 - **`[extern(precompile=[false, true])] bool stabilizing;` compiles one artifact per
@@ -212,7 +213,7 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
 ```glsl
 layout(std430) buffer Depths { float depths[]; };
 
-[shader('compute'), numthreads(64, 1, 1)]
+[compute(64)]
 void solve() {
     uint gid = gl_GlobalInvocationID.x;
     float depth = depths[gid];

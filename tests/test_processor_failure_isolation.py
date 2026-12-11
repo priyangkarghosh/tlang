@@ -18,28 +18,25 @@ pytestmark = pytest.mark.gl
 GOOD_SRC = """\
 layout(std430) buffer GoodBuf { uint good[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_good() { good[0] = 7u; }
 """
 
-# fails in ShaderProcessor: [numthreads] takes x/y/z, not `w=`
+# fails in ShaderProcessor: [compute] takes x/y/z, not `w=`
 BROKEN_ATTR_SRC = """\
-[shader('compute')]
-[numthreads(1, 1, 1, w=2)]
+[compute(1, 1, 1, w=2)]
 void cs_broken() { }
 """
 
 # fails in the driver, like the pre-existing isolation tests
-BROKEN_COMPILE_SRC = "[shader('compute')]\n[numthreads(1, 1, 1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
+BROKEN_COMPILE_SRC = "[compute(1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
 
 DEPENDENT_SRC = """\
 [include(broken_attr)]
 
 layout(std430) buffer DepBuf { uint dep[]; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_dep() { dep[0] = 1u; }
 """
 

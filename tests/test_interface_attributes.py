@@ -150,7 +150,7 @@ def test_blank_lines_and_comments_before_struct_are_skipped():
 def test_uses_records_a_reference_without_emitting_anything_yet():
     src = (
         "[varyings]\nstruct VertexOut { vec3 color; };\n\n"
-        "[shader('vertex')]\n[uses(VertexOut, dir='out')]\n"
+        "[vertex]\n[uses(VertexOut, dir='out')]\n"
         "void vs_main() { color = vec3(0.0); }\n"
     )
     proc = ShaderProcessor('demo', src)
@@ -167,9 +167,9 @@ def test_uses_records_a_reference_without_emitting_anything_yet():
 
 FUNCS_SRC = (
     "[varyings]\nstruct VertexOut {{ vec3 color; }};\n\n"
-    "[shader('vertex')]\n{vert_attrs}\n"
+    "[vertex]\n{vert_attrs}\n"
     "void vs_main() {{ color = vec3(0.0); }}\n\n"
-    "[shader('fragment')]\n{frag_attrs}\n"
+    "[fragment]\n{frag_attrs}\n"
     "void fs_main() {{ }}\n"
 )
 
@@ -193,7 +193,7 @@ def test_v1_unknown_uses_name_raises_with_suggestion_and_line():
 def test_v2_uses_on_a_non_varyings_interface_raises():
     src = (
         "[buffer(std430)]\nstruct Particles { vec4 pos[]; };\n\n"
-        "[shader('vertex')]\n[uses(Particles, dir='out')]\n"
+        "[vertex]\n[uses(Particles, dir='out')]\n"
         "void vs_main() { }\n"
     )
     proc = ShaderProcessor('demo', src)
@@ -208,7 +208,7 @@ def test_v3_two_uses_same_direction_on_one_function_raises():
     src = (
         "[varyings]\nstruct A { vec3 a; };\n"
         "[varyings]\nstruct B { vec3 b; };\n\n"
-        "[shader('vertex')]\n[uses(A, dir='out')]\n[uses(B, dir='out')]\n"
+        "[vertex]\n[uses(A, dir='out')]\n[uses(B, dir='out')]\n"
         "void vs_main() { }\n"
     )
     proc = ShaderProcessor('demo', src)
@@ -222,7 +222,7 @@ def test_v3_two_uses_same_direction_on_one_function_raises():
 def test_v5_unmeasurable_location_span_raises():
     src = (
         "[varyings]\nstruct VertexOut { vec4 pos[]; };\n\n"
-        "[shader('vertex')]\n[uses(VertexOut, dir='out')]\n"
+        "[vertex]\n[uses(VertexOut, dir='out')]\n"
         "void vs_main() { }\n"
     )
     proc = ShaderProcessor('demo', src)
@@ -234,7 +234,7 @@ def test_v5_unmeasurable_location_span_raises():
 def test_v5_locations_false_bypasses_measurement():
     src = (
         "[varyings(locations=false)]\nstruct VertexOut { vec4 pos[]; };\n\n"
-        "[shader('vertex')]\n[uses(VertexOut, dir='out')]\n"
+        "[vertex]\n[uses(VertexOut, dir='out')]\n"
         "void vs_main() { }\n"
     )
     proc = ShaderProcessor('demo', src)
@@ -247,7 +247,7 @@ def test_v5_locations_false_bypasses_measurement():
 def test_v6_uses_on_compute_stage_raises():
     src = (
         "[varyings]\nstruct VertexOut { vec3 color; };\n\n"
-        "[shader('compute')]\n[numthreads(1,1,1)]\n[uses(VertexOut, dir='in')]\n"
+        "[compute(1)]\n[uses(VertexOut, dir='in')]\n"
         "void cs_main() { }\n"
     )
     proc = ShaderProcessor('demo', src)
@@ -263,11 +263,11 @@ def test_v4_headline_diagnostic_names_both_sides_and_both_lines():
     driver's unlocated 'GLSL Linker failed'."""
     src = (
         "[varyings]\nstruct VertexOut { vec3 color; };\n\n"        # line 2
-        "[shader('vertex')]\n[uses(VertexOut, dir='out')]\n"        # line 5
+        "[vertex]\n[uses(VertexOut, dir='out')]\n"        # line 5
         "void vs_main() { color = vec3(0.0); }\n\n"
-        "[shader('fragment')]\n[uses('VertexOu', dir='in')]\n"      # line 9
+        "[fragment]\n[uses('VertexOu', dir='in')]\n"      # line 9
         "void fs_main() { }\n\n"
-        "[program('default', vert='vs_main', frag='fs_main')]\n"
+        "[program('default', vertex='vs_main', fragment='fs_main')]\n"
     )
     proc = ShaderProcessor('demo', src)
     with pytest.raises(TlangAttributeError) as exc_info:
@@ -286,9 +286,9 @@ def test_a_stage_declaring_no_interface_is_not_an_error():
     """The raw-GLSL escape hatch: a function that never [uses(...)]
     anything must not be flagged by V4 even inside a [program(...)]."""
     src = (
-        "[shader('vertex')]\nvoid vs_main() { }\n\n"
-        "[shader('fragment')]\nvoid fs_main() { }\n\n"
-        "[program('default', vert='vs_main', frag='fs_main')]\n"
+        "[vertex]\nvoid vs_main() { }\n\n"
+        "[fragment]\nvoid fs_main() { }\n\n"
+        "[program('default', vertex='vs_main', fragment='fs_main')]\n"
     )
     proc = ShaderProcessor('demo', src)
     proc.resolve_interfaces(proc.interfaces)  # must not raise
@@ -314,7 +314,7 @@ def test_cross_module_same_name_different_signature_raises(make_shader_dir):
         'b.tlang': "[varyings]\nstruct VertexOut { vec4 color; };\n",
         'demo.tlang': (
             "[include(a)]\n[include(b)]\n\n"
-            "[shader('vertex')]\n[uses(VertexOut, dir='out')]\n"
+            "[vertex]\n[uses(VertexOut, dir='out')]\n"
             "void vs_main() { }\n"
         ),
     })
@@ -332,7 +332,7 @@ def test_cross_module_identical_signature_is_not_a_conflict(make_shader_dir):
         'b.tlang': "[varyings]\nstruct VertexOut { vec3 color; };\n",
         'demo.tlang': (
             "[include(a)]\n[include(b)]\n\n"
-            "[shader('vertex')]\n[uses(VertexOut, dir='out')]\n"
+            "[vertex]\n[uses(VertexOut, dir='out')]\n"
             "void vs_main() { }\n"
         ),
     })

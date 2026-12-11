@@ -27,9 +27,9 @@ pytestmark = pytest.mark.gl
 XWIRE_SRC = '''\
 layout(std430, binding = 0) buffer PipelineColor { vec4 color; };
 
-[program('draw', vert='vs_main', frag='fs_main')]
+[program('draw', vertex='vs_main', fragment='fs_main')]
 
-[shader('vertex')]
+[vertex]
 [glsl(
     in vec2 vert;
 )]
@@ -37,7 +37,7 @@ void vs_main() {
     gl_Position = vec4(vert, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     out vec4 fragColor;
 )]
@@ -47,17 +47,16 @@ void fs_main() {
 
 layout(std430, binding = 0) buffer KernelJunk { vec4 junk; };
 
-[shader('compute')]
-[numthreads(1, 1, 1)]
+[compute(1)]
 void cs_clobber() {
     junk = vec4(10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0, 40.0 / 255.0);
 }
 '''
 
 FLAT_SRC = '''\
-[program('flat', vert='vs_flat', frag='fs_flat')]
+[program('flat', vertex='vs_flat', fragment='fs_flat')]
 
-[shader('vertex')]
+[vertex]
 [glsl(
     in vec2 vert;
 )]
@@ -65,7 +64,7 @@ void vs_flat() {
     gl_Position = vec4(vert, 0.0, 1.0);
 }
 
-[shader('fragment')]
+[fragment]
 [glsl(
     out vec4 fragColor;
 )]

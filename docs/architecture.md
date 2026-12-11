@@ -88,32 +88,33 @@ An attribute is one `AttrSpec` row:
 
 ```python
 AttrSpec(
-    name='geom', stage=ShaderStage.GEOM, deferred=True,
+    name='geometry', stage=ShaderStage.GEOM, deferred=True,
     params=(Param('in', str, choices=(...), default='triangles'), ...),
-    summary='Geometry-stage settings.',
-    example="[geom(in='points', out='triangle_strip', max_verts=6)]",
+    summary='Makes the next function a geometry stage.',
+    example="[geometry(in='points', out='triangle_strip', max_verts=6)]",
 )
 ```
+
+A row with a `stage` gives its function that stage, and its arguments become the stage's layout.
 
 Everything else derives from the table:
 
 - **Dispatch** — `AttributeManager` finds the row, coerces the arguments against `params` and
   calls the row's handler.
-- **Validation** — `Param.type` coercion means `[frag(early_tests=false)]` yields a real
+- **Validation** — `Param.type` coercion means `[fragment(early_tests=false)]` yields a real
   `False`, not the truthy string `'false'`. `Param.choices` rejects invalid values with
   the legal set listed.
-- **Diagnostics** — unknown names get a `difflib` did-you-mean; wrong-stage use names the
-  stage that *is* valid.
+- **Diagnostics** — unknown names get a `difflib` did-you-mean.
 - **Documentation** — `scripts/gen_attribute_docs.py` renders the table to Markdown, so
   the reference cannot drift from the implementation.
 
-Some attributes resolve immediately; stage-dependent ones are deferred onto
+Some attributes resolve immediately; those of a function are deferred onto
 `FunctionDef.attrs` and resolved by `ShaderProcessor` once the owning function's stage is
 known.
 
 `StageConfig` collects a function's layout qualifiers and raw declarations separately,
-merging qualifiers by direction so conflicts (two `numthreads`, or a `[glsl]`
-line contradicting a stage default) are detected rather than emitted twice. It is
+merging qualifiers by direction so conflicts (a `[glsl]` line
+contradicting the stage's arguments) are detected rather than emitted twice. It is
 flattened to the `list[str]` that `func.config` exposes.
 
 ## Dependencies and templating
