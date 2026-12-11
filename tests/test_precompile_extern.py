@@ -43,7 +43,7 @@ def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
 
 
 def _text(proc: ShaderProcessor) -> str:
-    return ''.join(line.data for line in proc.module.values())
+    return ''.join(line.data for line in proc.src_map.values())
 
 
 # ---------------------------------------------------------------------------

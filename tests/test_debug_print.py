@@ -781,7 +781,7 @@ def test_mixed_type_calls_produce_correct_values_at_every_arity(gl_ctx, make_sha
 
 
 _PRINTING_TREE = {
-    'lib.tlang': '[export]\nfloat shown(float x) {\n    printf("x %f\\n", x);\n    return x;\n}\n',
+    'lib.tlang': 'float shown(float x) {\n    printf("x %f\\n", x);\n    return x;\n}\n',
     'use.tlang': (
         "[include(lib)]\n"
         "[shader('compute'), numthreads(1)]\nvoid prints() {\n    float x = shown(2.0);\n    printf(\"done\\n\");\n}\n"

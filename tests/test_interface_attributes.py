@@ -26,7 +26,7 @@ def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
 def test_buffer_desugars_to_ssbo_block_in_module_text():
     src = "[buffer(std430)]\nstruct Particles { vec4 pos[]; };\n"
     proc = _processor('demo', src)
-    text = ''.join(line.data for line in proc.module.values())
+    text = ''.join(line.data for line in proc.src_map.values())
     assert 'buffer Particles' in text
     assert 'vec4 pos[];' in text
     assert '[buffer' not in text
@@ -35,7 +35,7 @@ def test_buffer_desugars_to_ssbo_block_in_module_text():
 def test_uniforms_desugars_to_loose_uniform():
     src = "[uniforms]\nstruct Frame { mat4 view; float time; };\n"
     proc = _processor('demo', src)
-    text = ''.join(line.data for line in proc.module.values())
+    text = ''.join(line.data for line in proc.src_map.values())
     assert 'uniform mat4 view;' in text
     assert 'uniform float time;' in text
     assert 'buffer' not in text
@@ -44,7 +44,7 @@ def test_uniforms_desugars_to_loose_uniform():
 def test_uniforms_std140_desugars_to_ubo_block():
     src = "[uniforms(std140)]\nstruct Frame { mat4 view; };\n"
     proc = _processor('demo', src)
-    text = ''.join(line.data for line in proc.module.values())
+    text = ''.join(line.data for line in proc.src_map.values())
     assert 'layout(std140) uniform Frame {' in text
     assert 'mat4 view;' in text
 
@@ -52,7 +52,7 @@ def test_uniforms_std140_desugars_to_ubo_block():
 def test_varyings_emits_no_module_text():
     src = "[varyings]\nstruct VertexOut { vec3 color; };\n\nuniform float k;\n"
     proc = _processor('demo', src)
-    text = ''.join(line.data for line in proc.module.values())
+    text = ''.join(line.data for line in proc.src_map.values())
     assert 'color' not in text
     assert 'VertexOut' not in text
     assert 'uniform float k;' in text

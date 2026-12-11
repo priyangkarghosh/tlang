@@ -28,9 +28,6 @@ void cs_healthy_2() {
 }
 """
 
-# `broken_ident` is a plain (non-call) undefined identifier, not a `name(...)` call --
-# it must fall straight through tlang's T15 "missing [export]" diagnostic and reach the
-# driver as a genuine GLSL compile error.
 FAILING_SRC = """\
 [shader('compute')]
 [numthreads(1, 1, 1)]

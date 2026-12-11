@@ -3,9 +3,8 @@
 # @description   GL-free regression tests for
 #                dead_code.remove_dead_functions -- dead-function
 #                elimination (DFE), which must run before the block DCE
-#                (test_dead_code_elimination.py) so an [export()]ed helper
-#                a given entry point never calls doesn't keep that helper's
-#                SSBO/UBO blocks alive. Same KEPT/REMOVED shape as that
+#                (test_dead_code_elimination.py) so a helper that an
+#                entry point never calls doesn't keep its blocks alive. Same KEPT/REMOVED shape as that
 #                file's tests.
 # -------------------------------------------------------------
 

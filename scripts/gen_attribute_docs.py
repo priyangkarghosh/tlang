@@ -50,16 +50,13 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 - `[shader(...)]` and `[program(...)]` are the two that decide what gets built:
   a function without `[shader(...)]` is a plain helper, and a raster stage that
   no `[program(...)]` names is compiled and then discarded.
-- `[include(m)]` and `[export]` work as a pair — `[include]` in the consumer,
-  `[export]` on each helper function in the provider. Global-scope declarations
-  (buffers, constants, `#define`) cross module boundaries with `[include]` alone.
+- A function with no attribute is a helper. Entry points get the ones they reach, of their own file and of
+  those that it `[include]`s.
 - `[glsl(...)]` takes raw GLSL. Its text is never
   split into attribute arguments, so `layout(rgba16f, binding=0) uniform image2D x;`
   and commas reach the driver as written. Its `layout(...) in;`/`out;` lines
   conflict-check against the stage's generated layout, so you cannot silently
   emit two contradictory qualifiers.
-- An entry point gets the private functions it calls, and those that these call. One inside an
-  `#if` needs `[export]`.
 """,
 }
 

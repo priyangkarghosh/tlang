@@ -480,8 +480,7 @@ set — naming both modules, both lines, and the first differing member:
 a: 'VertexOut' is declared differently in two modules: b:3 has 'vec4 color' but a:4 has 'vec3 color'
 ```
 
-Fix by renaming one or making them identical — never by `[export]`ing around it (that
-attribute has nothing to do with interface conflicts). `strict=False` downgrades both
+Fix by renaming one or making them identical. `strict=False` downgrades both
 to logged warnings, same as every other tlang diagnostic.
 
 **tlang has no type system.** "Matching" compares declared text (member order,
@@ -521,8 +520,8 @@ per-stage `GL_MAX_*_UNIFORM_BLOCKS` vs. `GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS` 
 per-stage `GL_MAX_*_SHADER_STORAGE_BLOCKS`). tlang allocates and strips dead blocks
 in each pool independently, per compiled artifact (one compute kernel, or one
 `[program(...)]`'s stages together). "Dead" means unreachable from that entry point's
-`main()`: functions the entry point cannot reach are removed first, so a block reaching
-the file only through an `[export()]`ed helper nobody calls does not survive. See
+`main()`: an entry point gets only the functions it reaches, so a block that only another
+function names does not survive. See
 `references/runtime.md` for `kernel.bind(...)`, the per-kernel binding model, and the
 exact stripping/limit-exceeded errors.
 

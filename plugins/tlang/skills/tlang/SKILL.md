@@ -1,6 +1,6 @@
 ---
 name: tlang
-description: Write, debug, and build .tlang shader files — a GLSL preprocessor for Python/ModernGL that keeps every pipeline stage in one file using [shader(...)] attributes, struct-declared varyings/uniforms/buffers matched across stages by name, cross-file [include]/[export], and {{ CONSTANT }} templating. Use this whenever you encounter a .tlang file, the tlang package, ShaderManager/Shader/Kernel/Pipeline/BufferPool, or are asked to write, fix, or compile GLSL compute/vertex/fragment/geometry/tessellation shaders in a project that has tlang as a dependency — including when the user just says "the shader" or "the compute kernel" and the repo contains .tlang files.
+description: Write, debug, and build .tlang shader files — a GLSL preprocessor for Python/ModernGL that keeps every pipeline stage in one file using [shader(...)] attributes, struct-declared varyings/uniforms/buffers matched across stages by name, cross-file [include], and {{ CONSTANT }} templating. Use this whenever you encounter a .tlang file, the tlang package, ShaderManager/Shader/Kernel/Pipeline/BufferPool, or are asked to write, fix, or compile GLSL compute/vertex/fragment/geometry/tessellation shaders in a project that has tlang as a dependency — including when the user just says "the shader" or "the compute kernel" and the repo contains .tlang files.
 ---
 
 # tlang
@@ -149,10 +149,9 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
 - **Raw GLSL declarations (`layout(std430) buffer X {...};`, plain `in`/`out`) still
   work exactly as before.** The struct form is an alternative, never required — mix
   freely, migrate one stage at a time or never.
-- **Blocks are stripped per artifact, by reachability from `main()`.** Functions the
-  entry point can't reach are removed first, then blocks nothing surviving references.
-  So `kernel.bindings` is "what this kernel's code actually touches" — an `[export()]`ed
-  helper's buffers don't leak into kernels that never call it.
+- **Blocks are stripped per artifact, by reachability from `main()`.** An entry point
+  gets only the functions it reaches, then blocks that none of them names are removed.
+  So `kernel.bindings` is "what this kernel's code actually touches".
 - **Prefer `kernel.bind(**resources)` over the per-kind methods.** Pass the whole superset
   you own — buffers, textures, images, atomic counters and uniform values in one dict; the
   kernel (or pipeline) takes what its artifact uses and ignores the rest (another kernel's
@@ -179,14 +178,14 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   Python integer, so a Python-side redeclaration of the block size can silently drift
   from the shader's. `dispatch(groups)` (raw group counts) is still there as the explicit
   form.
-- **A helper needs `[export()]` only if other files, exported functions or module-scope code call
-  it.** Entry points get the private functions they call by themselves.
+- **A helper function needs no attribute.** Its file and every file that `[include]`s it can call it, and an
+  entry point gets only those it reaches.
 - **`[glsl(...)]` text is raw GLSL**, never parsed as attribute arguments, so
   `layout(rgba16f, binding=0) uniform writeonly image2D img;` is fine inside it, and the
   explicit binding is honoured.
 - **Two `[include]`d modules declaring the same top-level symbol is a tlang error**
   naming both modules and lines, not a driver redefinition at a generated line number.
-  Real GLSL overloads (same name, different parameter types) are fine and don't fire it.
+  Two functions clash only if one entry point calls both.
 - **Prefer `[extern] int BLOCK_SIZE;` over `#define X {{ X }}`** for a host-supplied
   constant. The shader declares what it needs, so a missing one is a tlang error naming
   it and what to add to `constants=`, and a wrong type is caught before the driver sees
@@ -249,7 +248,7 @@ sm.stdout.dropped                 # records lost to a full ring — always check
 | Declaring varyings/uniforms/buffers as structs, locations, `[uses]`, `[glsl]`, reflection | `references/resources.md` |
 | `ShaderManager`, `Shader`, `Kernel`, `Pipeline`, `Graph`, `BufferPool`, dispatch, binding by name | `references/runtime.md` |
 | An exact error message and what to do about it | `references/errors.md` |
-| Full working shaders to copy: compute kernel, vert+frag with structured varyings, cross-module include/export, geometry stage | `references/patterns.md` |
+| Full working shaders to copy: compute kernel, vert+frag with structured varyings, cross-module include, geometry stage | `references/patterns.md` |
 
 Requires Python 3.13+ and `moderngl>=5.12`. A GL context must exist before any tlang call. There is no
 CLI — verify a change by building it: `sm = ShaderManager(...)`; a successful

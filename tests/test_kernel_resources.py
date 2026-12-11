@@ -62,7 +62,7 @@ def test_gl_image_uniforms_and_shared_memory(gl_ctx, make_shader_dir):
 def test_image_layout_and_memory_qualifiers_emit_as_loose_uniforms(make_shader_dir):
     from tlang.compiler.shader_processor import ShaderProcessor
 
-    text = ''.join(l.data for l in ShaderProcessor('d', IMAGE_SRC).module.values())
+    text = ''.join(l.data for l in ShaderProcessor('d', IMAGE_SRC).src_map.values())
     assert 'layout(r32f) writeonly uniform image2D _outValues;' in text
     assert 'layout(r32f) readonly uniform image2D _inValues;' in text
     assert 'uniform int _scale;' in text

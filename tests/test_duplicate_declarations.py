@@ -2,10 +2,8 @@
 # @file          test_duplicate_declarations.py
 # @description   GL-free tests for ShaderManager's cross-include
 #                duplicate-declaration check: same-named top-level
-#                functions/consts/raw buffer-uniform blocks colliding
-#                across a module's merged include closure. Covers the
-#                overload false-positive class this must not fire on
-#                (utils.tlang's three `hash` overloads), the diamond
+#                consts/raw buffer-uniform blocks colliding
+#                across a module's merged include closure. Covers the diamond
 #                include graph, and comment-lookalike immunity.
 # -------------------------------------------------------------
 
@@ -20,23 +18,6 @@ from tlang.compiler.shader_manager import ShaderManager
 def _build(make_shader_dir, files: dict, strict: bool = True):
     d = make_shader_dir(files)
     return ShaderManager(ctx=None, version='430 core', dir=str(d), strict=strict)
-
-
-# ---------------------------------------------------------------------------
-# functions: same name + same parameter types is a real redefinition
-# ---------------------------------------------------------------------------
-
-def test_duplicate_function_same_signature_raises_naming_both_modules_and_lines(make_shader_dir):
-    files = {
-        'a.tlang': "[export()]\nfloat scale(float x) {\n    return x * 2.0;\n}\n",
-        'b.tlang': "[export()]\nfloat scale(float x) {\n    return x * 3.0;\n}\n",
-        'demo.tlang': "[include(a)]\n[include(b)]\n",
-    }
-    with pytest.raises(TlangAttributeError) as exc_info:
-        _build(make_shader_dir, files)
-    msg = str(exc_info.value)
-    assert 'scale' in msg
-    assert 'a:2' in msg and 'b:2' in msg
 
 
 def test_duplicate_const_raises_naming_both_modules_and_lines(make_shader_dir):
@@ -85,45 +66,15 @@ def test_a_duplicate_after_a_function_raises(make_shader_dir, declared):
         _build(make_shader_dir, files)
 
 
-@pytest.mark.parametrize('declared', ['const float X = {};\n', '[export]\nfloat f() {{ return {}; }}\n'])
+@pytest.mark.parametrize('declared', ['const float X = {};\n', 'float f() {{ return {}; }}\n'])
 def test_the_branches_of_an_if_are_not_duplicates(make_shader_dir, declared):
     source = f'#ifdef FAST\n{declared.format(1.0)}#else\n{declared.format(2.0)}#endif\n'
     _build(make_shader_dir, {'a.tlang': source})  # must not raise
 
 
 def test_a_function_s_own_constants_are_not_duplicates(make_shader_dir):
-    body = '[export]\nvoid {}(const int n) {{\n    const int X = 1;\n}}\n'
+    body = 'void {}(const int n) {{\n    const int X = 1;\n}}\n'
     _build(make_shader_dir, {'a.tlang': body.format('f') + body.format('g')})  # must not raise
-
-
-# ---------------------------------------------------------------------------
-# the trap: GLSL overloading is legal and must never be flagged
-# ---------------------------------------------------------------------------
-
-def test_same_name_different_parameter_types_is_not_a_duplicate(make_shader_dir):
-    """Models utils.tlang's three `hash` overloads (hash(uint64_t), hash(uvec2),
-    hash(uint)) -- exactly the false-positive class already hit twice before
-    (kernel.bindings, the texture pool)."""
-    files = {
-        'utils.tlang': (
-            "[export()]\nuint hash(uint64_t v) {\n    return uint(v);\n}\n\n"
-            "[export()]\nuint hash(uvec2 v) {\n    return v.x ^ v.y;\n}\n\n"
-            "[export()]\nuint hash(uint v) {\n    return v;\n}\n"
-        ),
-        'demo.tlang': "[include(utils)]\n",
-    }
-    _build(make_shader_dir, files)  # must not raise
-
-
-def test_non_exported_same_signature_function_is_not_flagged(make_shader_dir):
-    """A plain helper that never leaves its own file (no [export()]) can't collide
-    with anything in a dependent's merged text -- only exported helpers can."""
-    files = {
-        'a.tlang': "float scale(float x) {\n    return x * 2.0;\n}\n",
-        'b.tlang': "float scale(float x) {\n    return x * 3.0;\n}\n",
-        'demo.tlang': "[include(a)]\n[include(b)]\n",
-    }
-    _build(make_shader_dir, files)  # must not raise
 
 
 # ---------------------------------------------------------------------------
@@ -159,8 +110,8 @@ def test_lookalike_declaration_inside_a_comment_does_not_trigger(make_shader_dir
 
 def test_strict_false_warns_and_still_builds(make_shader_dir, caplog):
     files = {
-        'a.tlang': "[export()]\nfloat scale(float x) {\n    return x * 2.0;\n}\n",
-        'b.tlang': "[export()]\nfloat scale(float x) {\n    return x * 3.0;\n}\n",
+        'a.tlang': "const float SCALE = 2.0;\n",
+        'b.tlang': "const float SCALE = 3.0;\n",
         'demo.tlang': "[include(a)]\n[include(b)]\n",
     }
     with caplog.at_level(logging.WARNING):
@@ -168,4 +119,4 @@ def test_strict_false_warns_and_still_builds(make_shader_dir, caplog):
 
     assert sm.get_shader('demo') is not None
     assert sm.get_shader('a') is not None
-    assert any('scale' in rec.message for rec in caplog.records)
+    assert any('SCALE' in rec.message for rec in caplog.records)

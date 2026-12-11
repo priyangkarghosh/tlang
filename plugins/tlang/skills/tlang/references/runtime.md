@@ -300,20 +300,15 @@ An explicit `barrier_bits=` always wins, and `barrier=False` skips the barrier e
 
 ## Blocks are stripped per artifact, by reachability from `main()`
 
-Each entry point gets its own translation unit, and tlang removes from it, in order:
-every top-level function not reachable from `main()`, then every buffer/uniform block
-none of the surviving code references. So `kernel.bindings` means **"blocks the code
+Each entry point gets its own translation unit, with only the functions reachable from its
+`main()`, and tlang removes from it every buffer/uniform block that none of that code references. So `kernel.bindings` means **"blocks the code
 reachable from this kernel's `main()` touches"** — not "blocks declared anywhere in
 the file or its `[include]`s".
-
-That distinction matters: an `[export()]`ed helper is emitted into every entry point
-of the including file, so before reachability analysis a one-line kernel could declare
-a dozen blocks it never touches. It no longer does.
 
 Stripping exists because the per-stage block limit is far lower than the binding-index
 ceiling — `GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS` is often 96 while
 `GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS` is often only 16, and exceeding the latter is a
-hard link failure. Both passes are textual, not a real GLSL parse, and are deliberately
+hard link failure. It is textual, not a real GLSL parse, and are deliberately
 biased toward keeping when uncertain.
 
 **You no longer need to match a bind list to the stripped set by hand.** `kernel.bind()`

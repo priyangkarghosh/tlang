@@ -11,10 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - tlang needs Python 3.13.
 - `bitarray` is no longer a dependency.
 - A cold build compiles every shader at once, on the driver's threads.
-- Entry points get the private functions they call. One named like a GLSL function gives a warning.
+- Including a module makes its functions callable, with no `[export]`. An entry point gets only the functions
+  it reaches, in whatever order they are written, so a tree builds sooner. A call takes the function of its own
+  module first, and two that one entry point reaches with the same name and parameters are an error. One
+  named like a GLSL function gives a warning.
 
 ### Removed
-- `[link(...)]`.
+- `[link(...)]` and `[export]`.
 - `[extend!(...)]` and `[require(...)]`: write `[extend(...)]`.
 - `[triangles]`, `[quads]`, `[max_verts(n)]`, `[cw]`, `[early_fragment_tests]` and the other attributes that
   were one setting of `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` or `[frag(...)]`.
@@ -65,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   array of blocks says what to do.
 - A stage of a program that fails to compile raises `TlangCompileError` with its entry point and source. It
   raised `TlangLinkError`, which named only the program.
-- With `strict=False`, an entry point with a wrong `printf`, a missing `[export]` or no `[numthreads]` no
+- With `strict=False`, an entry point with a wrong `printf` or no `[numthreads]` no
   longer takes its module's other kernels with it.
 - Calling one of GLSL's functions no longer fails when an included module has a private function of that name.
 - A compile error in `[glsl(...)]`, or with warnings before it, points at its own line. A compute
@@ -81,7 +84,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Compile errors below a block declared over several lines have the right line.
 - A `const` or a block declared twice is reported wherever it is in its file, where one after the first
   function reached the driver. The alternatives of an `#if` are no longer duplicates of each other.
-- `printf` works in an `[export]`ed helper, which failed to build.
+- `printf` works in a helper of an included module, which failed to build.
 - Attributes work on the line their function starts on, above a function that returns an array, and with a
   comment between them; each was silently dropped. A missing `]`, an attribute with no function after it, an
   argument too many and an unknown shader stage are errors at their line.

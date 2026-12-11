@@ -14,11 +14,11 @@ from typing import Any, Mapping
 from moderngl import Context
 
 from tlang.compiler.binding_registry import rank_buffers
+from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.compiler.plan import BuildOptions, Planner, ShaderPlan, VariantKey, describe_module
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.errors import SourceLocation, TlangAttributeError, TlangDependencyError, TlangError
-from tlang.frontend.function_manager import param_type_signature
 from tlang.frontend.interface_registry import InterfaceTable, extern_literal
 from tlang.shader_source_line import source_text
 
@@ -136,23 +136,16 @@ class TreePlanner:
 
     def _duplicates(self, name: str) -> list[str]:
         problems: list[str] = []
-        first: dict[tuple, SourceLocation] = {}
+        first: dict[tuple[bool, str], SourceLocation] = {}
 
-        def declare(kind: str, key: tuple, shown: str, at: SourceLocation) -> None:
-            if (other := first.setdefault(key, at)) is at: return
+        def declare(kind: str, shown: str, at: SourceLocation) -> None:
+            if (other := first.setdefault((kind == 'const', shown), at)) is at: return
             a, b = sorted((other, at), key=lambda l: (l.module or '', l.line or 0))
             problems.append(f"{kind} '{shown}' is declared twice across the include closure (first at {a}, again at {b})")
 
         for dep in self._includes.resolve_dependencies(name):
-            funcs = self._modules[dep].funcs
-            for fn in funcs.items:
-                if fn.stage is not None or not fn.exported or fn.conditional: continue
-                if (types := param_type_signature(fn.params)) is None: continue  # unreadable
-                declare('function', (fn.name, types), f"{fn.name}({', '.join(types)})", SourceLocation(dep, fn.line_start))
-            for decl in funcs.decls:
-                constant = decl.kind == 'const'
-                declare('const' if constant else f'{decl.kind} block', (constant, decl.name), decl.name,
-                        SourceLocation(dep, decl.line))
+            for decl in self._modules[dep].funcs.decls:
+                declare('const' if decl.kind == 'const' else f'{decl.kind} block', decl.name, SourceLocation(dep, decl.line))
         return list(dict.fromkeys(problems))
 
     def _fill_in_constants(self) -> dict[str, str]:
@@ -181,23 +174,23 @@ class TreePlanner:
     def _plan_all(self, texts: dict[str, str]) -> dict[str, ShaderPlan]:
         # ranked over the whole tree, so that a block has the same binding in every kernel
         rank = rank_buffers(texts.values())
+        calls = CallGraph(
+            {name: process.funcs.items for name, process in self._modules.items()},
+            {name: self._includes.text(name) for name in self._modules}, self._includes.resolve_dependencies,
+        )
 
         plans: dict[str, ShaderPlan] = {}
         for name, text in texts.items():
-            try: plans[name] = self._plan_module(self._modules[name], text, rank)
+            try: plans[name] = self._plan_module(self._modules[name], text, rank, calls)
             except Exception as e: self._fail(name, e, 'building')
         return plans
 
-    def _plan_module(self, process: ShaderProcessor, text: str, rank: dict[str, int]) -> ShaderPlan:
+    def _plan_module(self, process: ShaderProcessor, text: str, rank: dict[str, int], calls: CallGraph) -> ShaderPlan:
         *included, name = self._includes.resolve_dependencies(process.name)
-        private: dict[str, str] = {}
-        for dep in included:
-            process.ext.update(self._modules[dep].ext)
-            for fn in self._modules[dep].funcs.items:
-                if fn.stage is None: private.setdefault(fn.name, dep)
+        for dep in included: process.ext.update(self._modules[dep].ext)
 
         def plan(text: str, externs: Mapping) -> ShaderPlan:
-            return Planner(self._ctx, self._options, process, text, rank, private).plan(externs)
+            return Planner(self._ctx, self._options, process, text, rank, calls).plan(externs)
 
         axes = [e for e in process.externs.values() if e.precompile]
         if not axes: return plan(text, process.externs)
@@ -205,7 +198,7 @@ class TreePlanner:
         # only its variants can be built, as each kernel needs every value
         variants: dict[VariantKey, ShaderPlan] = {}
         for values in itertools.product(*(e.precompile for e in axes)):
-            lines, externs = dict(process.module), process.externs
+            lines, externs = dict(process.src_map), process.externs
             for extern, value in zip(axes, values):
                 literal = extern_literal(extern.type_name, value)
                 externs[extern.name] = replace(extern, value=value, literal=literal, resolved=True)

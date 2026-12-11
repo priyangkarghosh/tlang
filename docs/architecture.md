@@ -34,17 +34,17 @@ the end of this document). The public API is re-exported from `tlang/__init__.py
      │      ├─ AttributeManager    parse [attrs], dispatch through the registry
      │      ├─ InterfaceRegistry   parse [varyings]/[uniforms]/[buffer] structs,
      │      │                      desugar them to GLSL, record the declarations
-     │      └─ (module text)       everything not owned by a stage function,
-     │                             plus [export]ed helper bodies
+     │      └─ (module text)       everything but the functions
      │
      ├─ DependencyManager      resolve [include] graph, render {{ constants }}
      │
      ├─ resolve_interfaces     per module: merge own + dependency interfaces,
      │                         resolve [uses(...)], emit per-stage GLSL, validate
      │
-     ├─ BindingRegistry        project-wide block popularity → preference ranks
+     ├─ rank_buffers           project-wide block popularity → preference ranks
      │
-     ├─ Planner                per entry point: assemble → DCE → allocate bindings,
+     ├─ Planner                per entry point: the modules' text, then the functions it
+     │                         reaches (CallGraph) → DCE → allocate bindings,
      │                         for one ShaderPlan per module
      │
      ├─ compiled_ahead         all of them at once, on the driver's threads
@@ -142,7 +142,7 @@ planned fix.
 Each declaration does two things: it **desugars to ordinary GLSL** written back into the
 same `src_map` slots it occupied, and it **records an `InterfaceDecl`** that drives
 validation and reflection. Because the desugared text is what a raw declaration would
-have produced, DCE, `BindingRegistry` and `#line` accounting needed no changes.
+have produced, DCE, binding and `#line` accounting needed no changes.
 
 The line-slot discipline keeps `#line` exact: all generated text goes into the first
 consumed slot and the remaining slots become `'
@@ -176,20 +176,20 @@ Allocation happens **per compiled artifact**, after dead-code elimination:
 1. `TreePlanner` scans all rendered modules once for block *popularity* and reduces it
    to a `preference_rank` map. This is advisory, not authoritative.
 2. `Planner` assembles an entry point's source, and removes what it doesn't use.
-3. `BindingRegistry.allocate_artifact` reserves explicit `layout(binding = N)` pins
+3. `allocate` reserves explicit `layout(binding = N)` pins
    first, then gives each remaining live SSBO block a context-wide index from its
    preference rank, so one name sits on one index in every artifact. Ranks past the
    binding-index ceiling share the top indices counting down; a name whose index is
    already taken in the artifact takes the lowest free one. Uniform blocks take the lowest
    free index in preference-rank order.
-4. After linking, `verify_link` reflects the program's storage blocks and asserts the
+4. After linking, `finish_link` reflects the program's storage blocks and asserts the
    map matches what tlang intended.
 
 A compute kernel is one artifact. A `[program(...)]` is one artifact spanning its stages,
 so a block shared between vertex and fragment gets one binding in both.
 
 SSBO blocks and uniform blocks (`[uniforms(std140)]`) are separate GL namespaces, so each
-allocates from its own pool through the same code path, and `verify_link` reflects both.
+allocates from its own pool through the same code path, and `finish_link` reflects both.
 `Kernel.bindings` stays SSBO-only; `Kernel.uniform_blocks` is the uniform counterpart.
 
 Two limits are checked, and they are different: the binding *index* ceiling

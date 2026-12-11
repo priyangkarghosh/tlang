@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_link_order.py
-# @description   An entry point is given the private functions it calls, each after those that it
+# @description   An entry point is given the functions it calls, of any module, each after those that it
 #                calls itself. One named like a GLSL function gives a warning.
 # -------------------------------------------------------------
 
@@ -12,6 +12,8 @@ import pytest
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.errors import TlangAttributeError
+from tlang.frontend.function_manager import FunctionDef
+from tlang.shader_source_line import source_text
 
 
 DOWNSTREAM_SRC = """\
@@ -34,9 +36,19 @@ void hrc_extend() {
 
 
 def _order(src: str, entry: str) -> list[str]:
-    proc = ShaderProcessor('m', src)
-    calls = CallGraph('m', proc.funcs.items, src)
-    return [f.name for f in calls.linked(proc.funcs.keyed_items[entry][0])]
+    return [f.name for f in _linked({'m': src}, entry)]
+
+
+def _linked(sources: dict[str, str], entry: str) -> list[FunctionDef]:
+    """What `entry` of the last module is given. Each module includes those before it."""
+    modules = {name: ShaderProcessor(name, src) for name, src in sources.items()}
+    names = list(modules)
+    calls = CallGraph(
+        {name: p.funcs.items for name, p in modules.items()},
+        {name: source_text(p.src_map) for name, p in modules.items()},
+        lambda name: names[:names.index(name) + 1],
+    )
+    return calls.linked(modules[names[-1]].funcs.keyed_items[entry][0])
 
 
 # ---------------------------------------------------------------------------
@@ -111,22 +123,42 @@ def test_an_unused_macro_links_nothing():
     assert _order(src, 'cs') == []
 
 
-def test_an_exported_function_is_not_linked():
-    src = '[export]\nfloat a() { return 1.0; }\nfloat b() { return a(); }\n'
-    assert _order(src + ENTRY + '{ float x = a() + b(); }', 'cs') == ['b']
+def test_an_include_s_function_comes_with_those_it_calls():
+    lib = 'float a() { return 1.0; }\nfloat b() { return a(); }\nfloat c() { return 2.0; }\n'
+    assert [(f.module, f.name) for f in _linked({'lib': lib, 'm': ENTRY + '{ float x = b(); }'}, 'cs')] == \
+        [('lib', 'a'), ('lib', 'b')]
 
 
-def test_an_exported_function_cannot_call_a_private_one():
-    # even if another function makes the entry point link it
-    src = 'float a() { return 1.0; }\n[export]\nfloat b() { return a(); }\n'
-    with pytest.raises(TlangAttributeError, match=r"m:1: 'b' is exported and calls 'a'"):
-        _order(src + ENTRY + '{ float x = a() + b(); }', 'cs')
+def test_a_call_prefers_its_own_module():
+    lib, own = 'float a(float x) { return x; }\nfloat a(vec2 v) { return v.x; }\n', 'float a(float y) { return y; }\n'
+    found = _linked({'lib': lib, 'm': own + ENTRY + '{ float x = a(1.0) + a(vec2(1.0)); }'}, 'cs')
+    assert [(f.module, f.params) for f in found] == [('lib', 'vec2 v'), ('m', 'float y')]
 
 
-def test_a_function_inside_an_if_is_not_linked_by_itself():
+def test_two_that_are_reached_cannot_have_one_signature():
+    lib, other = 'float a(float x) { return x; }\nfloat b() { return a(1.0); }\n', 'float a(float y) { return y; }\n'
+    with pytest.raises(TlangAttributeError, match=r"'a\(float\)' is defined twice: at lib:1 and at m:1"):
+        _linked({'lib': lib, 'm': other + ENTRY + '{ float x = a(1.0) + b(); }'}, 'cs')
+    with pytest.raises(TlangAttributeError, match=r"at lib:1 and at m:1"):
+        _linked({'lib': other, 'm': other, 'n': ENTRY + '{ float x = a(1.0); }'}, 'cs')
+
+    # one that isn't reached is no matter
+    assert [f.module for f in _linked({'lib': lib, 'm': other + ENTRY + '{ float x = a(1.0); }'}, 'cs')] == ['m']
+
+
+def test_an_include_does_not_call_back():
+    lib = 'float b() { return mix(1.0, 2.0, 0.5); }\n'
+    own = 'float mix(float x, float y, float z) { return 0.0; }\n'
+    assert [f.name for f in _linked({'lib': lib, 'm': own + ENTRY + '{ float x = b(); }'}, 'cs')] == ['b']
+
+    # GLSL's own is still the one it sees
+    both = own + ENTRY + '{ float x = mix(1.0, 2.0, 0.5) + b(); }'
+    assert [f.name for f in _linked({'lib': lib, 'm': both}, 'cs')] == ['b', 'mix']
+
+
+def test_those_inside_an_if_are_all_linked():
     src = '#ifdef A\nfloat a() { return 1.0; }\n#else\nfloat a() { return 2.0; }\n#endif\n'
-    with pytest.raises(TlangAttributeError, match=r"m:2: 'cs' calls 'a', which is inside an #if"):
-        _order(src + ENTRY + '{ float x = a(); }', 'cs')
+    assert _order(src + ENTRY + '{ float x = a(); }', 'cs') == ['a', 'a']
 
 
 def _warnings(caplog, src: str) -> list[str]:
@@ -142,12 +174,8 @@ def test_a_helper_named_like_a_glsl_function_gives_one_warning(caplog):
     assert warning.startswith("m:1: 'mix' is used instead of GLSL's own")
 
 
-@pytest.mark.parametrize('src', [
-    'float mix(float x) { return x; }\n' + ENTRY + '{}',
-    '[export]\nfloat mix(float x) { return x; }\n' + ENTRY + '{ float x = mix(1.0); }',
-], ids=['not called', 'exported'])
-def test_no_warning_about_one_that_is_meant(caplog, src):
-    assert _warnings(caplog, src) == []
+def test_no_warning_about_one_that_is_not_called(caplog):
+    assert _warnings(caplog, 'float mix(float x) { return x; }\n' + ENTRY + '{}') == []
 
 
 # ---------------------------------------------------------------------------
@@ -173,4 +201,19 @@ def test_a_helper_replaces_the_glsl_function_it_is_named_like(gl_ctx, build_mana
     kernel.bind(Out=out)
     kernel.dispatch(1)
     assert struct.unpack('f', out.read())[0] == 5.0
+    out.release()
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('fast', [False, True])
+def test_one_inside_an_if_is_as_the_if_says(gl_ctx, build_manager, make_shader_dir, fast):
+    lib = '#ifndef LIB\n#define LIB\nfloat twice(float x) { return 2.0 * x; }\n#endif\n'
+    src = '[include(lib)]\nlayout(std430) buffer Out { float result; };\n' + '#define FAST\n' * fast + \
+        '#ifdef FAST\nfloat a() { return twice(1.0); }\n#else\nfloat a() { return twice(2.0); }\n#endif\n'
+    files = make_shader_dir({'lib.tlang': lib, 'm.tlang': src + ENTRY + '{ result = a(); }'})
+    kernel = build_manager(files).get_shader('m').get_kernel('cs')
+    out = gl_ctx.buffer(reserve=4)
+    kernel.bind(Out=out)
+    kernel.dispatch(1)
+    assert struct.unpack('f', out.read())[0] == (2.0 if fast else 4.0)
     out.release()

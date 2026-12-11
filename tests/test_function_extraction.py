@@ -114,18 +114,12 @@ def test_two_functions_may_share_a_line(src, first, second):
 
     assert [text(f) for f in ShaderProcessor('t', src).funcs.items] == [first, second]
 
-    module = ShaderProcessor('t', f'[export]\n{src}').module
-    assert ' '.join(''.join(module[i].data for i in sorted(module)).split()).endswith(first)
-
 
 def test_what_follows_a_function_on_its_line_is_the_modules():
-    module = ShaderProcessor('t', 'float a() { return 1.; } uniform float x;\n').module
+    module = ShaderProcessor('t', 'float a() { return 1.; } uniform float x;\n').src_map
     assert 'uniform float x;' in source_text(module) and 'float a' not in source_text(module)
-
-    exported = source_text(ShaderProcessor('t', '[export] float a() { return 1.; } uniform float x;\n').module)
-    assert exported.index('float a') < exported.index('uniform float x;')
 
 
 def test_an_attribute_on_the_line_a_function_ends_on_is_an_error():
     with pytest.raises(TlangSyntaxError, match='t:2: an attribute'):
-        ShaderProcessor('t', 'float a() {\n return 1.; } [export] float b() { return 2.; }\n')
+        ShaderProcessor('t', 'float a() {\n return 1.; } [vertex] void b() {}\n')

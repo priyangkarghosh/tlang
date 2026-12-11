@@ -20,8 +20,7 @@ layout(std430) buffer Data { uint data[]; };
 void run() { data[0] = seven(); }
 '''
 
-LIB = '''[export]
-uint seven() { return 7u; }
+LIB = '''uint seven() { return 7u; }
 '''
 
 

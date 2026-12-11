@@ -21,8 +21,8 @@ def kernels(source: str) -> list[str]:
     ("[shader('compute'), numthreads(8)\n" + KERNEL, "no closing ']'"),
     ("[shader('compute'] // ]\n" + KERNEL, 'Unbalanced parentheses'),
     ("[shader('compute')] [numthreads(8)\n" + KERNEL, "no closing ']'"),
-    ('[export] float f(float x);\n', 'not on a declaration'),
-    ('[export]\nfloat f(float x);\n', 'no function follows it'),
+    ("[shader('compute')] void f(float x);\n", 'not on a declaration'),
+    ("[shader('compute')]\nvoid f(float x);\n", 'no function follows it'),
     ("[shader('compute')]\n", 'no function follows it'),
     ('[numthreads(8)]\n', 'no function follows it'),
     ("[shader('computee')]\n" + KERNEL, 'Unknown shader stage'),
@@ -44,9 +44,9 @@ def test_brackets_in_comments_and_nested_ones_are_fine(source):
     assert kernels(source) == ['k']
 
 
-def test_a_function_returning_an_array_takes_its_attributes():
-    processor = ShaderProcessor('m', '[export]\nfloat[2] pair(float x) { return float[2](x, x); }\nvoid g() {}\n')
-    assert [(f.name, f.exported) for f in processor.funcs.items] == [('pair', True), ('g', False)]
+def test_a_function_returning_an_array_is_one():
+    processor = ShaderProcessor('m', 'float[2] pair(float x) { return float[2](x, x); }\nvoid g() {}\n')
+    assert [f.name for f in processor.funcs.items] == ['pair', 'g']
 
 
 @pytest.mark.parametrize('source, names', [
@@ -58,5 +58,5 @@ def test_attributes_may_share_their_functions_line(source, names):
 
 
 def test_a_function_on_its_attributes_line_keeps_its_text():
-    processor = ShaderProcessor('m', '[export] float one() {\n    return 1.0;\n}\n')
-    assert '#line 1 "m"\nfloat one() {\n    return 1.0;\n}\n' in source_text(processor.module)
+    entry = ShaderProcessor('m', "[shader('vertex')] void one() {\n    int x = 1;\n}\n").funcs.items[0]
+    assert '#line 1 "m"\nvoid one() {\n    int x = 1;\n}\n' in source_text(entry.line_body)

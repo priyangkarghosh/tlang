@@ -9,7 +9,6 @@
 
 import logging
 from collections import defaultdict
-from functools import lru_cache
 import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
@@ -109,11 +108,8 @@ def _function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
     return spans
 
 
-@lru_cache(maxsize=2)  # asked twice of one text
-def _analyze_reachability(
-    src: str,
-) -> tuple[list[tuple[str, int, int, int, int]], set[str], set[str]] | None:
-    """The functions, the names of those that `main` reaches, and the calls that reach none.
+def _analyze_reachability(src: str) -> tuple[list[tuple[str, int, int, int, int]], set[str]] | None:
+    """The functions, and the names of those that `main` reaches.
 
     Overloads count as one. None if `src` has no `main` or a brace that never closes.
     """
@@ -128,24 +124,18 @@ def _analyze_reachability(
         logger.warning("DFE: no 'main' function found in generated unit -- keeping everything.")
         return None
 
-    graph: dict[str, set[str]] = {}
-    unresolved: dict[str, set[str]] = {}
-    for name, occurrences in by_name.items():
-        callees: set[str] = set()
-        stray: set[str] = set()
-        for _, _, body_start, body_end in occurrences:
-            for call in CALL_SITE_PATTERN.finditer(masked, body_start, body_end):
-                target = call.group(1)
-                (callees if target in by_name else stray).add(target)
-        graph[name] = callees
-        unresolved[name] = stray
+    graph = {
+        name: {call for _, _, body_start, body_end in occurrences
+               for call in CALL_SITE_PATTERN.findall(masked, body_start, body_end)} & by_name.keys()
+        for name, occurrences in by_name.items()
+    }
 
     module_scope_text, cursor = [], 0
     for _, def_start, def_end, _, _ in spans:
         module_scope_text.append(masked[cursor:def_start])
         cursor = def_end
     module_scope_text.append(masked[cursor:])
-    module_calls = {m.group(1) for m in CALL_SITE_PATTERN.finditer(''.join(module_scope_text))}
+    module_calls = set(CALL_SITE_PATTERN.findall(''.join(module_scope_text)))
 
     macros = words(used_macros(src, masked)).keys()
     roots = {'main'} | ((module_calls | macros) & by_name.keys())
@@ -157,24 +147,13 @@ def _analyze_reachability(
         reachable.add(n)
         stack.extend(graph.get(n, ()))
 
-    reachable_unresolved = set(module_calls - by_name.keys())
-    for n in reachable:
-        reachable_unresolved |= unresolved.get(n, set())
-
-    return spans, reachable, reachable_unresolved - macro_bodies(src).keys()
+    return spans, reachable
 
 
 def remove_dead_functions(src: str) -> str:
     """Removes the functions `main` never reaches."""
     if (analysis := _analyze_reachability(src)) is None: return src
-    spans, reachable, _ = analysis
+    spans, reachable = analysis
 
     removable = [(def_start, def_end, '') for name, def_start, def_end, _, _ in spans if name not in reachable]
     return splice(src, removable)
-
-
-def find_missing_export_calls(src: str) -> set[str]:
-    """The calls `main` reaches that `src` has no function for, GLSL's own among them."""
-    if (analysis := _analyze_reachability(src)) is None: return set()
-    _, _, reachable_unresolved = analysis
-    return reachable_unresolved

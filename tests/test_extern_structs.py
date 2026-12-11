@@ -38,7 +38,7 @@ class OpticsCfg:
 
 
 def _text(proc: ShaderProcessor) -> str:
-    return ''.join(line.data for line in proc.module.values())
+    return ''.join(line.data for line in proc.src_map.values())
 
 
 def test_struct_extern_emits_a_constructor_from_a_mapping():

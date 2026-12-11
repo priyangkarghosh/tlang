@@ -6,9 +6,7 @@
 
 import pytest
 
-from tlang.compiler.dead_code import (
-    find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque,
-)
+from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_opaque
 from tlang.shader_source_line import source_text
 from tlang.compiler.shader_processor import ShaderProcessor
 
@@ -39,16 +37,11 @@ def test_what_only_an_unused_macro_names_is_stripped():
     assert 'buffer' not in out and 'sampler2D' not in out
 
 
-def test_a_macro_is_not_a_missing_function():
-    src = '#define saturate(x) clamp(x, 0.0, 1.0)\nvoid main() { float y = saturate(2.0); }\n'
-    assert 'saturate' not in find_missing_export_calls(src)
-
-
 def test_a_function_a_macro_defines_stays_in_the_macro():
     src = '#define DEFINE(name) \\\nfloat name(float x) { \\\n    return x; }  // included\nDEFINE(foo)\n'
     processor = ShaderProcessor('m', src)
     assert processor.funcs.items == []
-    assert '\n'.join(src.split('\n')) in source_text(processor.module)
+    assert '\n'.join(src.split('\n')) in source_text(processor.src_map)
     assert remove_dead_functions(src + 'void main() {}\n').startswith(src)
 
 

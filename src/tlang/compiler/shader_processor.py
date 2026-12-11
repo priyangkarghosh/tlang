@@ -74,10 +74,8 @@ class ShaderProcessor:
         self.funcs = FunctionManager.extract_funcs(self.name, self.src, self.src_map)
         self.glob_attrs = AttributeManager.process_attrs(self.name, self.src_map, self.funcs, strict=strict)
 
-        self.module: dict[int, ShaderSourceLine] = {}
         self._process_function_attrs()
         self._process_global_attrs()
-        self._create_module()
 
     @property
     def interfaces(self) -> InterfaceTable:
@@ -170,20 +168,6 @@ class ShaderProcessor:
         except ValueError as exc:
             problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}: {exc}")
             return None
-
-    # what an including module gets: all but the functions it doesn't export
-    def _create_module(self) -> None:
-        # the same line objects, so that a change to one shows in both
-        self.module = self.src_map.copy()
-        for func in self.funcs.items:
-            if not func.stage and func.exported:
-                for index, line in func.line_body.items():
-                    here = self.module.get(index)
-                    if here and mask_comments_and_strings(here.data).strip():
-                        # another function's, or what comes after this one
-                        parts = [line.data, here.data] if here is self.src_map.get(index) else [here.data, line.data]
-                        line = ShaderSourceLine(line.vctx, ''.join(parts))
-                    self.module[index] = line
 
     def _process_global_attrs(self) -> None:
         # all are checked before any raises

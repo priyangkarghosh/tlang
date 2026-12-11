@@ -15,9 +15,7 @@ from moderngl import Context
 
 from tlang.compiler.binding_registry import Bindings, allocate
 from tlang.compiler.call_graph import CallGraph
-from tlang.compiler.dead_code import (
-    find_missing_export_calls, remove_dead_blocks, remove_dead_functions, remove_dead_opaque,
-)
+from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_opaque
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
@@ -29,7 +27,6 @@ from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, Interf
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
 from tlang.shader_source_line import source_text
 from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import GLSL_FUNCTIONS
 
 logger = logging.getLogger(__name__)
 
@@ -95,15 +92,14 @@ class Planner:
 
     def __init__(
         self, ctx: Context, options: BuildOptions, process: ShaderProcessor, text: str,
-        rank: dict[str, int], private: Mapping[str, str],
+        rank: dict[str, int], calls: CallGraph,
     ) -> None:
-        """`text` is the module's, with its includes'. `private` is what those don't export."""
+        """`text` is the module's, with its includes'."""
         self._ctx, self._options, self._process = ctx, options, process
-        self._rank, self._private = rank, private
+        self._rank, self._calls = rank, calls
 
         text, self._prints = rewrite_printf_calls(text, process.name, options.printf_table)
         if self._prints: text = self._printf_module() + text  # stripped where nothing calls it
-        self._calls = CallGraph(process.name, process.funcs.items, text)
         extensions = [f'#extension {ext}' for ext in sorted(process.ext)]
         self._shared = '\n'.join(['#line 1 "VCTX_EXTENSION_LIST"', *extensions, text]) + '\n'
 
@@ -160,7 +156,7 @@ class Planner:
         src = f'#version {self._options.version}\n{self._shared}#line 1 "FUNC_CONFIG({func.name})"\n{config}\n'
 
         # `line_body`, as `body` still has its attributes
-        body = ''.join(source_text(f.line_body) for f in self._calls.linked(func))
+        body = ''.join(map(_text, self._calls.linked(func)))
         body += _header(func).sub('void main(', source_text(func.line_body), count=1)
 
         # above the body, as GLSL wants a function before its calls
@@ -176,34 +172,15 @@ class Planner:
         src = expand_struct_buffers(src)
         src = inline_extern_structs(src)
 
-        # before the calls are removed with the functions that make them
-        if (missing := find_missing_export_calls(src)): self._raise_missing_export(func, missing)
-
         # before the blocks, as functions that go may use some
         src = remove_dead_functions(src)
         src = remove_dead_blocks(src)
         return remove_dead_opaque(src)
 
-    def _raise_missing_export(self, func: FunctionDef, missing: set[str]) -> None:
-        """Raises if a name in `missing` is a function that needs an [export()]."""
-        module = self._process.name
-        for name in sorted(missing):
-            if (helper := self._calls.helper(name)) is not None:
-                raise TlangAttributeError(
-                    f"'{name}' is called from outside a function. Add [export()] to '{name}'.",
-                    SourceLocation(module, helper.line_start),
-                )
 
-            # GLSL's own, as the include's isn't visible here
-            if name in GLSL_FUNCTIONS: continue
-            if (owner := self._private.get(name)) is not None:
-                raise TlangAttributeError(
-                    f"'{func.name}' calls '{name}', which the included module '{owner}' doesn't "
-                    f"export. Add [export()] to '{name}' in '{owner}'.",
-                    SourceLocation(module, func.line_start),
-                )
-
-        # any other name is a typo or one of GLSL's, which the driver knows
+def _text(func: FunctionDef) -> str:
+    text = source_text(func.line_body)
+    return f'#ifdef {func.guard}\n{text}#endif\n' if func.guard else text
 
 
 def _header(func: FunctionDef) -> re.Pattern:

@@ -2,100 +2,107 @@
 # @file          call_graph.py
 # @author        Priyangkar Ghosh
 # @created       2026-12-11
-# @description   Finds the private functions that an entry point calls.
+# @description   Finds the functions that an entry point calls, in its module and those it includes.
 # @license       MIT
 # -------------------------------------------------------------
 
 import logging
+from collections.abc import Callable, Mapping
+
 import regex as re
 
 from tlang.compiler.dead_code import CALL_SITE_PATTERN
-from tlang.compiler.glsl_scan import macro_bodies, mask
+from tlang.compiler.glsl_scan import macro_bodies, mask, words
 from tlang.errors import SourceLocation, TlangAttributeError
-from tlang.frontend.function_manager import FunctionDef
+from tlang.frontend.function_manager import FunctionDef, param_type_signature
+from tlang.shader_source_line import source_text
 from tlang.shader_utils import GLSL_FUNCTIONS
 
 logger = logging.getLogger(__name__)
 
-_WORD = re.compile(r'\w+')
 
-
-def _source(func: FunctionDef) -> str:
-    return ''.join(line.data for _, line in sorted(func.line_body.items()))
+def _location(func: FunctionDef) -> SourceLocation:
+    return SourceLocation(func.module, func.line_start)
 
 
 class CallGraph:
-    """The calls between the functions of one module."""
+    """The calls between the functions of a tree of modules."""
 
-    def __init__(self, module: str, funcs: list[FunctionDef], text: str) -> None:
-        """`text` is the module's, with its includes', for the macros in it."""
-        self._module = module
-        text = '\n'.join([text, *(line for f in funcs for line in (*f.config, _source(f)))])
-        self._macros = {name: set(_WORD.findall(body)) for name, body in macro_bodies(text).items()}
-        self._callees: dict[FunctionDef, set[str]] = {}
+    def __init__(
+        self, funcs: Mapping[str, list[FunctionDef]], texts: Mapping[str, str],
+        includes: Callable[[str], list[str]],
+    ) -> None:
+        """Each module's functions, its own text, and what gives its includes and itself, in order."""
+        self._includes = includes
+        self._helpers: dict[str, dict[str, list[FunctionDef]]] = {}
+        self._macros: dict[str, dict[str, set[str]]] = {}
+        for module, found in funcs.items():
+            helpers = self._helpers[module] = {}
+            for f in found:
+                if f.stage is None: helpers.setdefault(f.name, []).append(f)
+
+            text = '\n'.join([texts[module], *(line for f in found for line in (*f.config, source_text(f.line_body)))])
+            self._macros[module] = {name: words(body).keys() for name, body in macro_bodies(text).items()}
+
+        self._callees: dict[FunctionDef, list[FunctionDef]] = {}
         self._warned: set[FunctionDef] = set()
 
-        self._helpers: dict[str, list[FunctionDef]] = {}
-        for f in funcs:
-            if f.stage is None: self._helpers.setdefault(f.name, []).append(f)
-
-    def helper(self, name: str) -> FunctionDef | None:
-        """The function `name` of this module, unless it is an entry point."""
-        return self._helpers.get(name, [None])[0]
-
     def linked(self, entry: FunctionDef) -> list[FunctionDef]:
-        """The private functions `entry` needs, each after those it calls, as GLSL wants."""
-        found: set[FunctionDef] = set()
-        stack = [entry]
-        while stack:
-            caller = stack.pop()
-            for callee in self._called_by(caller):
-                if not callee.exported: self._check(caller, callee)
-                if callee in found: continue
-                found.add(callee)
-                stack.append(callee)
-
-        # the exported ones are in the module's own text
-        pending = sorted((f for f in found if not f.exported), key=lambda f: f.line_start)
+        """The functions `entry` needs, each after those it calls, as GLSL wants."""
         ordered: list[FunctionDef] = []
-        while pending:
-            names = {f.name for f in pending}
-            ready = next((f for f in pending if not self._names(f) & names), pending[0])
-            pending.remove(ready)
-            ordered.append(ready)
+        seen: set[FunctionDef] = set()
+
+        def add(caller: FunctionDef) -> None:
+            for callee in self._called_by(caller):
+                if callee in seen: continue
+                seen.add(callee)
+                add(callee)
+                ordered.append(callee)
+        add(entry)
+
+        # a module's calls to a GLSL function come before another's function of that name
+        order = self._includes(entry.module)
+        ordered.sort(key=lambda f: order.index(f.module))
+        self._check(ordered)
         return ordered
 
     def _called_by(self, func: FunctionDef) -> list[FunctionDef]:
-        return [f for name in sorted(self._names(func)) for f in self._helpers[name]]
+        if (found := self._callees.get(func)) is not None: return found
+        found = self._callees[func] = []
+        *included, own = self._includes(func.module)
+        for name in sorted(self._names(func)):
+            found += (mine := self._helpers[own].get(name, []))
+            # an include's is hidden by one of the module's own
+            hidden = {param_type_signature(f.params) for f in mine} - {None}
+            found += (f for module in included for f in self._helpers[module].get(name, ())
+                      if param_type_signature(f.params) not in hidden)
+        return found
 
     def _names(self, func: FunctionDef) -> set[str]:
-        """The other helpers `func` calls, itself or in a macro."""
-        if (names := self._callees.get(func)) is not None: return names
-        code = mask(_source(func))
+        """What `func` calls, itself or in a macro."""
+        macros: dict[str, set[str]] = {}
+        for module in self._includes(func.module): macros |= self._macros[module]
 
+        code = mask(source_text(func.line_body)).partition('{')[2]
         names = set(CALL_SITE_PATTERN.findall(code))
-        unread, read = set(_WORD.findall(code)) & self._macros.keys(), set()
+        unread, read = words(code).keys() & macros.keys(), set()
         while unread:
             read.add(macro := unread.pop())
-            names |= self._macros[macro]
-            unread |= (self._macros[macro] & self._macros.keys()) - read
+            names |= macros[macro]
+            unread |= (macros[macro] & macros.keys()) - read
+        return names
 
-        self._callees[func] = (names & self._helpers.keys()) - {func.name}
-        return self._callees[func]
-
-    def _check(self, caller: FunctionDef, callee: FunctionDef) -> None:
-        here = SourceLocation(self._module, callee.line_start)
-        if caller.exported and not any(f.exported for f in self._helpers[callee.name]):
-            raise TlangAttributeError(
-                f"'{caller.name}' is exported and calls '{callee.name}', which isn't. "
-                f"Add [export()] to '{callee.name}'.", here,
-            )
-        if callee.conditional:
-            raise TlangAttributeError(
-                f"'{caller.name}' calls '{callee.name}', which is inside an #if. "
-                f"Add [export()] to '{callee.name}'.", here,
-            )
-        if callee.name in GLSL_FUNCTIONS and callee not in self._warned:
-            self._warned.add(callee)
-            logger.warning("%s: '%s' is used instead of GLSL's own function of that name. "
-                           "Rename it, or add [export()] if that is meant.", here, callee.name)
+    def _check(self, funcs: list[FunctionDef]) -> None:
+        first: dict[tuple[str, tuple[str, ...]], FunctionDef] = {}
+        for f in funcs:
+            # under an #if, another may take its place
+            if not f.guard and (types := param_type_signature(f.params)) is not None:
+                if (other := first.setdefault((f.name, types), f)) is not f:
+                    raise TlangAttributeError(
+                        f"'{f.name}({', '.join(types)})' is defined twice: at {_location(other)} and at "
+                        f"{_location(f)}", _location(f),
+                    )
+            if f.name in GLSL_FUNCTIONS and f not in self._warned:
+                self._warned.add(f)
+                logger.warning("%s: '%s' is used instead of GLSL's own function of that name. Rename it, "
+                               "unless that is meant.", _location(f), f.name)

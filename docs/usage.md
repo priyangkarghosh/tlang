@@ -8,7 +8,7 @@ compiler works internally see [architecture.md](architecture.md).
 
 - [Setting up](#setting-up)
 - [Writing a .tlang file](#writing-a-tlang-file)
-- [Modules: include and export](#modules-include-and-export)
+- [Modules](#modules)
 - [Programs and kernels](#programs-and-kernels)
 - [Buffers and bindings](#buffers-and-bindings)
 - [Declaring resources as structs](#declaring-resources-as-structs)
@@ -96,13 +96,12 @@ Each entry point becomes its own GLSL translation unit: tlang emits the shared m
 code, then that one function renamed to `main`. Functions belonging to other stages are
 excluded, so stages don't collide.
 
-## Modules: include and export
+## Modules
 
-Sharing code across files needs two attributes, and you need both:
+`[include(module)]` takes in another file: its functions, buffers, constants and `#define`s.
 
 ```glsl
 // shaders/math.tlang
-[export]
 uint add(uint x, uint y) { return x + y; }
 ```
 
@@ -114,20 +113,13 @@ uint add(uint x, uint y) { return x + y; }
 void cs_go() { data[0] = add(1u, 2u); }
 ```
 
-- `[include(module)]` goes in the **consumer** and makes the module available.
-- `[export]` goes on each **helper function** in the provider.
+Includes are **transitive**. If `a` includes `b` and `b` includes `c`, then `a` has what is in `c`,
+its `[extend(...)]` extensions among it. Circular includes raise `TlangDependencyError`.
 
-A function without `[export]` is private to its file. Global-scope declarations —
-buffers, constants, `#define`s — cross module boundaries with `[include]` alone;
-`[export]` is only needed for functions.
-
-Includes resolve **transitively and topologically**. If `a` includes `b` and `b`
-includes `c`, then `a` sees `c`'s exports *and* `c`'s `[extend(...)]` extensions.
-Circular includes raise `TlangDependencyError`.
-
-Within a file, entry points call private functions freely: each gets the ones it needs, in
-whatever order they are written. An exported function can only call other exported ones. A private
-function named like one of GLSL's own, such as `mix`, replaces it and gives a warning.
+Each entry point gets only the functions it calls, and those that these call, in whatever order
+they are written. A call takes the function of its own file before an include's. Two functions of
+different files that one entry point calls can't have the same name and parameter types. A function named like
+one of GLSL's own, such as `mix`, replaces it and gives a warning.
 
 ## Programs and kernels
 

@@ -27,7 +27,7 @@ def check(name, condition, detail=''):
     checks.append((name, bool(condition), detail))
 
 
-# --- module resolution, [include]/[export] ---------------------------------
+# --- module resolution, [include] ---------------------------------
 
 demo = sm.get_shader('demo')
 compute = sm.get_shader('compute')
@@ -98,7 +98,7 @@ check('argument-free bind + dispatch_for produced the right values',
       f'counts[0]={counts[0]} scratch[0]={scratch[0]}')
 check('dispatch_for covered every element, none beyond',
       len(set(counts)) == 1 and len(set(scratch)) == 1)
-check('[include]d [export]ed helpers ran (add/mul from math.tlang)',
+check('[include]d helpers ran (add/mul from math.tlang)',
       counts[0] == 2 and scratch[0] == 4)
 check('struct-form block written through its members', (hits, misses) == (1, 2),
       f'{hits},{misses}')

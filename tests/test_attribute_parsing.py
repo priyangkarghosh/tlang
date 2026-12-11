@@ -196,7 +196,7 @@ def test_multiline_glsl():
 def test_define_with_brackets_untouched_by_attribute_scanner():
     src = "#define IDX(i) data[i]\nvoid main_fn() {\n    int x = 0;\n}\n"
     proc = ShaderProcessor('t', src)
-    out = ''.join(line.data for _, line in sorted(proc.module.items()))
+    out = ''.join(line.data for _, line in sorted(proc.src_map.items()))
     assert '#define IDX(i) data[i]' in out
 
 

@@ -51,15 +51,15 @@ class DependencyManager:
     def register(self, sp: ShaderProcessor) -> None:
         if sp.name in self.modules:
             raise TlangDependencyError(f"Shader processor '{sp.name}' already exists", SourceLocation(module=sp.name))
-        self.modules[sp.name] = source_text(sp.module)
+        self.modules[sp.name] = source_text(sp.src_map)
         self.dps_graph[sp.name] = sp.dps.copy()
         self._include_lines[sp.name] = sp.include_lines
 
     def build(self, name: str, own: str | None = None) -> str:
         """A module's text after that of its includes. `own` goes in place of its own."""
         *included, _ = self.resolve_dependencies(name)
-        texts = [self._render_module(dep) for dep in included]
-        texts.append(self._render_module(name) if own is None else self.render(own, name))
+        texts = [self.text(dep) for dep in included]
+        texts.append(self.text(name) if own is None else self.render(own, name))
         return '\n'.join(texts)
 
     def resolve_dependencies(self, name: str) -> list[str]:
@@ -127,7 +127,8 @@ class DependencyManager:
                 SourceLocation(module, line or _source_line(text, _template_line(e))),
             ) from e
 
-    def _render_module(self, name: str) -> str:
+    def text(self, name: str) -> str:
+        """A module's own text, without its functions."""
         text = self.modules[name]
         if self._rendered.get(name, ('', ''))[0] != text: self._rendered[name] = text, self.render(text, name)
         return self._rendered.get(name, ('', ''))[1]

@@ -242,17 +242,10 @@ demo: 'bogus' is not declared with [extern(precompile=[...])] in module 'demo' (
 ## Duplicate top-level declaration errors
 
 `ShaderManager` scans every module's merged `[include]` closure for same-named
-top-level functions, `const`s, and raw `buffer`/`uniform` blocks before that text is
+top-level `const`s and raw `buffer`/`uniform` blocks before that text is
 rendered or handed to a driver -- otherwise the collision surfaces only as the driver's
 own redefinition error, at a generated-GLSL line number, naming neither module. All
-duplicates in the tree are collected and reported together. GLSL overloading (same name,
-different parameter types) is legal and is never flagged -- only a same-name **and**
-same-parameter-type function counts as a duplicate.
-
-**Two included modules export the same function with the same parameter types:**
-```
-function 'scale(float)' is declared twice across the include closure (first at a:2, again at b:2)
-```
+duplicates in the tree are collected and reported together.
 
 **Two included modules declare the same `const`:**
 ```
@@ -441,23 +434,21 @@ unavailable -- the fallback buffer has no real `.mapping` to read without a GL c
 printf log has no real mapping (GL_ARB_buffer_storage fallback) -- poll with use_mapping=False
 ```
 
-## Missing `[export()]`
+## Functions
 
-Entry points get the private functions they call by themselves. A function needs `[export()]` if
-anything else calls it:
+**Two functions that one entry point calls, with one name and the same parameter types:**
+```
+b:2: 'scale(float)' is defined twice: at a:2 and at b:2
+```
+Rename one. A function's own file comes first, so a call reaches an include's only if its file has none.
 
+**A function named like one of GLSL's own** is used in its place, with a warning:
 ```
-demo:3: 'shade' is exported and calls 'helper', which isn't. Add [export()] to 'helper'.
-demo:3: 'cs_go' calls 'helper', which is inside an #if. Add [export()] to 'helper'.
-demo:3: 'helper' is called from outside a function. Add [export()] to 'helper'.
-demo:4: 'cs_go' calls 'scale', which the included module 'lib' doesn't export. Add [export()] to 'scale' in 'lib'.
+demo:3: 'mix' is used instead of GLSL's own function of that name. Rename it, unless that is meant.
 ```
 
-A private function named like one of GLSL's own is used in its place, with a warning:
-
-```
-demo:3: 'mix' is used instead of GLSL's own function of that name. Rename it, or add [export()] if that is meant.
-```
+A function can't be called from outside one, as in `float x = f();` at the top of a file: functions come after all
+else, so the driver doesn't know it there.
 
 ## Extension groups — what `[extend(...)]` actually enables
 

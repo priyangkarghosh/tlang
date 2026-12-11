@@ -2,7 +2,7 @@
 # @file          test_gl_shader_build.py
 # @description   GL-marked integration tests for ShaderManager/Shader:
 #                constant substitution reaching kernel bodies at
-#                runtime, cross-module [include]/[export], private
+#                runtime, [include], private
 #                helpers, per-artifact SSBO binding allocation, and
 #                explicit layout(binding=N) pins.
 #
@@ -33,7 +33,6 @@ layout(std430) buffer BufD { uint d_data[]; };
 layout(std430) buffer BufE { uint e_data[]; };
 layout(std430) buffer BufF { uint f_data[]; };
 
-[export]
 uint helper_add(uint x, uint y) {
     return x + y;
 }
@@ -52,7 +51,6 @@ uint scaled(uint x) {
     return result;
 }
 
-[export]
 uint doubled(uint x) {
     return x * 2u;
 }
@@ -84,7 +82,7 @@ void cs_kernel_c() {
 
 [shader('compute')]
 [numthreads(1, 1, 1)]
-void cs_exported() {
+void cs_doubled() {
     f_data[0] = doubled(4u);
 }
 
@@ -140,7 +138,7 @@ def test_a_helper_has_its_constants(gl_ctx, main_shader):
 
 
 def test_include_export_cross_module_call_dispatches_correctly(gl_ctx, main_shader):
-    """A function [export]ed from one module and reached via [include] in
+    """A function of a module reached via [include] in
     another must actually run correctly on the GPU, not just compile."""
     buf_b = gl_ctx.buffer(reserve=4)
     buf_c = gl_ctx.buffer(reserve=4)
@@ -152,12 +150,12 @@ def test_include_export_cross_module_call_dispatches_correctly(gl_ctx, main_shad
     assert _read_u32(gl_ctx, buf_b) == 1 + 2  # helper_add(1, 2), from lib.tlang
 
 
-def test_an_exported_helper_is_defined_once(gl_ctx, main_shader):
-    src = main_shader.get_source('cs_exported')
+def test_a_helper_is_defined_once(gl_ctx, main_shader):
+    src = main_shader.get_source('cs_doubled')
     assert src.count('uint doubled(uint x)') == 1
 
     buf_f = gl_ctx.buffer(reserve=4)
-    kernel = main_shader.get_kernel('cs_exported')
+    kernel = main_shader.get_kernel('cs_doubled')
     kernel.bind_ssbo('BufF', buf_f)
     kernel.dispatch(1, 1, 1)
     assert _read_u32(gl_ctx, buf_f) == 4 * 2
@@ -171,7 +169,7 @@ def test_per_artifact_bindings_stay_small_despite_shared_library(gl_ctx, main_sh
     assert set(main_shader.get_kernel('cs_const').bindings) == {'BufA'}
     assert set(main_shader.get_kernel('cs_kernel_b').bindings) == {'BufB', 'BufC'}
     assert set(main_shader.get_kernel('cs_kernel_c').bindings) == {'BufD', 'BufE'}
-    assert set(main_shader.get_kernel('cs_exported').bindings) == {'BufF'}
+    assert set(main_shader.get_kernel('cs_doubled').bindings) == {'BufF'}
 
 
 def test_explicit_binding_pin_is_honoured_and_does_not_collide(gl_ctx, main_shader):

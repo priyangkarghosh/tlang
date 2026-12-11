@@ -14,7 +14,7 @@ Syntax highlighting for `.tlang` files -- GLSL plus tlang's two extra syntaxes.
   `u`/`f` suffixes), strings, and `//` / `/* */` comments.
 - **Attribute blocks** -- `[shader('compute'), numthreads(64, 1, 1)]` at file
   scope, and bare (no-parens)
-  forms like `[export]`. The attribute name is highlighted distinctly
+  forms like `[buffer]`. The attribute name is highlighted distinctly
   (`entity.other.attribute-name`) from its arguments; string and numeric
   arguments get real string/number scopes; a block may span multiple lines
   (e.g. `[glsl(...)]`) and the raw GLSL inside a `glsl`

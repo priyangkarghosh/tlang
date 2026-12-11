@@ -20,7 +20,6 @@ from tlang.compiler.plan import ArtifactPlan, ShaderPlan
 from tlang.shader_stages import ShaderStage
 
 LIB_SRC = '''\
-[export]
 uint scale(uint x) {
     return x * {{ FACTOR }}u;
 }
@@ -219,7 +218,7 @@ def test_every_input_invalidates(gl_ctx, make_shader_dir, monkeypatch, change):
     elif change == 'included_module_text':
         (d / 'lib.tlang').write_text(LIB_SRC + '\n// edited\n', encoding='utf-8')
     elif change == 'added_module':
-        (d / 'extra.tlang').write_text("[export]\nuint extra_fn(uint x) { return x; }\n", encoding='utf-8')
+        (d / 'extra.tlang').write_text("uint extra_fn(uint x) { return x; }\n", encoding='utf-8')
     elif change == 'constant_value':
         constants['FACTOR'] = 4
     elif change == 'constant_type':

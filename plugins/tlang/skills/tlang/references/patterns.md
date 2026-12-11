@@ -79,14 +79,12 @@ p.set_uniforms(time=1.5)                  # verified: p['time'].value == 1.5
 `{'position': 0, 'normal': 1}`, `VertexOut` -> `{'color': 0, 'uv': 1}`, `Frame` ->
 `{}` (loose uniforms never have locations).
 
-## Cross-module `[include]`/`[export]`
+## Cross-module `[include]`
 
 ```glsl
 // shaders/mathlib.tlang
-[export]
 float square(float x) { return x * x; }
 
-[export]
 float cube(float x) { return x * x * x; }
 ```
 
@@ -103,10 +101,7 @@ void cs_eval() {
 }
 ```
 
-`[include(mathlib)]` in the consumer, `[export]` on each helper in the provider —
-you need both. A function without `[export]` stays private to its file. Global-scope
-declarations (buffers, constants, `#define`s) cross module boundaries with
-`[include]` alone. Built and dispatched: `cs_eval` links and runs, `sm.get_shader
+`[include(mathlib)]` makes its functions, buffers, constants and `#define`s usable. Built and dispatched: `cs_eval` links and runs, `sm.get_shader
 ('user').get_kernel('cs_eval')` exists.
 
 ## Geometry stage: automatic input arraying

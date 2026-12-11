@@ -143,6 +143,7 @@ def param_type_signature(params: str) -> tuple[str, ...] | None:
 
 @dataclass(eq=False)
 class FunctionDef:
+    module: str
     name: str
     return_type: str
     params: str
@@ -153,8 +154,7 @@ class FunctionDef:
     line_end: int
     line_body: dict[int, ShaderSourceLine]
 
-    exported: bool = False
-    conditional: bool = False  # under an #if, so another may share its name
+    guard: str = ''  # if under an #if, a macro that is defined where the function is
 
     attrs: list[Attribute] = field(default_factory=list)
     config: list[str] = field(default_factory=list)
@@ -228,6 +228,8 @@ class FunctionManager:
             # its attributes come before it, and are left for AttributeManager
             first, last = line_body[line_start], line_body[line_end]
             before, first.data = _split(first, len(src[func_start:].partition('\n')[0]))
+            guard = f'TLANG_IF_{re.sub(r"\W", "_", shader_name)}_{line_start}' if _is_conditional(code, func_start) else ''
+            if guard: before += f'\n#define {guard}'
             if before.strip(): src_map[line_start] = ShaderSourceLine(shader_name, before + '\n')
 
             # what comes after it is the module's, or another function
@@ -246,6 +248,7 @@ class FunctionManager:
             logger.info("Found function '%s' in %s", name, shader_name)
 
             fdef = FunctionDef(
+                module=shader_name,
                 name=name,
                 return_type=ret_type,
                 params=params,
@@ -255,7 +258,7 @@ class FunctionManager:
                 line_start=line_start,
                 line_end=line_end,
                 line_body=line_body,
-                conditional=_is_conditional(code, func_start),
+                guard=guard,
             )
             funcs.append(fdef)
 

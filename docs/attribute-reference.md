@@ -18,13 +18,12 @@ is a real boolean `False`, not the truthy string `"false"`.
 | Name | Stage | Params | Summary | Example |
 |---|---|---|---|---|
 | `buffer` | any | layout: str ∈ {std430,std140} = 'std430'; name: str = None | Declares an SSBO block from the following struct, or from a single declarator ('[buffer] vec2 x[];'), which binds by the member's own name -- the emitted GLSL block name is synthesised and never binds to anything. Override the handle with name='...'. | `[buffer(std430)]`<br>`struct Particles { vec4 pos[]; };`<br>`[buffer] vec2 ptcPositions[];` |
-| `export` | any | — | Marks a non-stage function as part of this module's public (includable) surface. | `[export]` |
 | `extend` | any | — | Enables a GLSL extension, or one of tlang's groups of them. | `[extend(int64)]` |
 | `extern` | any | — | Declares a host-supplied constant (int/uint/float/bool), emitted as a GLSL 'const'; resolved from ShaderManager(constants={...}) or the declaration's own '= default'. Replaces the '#define X {{ X }}' idiom where a typed, reflectable, checked-before-the-driver constant is wanted. [extern(precompile=[...])] instead declares a variant axis with no default artifact at all: one fully compiled 'const'-specialised Shader per listed value (Shader.get_kernel(name, X=value)), all at ordinary build time -- selecting a value is mandatory, and one outside the list is a build-time-shaped error, not an on-demand compile. | `[extern] int BLOCK_SIZE;`<br>`[extern] float WARP_SCALE = 1.0;`<br>`[extern(precompile=[1, 2, 4])] int mode;`<br>`[extern(precompile=[false, true])] bool stabilizing;` |
 | `frag` | frag | early_tests: bool = False | Fragment-stage settings. | `[frag(early_tests=true)]` |
 | `geom` | geom | in: str ∈ {points,lines,triangles,lines_adjacency,triangles_adjacency} = 'triangles'; out: str ∈ {points,line_strip,triangle_strip} = 'triangle_strip'; max_verts: int = 3; stream: int = None | Geometry-stage settings. | `[geom(in='points', out='triangle_strip', max_verts=6)]` |
 | `glsl` | any | raw GLSL (verbatim, not parsed as arguments) | Escapes into raw GLSL: injects the text verbatim immediately before this function's body. The text is never parsed as attribute arguments, so 'layout(binding=0)' and commas are fine. | `[glsl(out vec4 fragColor;)]` |
-| `include` | any | — | Pulls another module's exported declarations into this one. | `[include(math)]` |
+| `include` | any | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
 | `numthreads` | any | x: str = '1'; y: str = '1'; z: str = '1' | Sets the compute work-group size (local_size_x/y/z). | `[numthreads(64, 1, 1)]` |
 | `program` | any | name: str | Declares a linked program, mapping stage kwargs (vert=, frag=, ...) to entry points. | `[program('default', vert='vs_main', frag='fs_main')]` |
 | `shader` | any | stage: str | Assigns the shader stage of the next function. | `[shader('compute')]` |

@@ -47,11 +47,6 @@ class AttributeHandlers:
         except ValueError as exc: raise TlangAttributeError(f"[shader]: {exc}", ctx.attr.location) from None
 
     @staticmethod
-    def export(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        if fn := ctx.funcs.find_next(ctx.index): fn.exported = True
-        else: ctx.diagnostics.fail("[export]: no function follows it", ctx.attr.location)
-
-    @staticmethod
     def numthreads(ctx: FuncCtx, args: dict[str, Any]) -> None:
         """The sizes stay text, as one may be a macro's name."""
         tokens = {'local_size_x': args['x'], 'local_size_y': args['y'], 'local_size_z': args['z']}
@@ -436,17 +431,12 @@ SPECS: list[AttrSpec] = [
         example="[program('default', vert='vs_main', frag='fs_main')]",
     ),
     AttrSpec(
-        name='include', summary="Pulls another module's exported declarations into this one.",
+        name='include', summary="Pulls another module's declarations and functions into this one.",
         example="[include(math)]",
     ),
     AttrSpec(
         name='extend', summary="Enables a GLSL extension, or one of tlang's groups of them.",
         example="[extend(int64)]",
-    ),
-    AttrSpec(
-        name='export', handler=AttributeHandlers.export,
-        summary="Marks a non-stage function as part of this module's public (includable) surface.",
-        example="[export]",
     ),
 
     AttrSpec(

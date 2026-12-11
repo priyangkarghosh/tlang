@@ -121,13 +121,13 @@ def test_include_order_does_not_depend_on_the_hash_seed(tmp_path):
 
 @pytest.mark.parametrize('text', ['{{ MISSING }}', '{{ MISSING;'])
 def test_a_module_scope_template_error_names_its_line(text):
-    src = f'// one\n[export]\nfloat f() {{\n    return 1.0;\n}}\nconst int X = {text};\n'
+    src = f'// one\nfloat f() {{\n    return 1.0;\n}}\nconst int X = {text};\n'
     dm = DependencyManager({})
     dm.register(_processor('base', src))
     dm.register(_processor('user', '[include(base)]\n'))
     with pytest.raises(TlangDependencyError) as caught:
         dm.build('user')
-    assert str(caught.value.location) == 'base:6'
+    assert str(caught.value.location) == 'base:5'
 
 
 def test_a_missing_include_names_its_line_and_the_module_it_may_mean():
