@@ -513,7 +513,7 @@ def test_each_warning_is_logged_exactly_once_on_a_hit(gl_ctx, make_shader_dir, c
             assert _build(gl_ctx, d).cache_status == expected
         messages = [r.getMessage() for r in caplog.records]
         assert sum('fs_orphan' in m for m in messages) == 1, expected
-        assert messages.count('LINKWARN cs_main') == 1, expected
+        assert messages.count('LINKWARN main.cs_main') == 1, expected
 
 
 @pytest.mark.gl

@@ -33,9 +33,11 @@ def test_the_line_of_a_driver_error(shader, message, location):
 
 @pytest.mark.parametrize('message, shown', [
     ('error C1115: unable to find compatible overloaded function "tlang_uvec4(float)"', 'a texel here takes a uvec4, not a (float)'),
+    ('error C1115: unable to find compatible overloaded function "texelFetch(sampler2D, uvec2, int)"',
+     """(sampler2D, uvec2, int)". A texel's index is an int, ivec2 or ivec3: 'field[ivec2(q)]'"""),
     ('error C1038: declaration of "x__blk" conflicts', 'declaration of "x" conflicts'),
     ('error C1038: declaration of "tlang_imgfield" conflicts', 'declaration of "field" conflicts'),
 ])
-def test_a_driver_error_has_no_names_that_tlang_made(shader, message, shown):
+def test_a_driver_error_is_in_the_terms_of_the_shader(shader, message, shown):
     plan = ArtifactPlan('cs', {ShaderStage.COMP: ''}, {ShaderStage.COMP: 'cs'}, Bindings({}, {}, {}, {}, {}))
     assert shown in str(shader._driver_error(plan, f'm(7) : {message}'))

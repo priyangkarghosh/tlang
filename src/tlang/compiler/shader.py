@@ -42,6 +42,7 @@ _MODERNGL_STAGE = {
 
 # the names tlang gives what it writes
 _WRONG_TEXEL = re.compile(r'unable to find [\w ]+ "tlang_(\w+)\((.*)\)"')
+_WRONG_INDEX = re.compile(r'unable to find [\w ]+ "(?:texelFetch|imageLoad|imageStore)\((?:struct )?\w+, (?!ivec).*"')
 _OWN_NAME = re.compile(r'\btlang_img|__blk\b')
 
 _UNIFORM = re.compile(r'\buniform\b[^;{}]*=[^;{}]*;')
@@ -181,6 +182,7 @@ class Shader:
         """The driver's `message`, with the line of the .tlang file that it's at."""
         location = self._parse_error_location(message)
         message = _WRONG_TEXEL.sub(r'a texel here takes a \1, not a (\2)', _OWN_NAME.sub('', message))
+        message = _WRONG_INDEX.sub(r"\g<0>. A texel's index is an int, ivec2 or ivec3: 'field[ivec2(q)]'", message)
         failed = ShaderStage.COMP if plan.is_kernel else \
             (m := _FAILED_STAGE.search(message)) and _MODERNGL_STAGE.get(m.group(1))
         if not failed: return TlangLinkError(f"Failed to link program '{plan.name}': {message}", location)
