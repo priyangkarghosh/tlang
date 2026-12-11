@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- `Graph` sees a write made through a macro's argument, through a GLSL function's out argument such as
+  `modf`'s, to an image only a macro names, and to an element of a block array. Each left out a barrier.
 - A block declared without a `layout`, a `binding` that is a named number, `uniform sampler2D a, b;` and a
   precision qualifier on a sampler work: such blocks shared binding 0, and the rest failed to link or to bind.
   Removing an unused `readonly layout(...) buffer` no longer leaves its `readonly` to the next declaration.
