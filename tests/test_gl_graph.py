@@ -7,6 +7,7 @@ import random
 
 import numpy as np
 import pytest
+from OpenGL import GL
 
 from tlang import BufferPool, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
@@ -207,6 +208,23 @@ def test_a_sampler_array(gl_ctx, k, buf, tex, swapped):
     assert epochs(g) == [['store', 'store'], ['mapped']]
     g.launch()
     assert held(b)[0] == (201 if swapped else 102)
+
+
+def test_a_unit_between_a_kernels_keeps_its_texture(gl_ctx, make_shader_dir, build_manager, buf, tex):
+    sm = build_manager(make_shader_dir({'c.tlang': """
+[buffer] uint dst[];
+layout(binding = 0) uniform usampler2D a;
+layout(binding = 1) uniform usampler2D b;
+layout(binding = 3) uniform usampler2D c;
+[shader('compute'), numthreads(1, 1, 1)]
+void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, p, 0).x + texelFetch(c, p, 0).x; }
+"""}), version='460 core')
+    mine, g = tex(), Graph(gl_ctx)
+    g.dispatch(sm.c.put, dst=buf(), a=tex(), b=tex(), c=tex())
+    mine.use(2)
+    g.launch()
+    GL.glActiveTexture(GL.GL_TEXTURE2)
+    assert GL.glGetIntegerv(GL.GL_TEXTURE_BINDING_2D) == mine.glo
 
 
 def test_swap_takes_turns(gl_ctx, k, buf):

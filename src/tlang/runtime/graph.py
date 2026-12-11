@@ -482,11 +482,12 @@ class Graph:
                 take = lambda value: swapped.get(id(value), value)
                 units = {u: take(t).glo for u, t in p.textures.items()}
                 stale = {u: glo for u, glo in units.items() if bound.get(('texture', u)) != glo}
-                if len(stale) > 2:
-                    first, end = min(stale), max(stale) + 1
-                    run = [units.get(u, bound.get(('texture', u), 0)) for u in range(first, end)]
-                    bound.update({('texture', u): glo for u, glo in zip(range(first, end), run)})
-                    ops.append((_gl('glBindTextures'), (first, len(run), (_U * len(run))(*run))))
+                span = range(min(stale), max(stale) + 1) if len(stale) > 2 else ()
+                run = [units.get(u, bound.get(('texture', u))) for u in span]
+                # a unit the graph doesn't know of keeps its texture
+                if run and None not in run:
+                    bound.update({('texture', u): glo for u, glo in zip(span, run)})
+                    ops.append((_gl('glBindTextures'), (span[0], len(run), (_U * len(run))(*run))))
                 else:
                     for u, glo in stale.items():
                         put(('texture', u), glo, 'glBindTextureUnit', u, glo)
