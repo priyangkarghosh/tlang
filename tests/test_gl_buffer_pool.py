@@ -61,6 +61,24 @@ def test_temp_context_manager_frees_buffer_even_when_body_raises(gl_ctx):
     assert pool.metrics().bytes_checked_out == 0
 
 
+def test_a_pool_leaves_another_pools_handle_alone(gl_ctx):
+    pool, other = BufferPool(gl_ctx), BufferPool(gl_ctx)
+    handle = other.alloc_temp(256)
+
+    with pytest.raises(TlangError): pool.free_temp(handle)
+    assert handle.alive
+    other.free_temp(handle)
+
+
+def test_clear_inside_a_frame(gl_ctx):
+    pool = BufferPool(gl_ctx)
+    with pool.frame():
+        pool.alloc_temp(256)
+        pool.clear()
+        late = pool.alloc_temp(256)
+    assert not late.alive
+
+
 def test_use_after_free_raises_tlang_error(gl_ctx):
     pool = BufferPool(gl_ctx)
     handle = pool.alloc_temp(256)

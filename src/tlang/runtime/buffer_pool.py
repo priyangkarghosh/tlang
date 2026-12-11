@@ -284,6 +284,8 @@ class BufferPool(Mapping[str, Buffer]):
         temp); `free_temp` unregisters it, after which the name resolves to nothing until
         re-tagged.
         """
+        if tag is not None: self._claim_name(tag, 'tagged temp')
+
         aligned = self._align(size)
         bucket = self._free.get(aligned)
         if bucket:
@@ -297,8 +299,6 @@ class BufferPool(Mapping[str, Buffer]):
             logger.info(f"Allocating new buffer of size {aligned} for request {size}")
 
         if zero: clear_buffer(buf)
-
-        if tag is not None: self._claim_name(tag, 'tagged temp')
 
         handle = TempHandle(buf, aligned, size, tag)
         self._checked_out[id(buf)] = handle
@@ -319,9 +319,10 @@ class BufferPool(Mapping[str, Buffer]):
         """
         if not isinstance(handle, TempHandle): raise TlangError(f"free_temp expects a TempHandle, got {type(handle).__name__}")
         tag = handle.tag
-        buf = handle._kill()
-        if self._checked_out.pop(id(buf), None) is None:
+        if handle.alive and self._checked_out.get(id(handle._buffer)) is not handle:
             raise TlangError("Buffer handle was not tracked as checked out by this pool")
+        buf = handle._kill()
+        self._checked_out.pop(id(buf))
 
         if tag is not None: self._tags.pop(tag, None)
 
@@ -408,7 +409,7 @@ class BufferPool(Mapping[str, Buffer]):
         self._pinned_untagged.clear()
         self._free.clear()
         self._checked_out.clear()
-        self._frame_stack.clear()
+        for handles in self._frame_stack: handles.clear()  # an open frame() still pops its own
         self._tags.clear()
         self._bytes_pooled = 0
         self._bytes_checked_out = 0

@@ -64,6 +64,15 @@ def test_duplicate_live_tag_raises_naming_both(gl_ctx):
     pool.free_temp(other)
 
 
+def test_a_refused_tag_costs_no_buffer(gl_ctx):
+    pool = BufferPool(gl_ctx)
+    pool.free_temp(pool.alloc_temp(256))
+    pool.alloc_temp(1024, tag='Scratch')
+
+    with pytest.raises(TlangError): pool.alloc_temp(256, tag='Scratch')
+    assert pool.metrics().bytes_pooled == 256
+
+
 def test_tag_colliding_with_a_persistent_name_raises_either_direction(gl_ctx):
     pool = BufferPool(gl_ctx)
     pool.persistent_buffer('Named', size=64)
