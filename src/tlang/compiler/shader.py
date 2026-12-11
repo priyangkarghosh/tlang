@@ -515,7 +515,7 @@ class Shader:
         )
 
     def _kernel_artifact(self, name: str, make_plan, error_source: str, failed_entries: set[str]) -> None:
-        stage = ShaderStage.COMP
+        stage, plan = ShaderStage.COMP, None
         try:
             plan = make_plan()
             self._plans.append(plan)
@@ -532,7 +532,7 @@ class Shader:
             err = TlangCompileError(
                 f"Failed to compile {stage} shader '{name}': {e}",
                 self._parse_error_location(str(e)),
-                stage=str(stage), entry_point=name, source=error_source,
+                stage=str(stage), entry_point=name, source=plan.source if plan else error_source,
             )
             self._failures.append(err)
             failed_entries.add(name)
