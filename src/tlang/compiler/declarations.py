@@ -52,7 +52,8 @@ def resolve_bindings(src: str, module: str) -> str:
 
 def normalize_declarations(src: str) -> str:
     """Each block as `layout(...) qualifiers buffer Name {`, each sampler and image as
-    `layout(...) uniform qualifiers type name;`."""
+    `layout(...) uniform qualifiers type name;`.
+    """
     masked = mask(src)
     edits: list[tuple[int, int, str]] = []
     for m in _BLOCK.finditer(masked):

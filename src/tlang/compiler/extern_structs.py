@@ -1,10 +1,8 @@
 # -------------------------------------------------------------
 # @file          extern_structs.py
-# @description   `[extern] S name;` for a plain struct S declared earlier in the same module.
-#                The host's value is a mapping of S's member names (nested mappings for
-#                nested structs), such as a config's model_dump() or a dataclass's asdict().
-#                The extern becomes `const S name = S(...);`, a compile-time constant like a
-#                scalar extern.
+# @description   `[extern] S name;` for a struct S: the host's mapping becomes
+#                `const S name = S(...);`.
+# @license       MIT
 # -------------------------------------------------------------
 
 from collections.abc import Mapping
@@ -24,13 +22,13 @@ _MEMBER_PATTERN = re.compile(r'^\s*([A-Za-z_]\w*)\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za
 @dataclass(frozen=True)
 class StructDef:
     name: str
-    offset: int                              # where `struct` starts in the module text
-    members: tuple[tuple[str, str], ...]     # (type, name) in declaration order
-    unsupported: tuple[str, ...] = ()        # member statements that aren't `TYPE name[, name]`
+    offset: int  # where `struct` starts
+    members: tuple[tuple[str, str], ...]  # type and name
+    unsupported: tuple[str, ...] = ()  # statements that aren't `TYPE name;`
 
 
 def module_structs(text: str) -> dict[str, StructDef]:
-    """Every top-level plain struct of a module's text, by name."""
+    """The structs of a module, by name."""
     masked = mask(text)
     structs: dict[str, StructDef] = {}
     for m in _STRUCT_PATTERN.finditer(masked):
@@ -50,7 +48,7 @@ def module_structs(text: str) -> dict[str, StructDef]:
 
 
 def struct_literal(type_name: str, value: Any, structs: Mapping[str, StructDef], path: str) -> str:
-    """`S(...)` for `value`, read member by member. Raises ValueError naming the member at fault."""
+    """`value` as a call of S. Raises ValueError with the member it doesn't fit."""
     struct = structs[type_name]
     if struct.unsupported:
         raise ValueError(f"struct {type_name} has members an [extern] can't fill: {'; '.join(struct.unsupported)} "
@@ -76,7 +74,8 @@ def struct_literal(type_name: str, value: Any, structs: Mapping[str, StructDef],
 
 
 _CONST_PATTERN = re.compile(r'\bconst\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_]\w*)\s*\(')
-_BEFORE_NAME = re.compile(r'(?:([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+|,\s*)$')  # a type, or a declarator's comma
+# a type, or the comma after a declarator
+_BEFORE_NAME = re.compile(r'(?:([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+|,\s*)$')
 _STATEMENTS = frozenset({'return', 'case', 'else'})
 _STEP_PATTERN = re.compile(r'\s*\.\s*([A-Za-z_]\w*)')
 _LITERALS = {
@@ -89,8 +88,7 @@ _LITERALS = {
 
 def _constructor_leaves(text: str, start: int, struct: StructDef, structs: Mapping[str, StructDef],
                         prefix: tuple[str, ...]) -> dict[tuple[str, ...], str] | None:
-    """Member path -> literal text of the constructor whose '(' is at `start`, or None when it
-    isn't plain literals and nested constructors of known structs, one per member."""
+    """The literal of each member of the constructor at `start`, or None if one isn't a literal."""
     depth, args, cursor = 0, [], start + 1
     for i in range(start + 1, len(text)):
         c = text[i]
@@ -116,15 +114,14 @@ def _constructor_leaves(text: str, start: int, struct: StructDef, structs: Mappi
             if inner is None: return None
             leaves.update(inner)
         else:
-            # only its member's own type: `S(1)` makes a float member 1.0, which `1` isn't
+            # `S(1)` makes a float member 1.0, which `1` isn't
             if not (literal := _LITERALS.get(member_type)) or not literal.match(arg): return None
             leaves[path] = arg if not arg.startswith('-') else f'({arg})'
     return leaves
 
 
 def _shadowed_spans(masked: str, names: Mapping[str, int]) -> dict[str, list[tuple[int, int]]]:
-    """Per name, the functions with a parameter or a local of that name. `names` gives where
-    each constant is declared."""
+    """Where the functions are that declare a name of `names` again."""
     words = '|'.join(map(re.escape, names))
     found = []
     for m in re.finditer(rf'(?<![\w.])({words})\s*(?:\[[^\]]*\]\s*)*([=;,)])', masked):
@@ -142,9 +139,10 @@ def _shadowed_spans(masked: str, names: Mapping[str, int]) -> dict[str, list[tup
 
 
 def inline_extern_structs(src: str) -> str:
-    """Replace every `name.member[.member...]` read of a struct constant built from literals (what
-    `[extern] S name;` emits) with the member's literal, so it is a constant integral expression
-    where GLSL wants one (array sizes): a member of a const struct is not one to every driver."""
+    """Replaces each read of such a constant's member by its literal.
+
+    A member of a const struct is not a constant to every driver, as for an array's size.
+    """
     masked = mask(src)
     structs = module_structs(src)
     if not structs: return src
@@ -167,7 +165,7 @@ def inline_extern_structs(src: str) -> str:
         steps = list(_STEP_PATTERN.finditer(masked, m.start(2), m.end(2)))
         path = tuple(step.group(1) for step in steps)
         table = leaves[m.group(1)]
-        for n in range(len(path), 0, -1):  # the longest prefix that is a leaf; a scalar's swizzle stays
+        for n in range(len(path), 0, -1):  # the longest first, as the rest may be a swizzle
             if path[:n] in table:
                 edits.append((m.start(), steps[n - 1].end(), table[path[:n]]))
                 break

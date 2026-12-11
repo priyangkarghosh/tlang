@@ -363,7 +363,8 @@ def parse_declarator_at(
 ) -> tuple[InterfaceDecl, int] | None:
     """The `[buffer]` or `[extern]` member at `start_offset` and where it ends, or None.
 
-    `block_name` is the name Python binds it by, instead of the member's."""
+    `block_name` is the name Python binds it by, instead of the member's.
+    """
     mask = mask_comments_and_strings(src)
     if (end := _find_top_level_semicolon(mask, start_offset)) is None:
         return None
