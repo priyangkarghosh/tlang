@@ -240,3 +240,13 @@ def test_graphics_program_links_and_binds_ssbo(gl_ctx, make_shader_dir):
     pipeline = shader.get_pipeline('gfx')
     buf = gl_ctx.buffer(reserve=4)
     pipeline.bind_ssbo('FragData', buf)  # must not raise
+
+
+def test_a_missing_entry_point_is_named_with_those_there_are(build_manager, make_shader_dir):
+    src = "[shader('compute'), numthreads(1)] void a() {}\n[shader('compute'), numthreads(1)] void b() {}\n"
+    shader = build_manager(make_shader_dir({'m.tlang': src})).get_shader('m')
+    assert shader.get_kernel('b').name == 'b'
+    with pytest.raises(KeyError, match="module 'm' has no kernel 'c': it has a, b"):
+        shader.get_kernel('c')
+    with pytest.raises(KeyError, match="module 'm' has no pipeline 'c': it has none"):
+        shader.get_pipeline('c')

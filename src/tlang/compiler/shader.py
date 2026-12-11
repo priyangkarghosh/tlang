@@ -321,7 +321,7 @@ class Shader:
                 raise TlangAttributeError(
                     self._describe_variant_miss(name, variant), SourceLocation(module=self._name),
                 )
-            return self._kernels[name]
+            return self._named('kernel', self._kernels, name)
 
         key = tuple(sorted(variant.items()))
         if (found := self._variants.get(key)) is not None:
@@ -368,10 +368,16 @@ class Shader:
         return '\n'.join(problems)
 
     def get_program(self, name: str) -> Program:
-        return self._programs[name]
+        return self._named('program', self._programs, name)
 
     def get_pipeline(self, name: str) -> Pipeline:
-        return self._pipelines[name]
+        return self._named('pipeline', self._pipelines, name)
+
+    def _named(self, kind: str, items: Mapping[str, Any], name: str) -> Any:
+        if name in items: return items[name]
+        why = 'it failed to build' if self._failures and name in self._declared_entries else \
+              f"it has {', '.join(items) or 'none'}"
+        raise KeyError(f"module '{self._name}' has no {kind} '{name}': {why}")
 
     def get_source(self, name: str) -> str:
         """The generated GLSL for entry point `name`. Always available for a failed entry
