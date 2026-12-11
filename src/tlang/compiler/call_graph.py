@@ -9,8 +9,6 @@
 import logging
 from collections.abc import Callable, Mapping
 
-import regex as re
-
 from tlang.compiler.dead_code import CALL_SITE_PATTERN
 from tlang.compiler.glsl_scan import macro_bodies, mask, words
 from tlang.errors import SourceLocation, TlangAttributeError

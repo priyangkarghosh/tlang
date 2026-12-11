@@ -6,9 +6,6 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import logging
-logger = logging.getLogger(__name__)
-
 from importlib import metadata as _metadata
 from pathlib import Path as _Path
 

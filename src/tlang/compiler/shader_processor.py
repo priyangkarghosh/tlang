@@ -6,12 +6,12 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import logging
-logger = logging.getLogger(__name__)
-
+import bisect
 import difflib
+import logging
 import re
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 
 from tlang.compiler.extern_structs import module_structs, struct_literal
@@ -27,6 +27,7 @@ from tlang.frontend.interface_registry import (
     ExternConst,
     InterfaceDecl,
     InterfaceKind,
+    InterfaceMember,
     InterfaceTable,
     check_extern_value,
     emit_glsl,
@@ -35,7 +36,9 @@ from tlang.frontend.interface_registry import (
 )
 from tlang.shader_source_line import ShaderSourceLine
 from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import EXTENSION_GROUPS, mask_comments_and_strings
+from tlang.shader_utils import EXTENSION_GROUPS
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True, frozen=True)
@@ -56,6 +59,15 @@ _RASTER_STAGES: frozenset[ShaderStage] = frozenset({
 def _did_you_mean(name: str, candidates: list[str]) -> str:
     matches = difflib.get_close_matches(name, candidates, n=1)
     return f" Did you mean '{matches[0]}'?" if matches else ""
+
+
+def first_difference(a: InterfaceDecl, b: InterfaceDecl) -> tuple[str, str]:
+    """The first member of each that the other doesn't have there."""
+    def render(m: InterfaceMember | None) -> str:
+        return ' '.join([*m.qualifiers, m.type_name, m.name + m.array]) if m else '<nothing>'
+
+    members = ((render(x), render(y)) for x, y in zip_longest(a.members, b.members))
+    return next((pair for pair in members if pair[0] != pair[1]), ('', ''))
 
 
 class ShaderProcessor:
@@ -89,6 +101,10 @@ class ShaderProcessor:
         """The module's `[extern]` constants by name, with values once `resolve_externs` has run."""
         return {e.name: e for e in self.funcs.externs}
 
+    def _report(self, problems: list[str]) -> None:
+        if problems and self.strict: raise TlangAttributeError('\n'.join(problems))
+        for line in problems: logger.warning("%s (continuing: strict=False)", line)
+
     def resolve_externs(self, constants: dict[str, Any]) -> None:
         """Gives each `[extern]` its value, or raises with every one it can't.
 
@@ -97,79 +113,57 @@ class ShaderProcessor:
         problems: list[str] = []
         structs = None
         for decl in self.funcs.externs:
-            if decl.precompile:
-                continue  # each value makes a variant
-
+            if decl.precompile: continue  # each value makes a variant
             if decl.type_name not in EXTERN_TYPES:
-                structs = structs if structs is not None else self._structs_before()
-                literal = self._resolve_struct_extern(decl, constants, structs, problems)
-                if literal is not None:
-                    decl.value, decl.literal, decl.resolved = constants[decl.name], literal, True
-                    self.src_map[decl.line].data = f'const {decl.type_name} {decl.name} = {literal};' + decl.trailing
+                structs = structs or self._structs_before()
+            of = None if decl.type_name in EXTERN_TYPES else structs
+            try: decl.literal = self._extern_literal(decl, constants, of)
+            except ValueError as exc:
+                problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}{exc}")
                 continue
-
-            if decl.name in constants:
-                value = constants[decl.name]
-            elif decl.has_default:
-                value = decl.default_value
-            else:
-                problems.append(
-                    f"{decl.location}: [extern] {decl.type_name} {decl.name} is required but "
-                    f"'{decl.name}' was not supplied -- add constants={{'{decl.name}': <{decl.type_name}>, "
-                    f"...}} to ShaderManager(...), or give it a default: "
-                    f"'[extern] {decl.type_name} {decl.name} = ...;'"
-                )
-                continue
-
-            if (bad := check_extern_value(decl.type_name, value)) is not None:
-                problems.append(
-                    f"{decl.location}: [extern] {decl.type_name} {decl.name} expects {bad}"
-                )
-                continue
-
-            decl.value = value
-            decl.literal = extern_literal(decl.type_name, value)
-            decl.resolved = True
+            decl.value, decl.resolved = constants.get(decl.name, decl.default_value), True
             # `trailing` ends in the newline
-            self.src_map[decl.line].data = f'const {decl.type_name} {decl.name} = {decl.literal};' + decl.trailing
+            self.src_map[decl.line].data = \
+                f'const {decl.type_name} {decl.name} = {decl.literal};{decl.trailing}'
 
-        if problems:
-            message = '\n'.join(problems)
-            if self.strict: raise TlangAttributeError(message)
-            for line in problems: logger.warning("%s (continuing: strict=False)", line)
+        self._report(problems)
+
+    def _extern_literal(
+        self, decl: ExternConst, constants: dict[str, Any],
+        structs: dict[str, tuple[int, Any]] | None,
+    ) -> str:
+        """The constant's value in GLSL. Raises ValueError with the end of a message."""
+        name, kind = decl.name, decl.type_name
+        if structs is not None and (kind not in structs or structs[kind][0] >= decl.line):
+            raise ValueError(
+                f": '{kind}' is not a struct declared earlier in this module (an [extern] takes "
+                f"{', '.join(sorted(EXTERN_TYPES))} or such a struct)")
+        if name not in constants and not decl.has_default:
+            value = f'<{kind}>' if structs is None else f"<a mapping of {kind}'s members>"
+            default = '' if structs is not None else \
+                f", or give it a default: '[extern] {kind} {name} = ...;'"
+            raise ValueError(
+                f" is required but '{name}' was not supplied -- add constants={{'{name}': {value}, "
+                f"...}} to ShaderManager(...){default}")
+
+        value = constants.get(name, decl.default_value)
+        if structs is not None:
+            known = {n: s for n, (_, s) in structs.items()}
+            try: return struct_literal(kind, value, known, name)
+            except ValueError as exc: raise ValueError(f': {exc}') from None
+        if bad := check_extern_value(kind, value): raise ValueError(f' expects {bad}')
+        return extern_literal(kind, value)
 
     def _structs_before(self) -> dict[str, tuple[int, Any]]:
         """The module's structs, with the line each starts on."""
         lines = sorted(self.src_map)
-        text = ''.join(self.src_map[i].data for i in lines)
         starts, offset = [], 0
         for i in lines:
-            starts.append((offset, i))
+            starts.append(offset)
             offset += len(self.src_map[i].data)
-        found = {}
-        for name, struct in module_structs(text).items():
-            line = next(i for start, i in reversed(starts) if start <= struct.offset)
-            found[name] = (line, struct)
-        return found
-
-    def _resolve_struct_extern(self, decl, constants: dict[str, Any], structs: dict[str, tuple[int, Any]],
-                               problems: list[str]) -> str | None:
-        if decl.type_name not in structs or structs[decl.type_name][0] >= decl.line:
-            problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}: '{decl.type_name}' is not a "
-                            f"struct declared earlier in this module (an [extern] takes "
-                            f"{', '.join(sorted(EXTERN_TYPES))} or such a struct)")
-            return None
-        if decl.name not in constants:
-            problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name} is required but '{decl.name}' "
-                            f"was not supplied -- add constants={{'{decl.name}': <a mapping of "
-                            f"{decl.type_name}'s members>, ...}} to ShaderManager(...)")
-            return None
-        try:
-            return struct_literal(decl.type_name, constants[decl.name], {n: s for n, (_, s) in structs.items()},
-                                  decl.name)
-        except ValueError as exc:
-            problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}: {exc}")
-            return None
+        found = module_structs(''.join(self.src_map[i].data for i in lines))
+        return {name: (lines[bisect.bisect(starts, struct.offset) - 1], struct)
+                for name, struct in found.items()}
 
     def _process_global_attrs(self) -> None:
         # all are checked before any raises
@@ -195,10 +189,7 @@ class ShaderProcessor:
 
         self._warn_orphan_stage_functions(referenced)
 
-        if problems:
-            message = '\n'.join(problems)
-            if self.strict: raise TlangAttributeError(message)
-            for line in problems: logger.warning("%s (continuing: strict=False)", line)
+        self._report(problems)
 
     def _process_program_attr(
         self, attr: Attribute, program_locs: dict[str, SourceLocation | None],
@@ -216,59 +207,46 @@ class ShaderProcessor:
             return
         program_locs[name] = loc
 
-        ok = True
+        wrong = len(problems)
         stages: dict[ShaderStage, FunctionDef] = {}
         state: dict[str, str] = {}
-        for token, entry_name in attr.kwargs.items():
+        valid = sorted([*(s.value for s in _RASTER_STAGES), *DRAW_CHOICES])
+
+        def problem(text: str) -> None: problems.append(f"{loc}: Program '{name}'{text}")
+
+        for token, value in attr.kwargs.items():
+            if token not in valid:
+                problem(f": unknown stage or setting '{token}' (valid: {', '.join(valid)})."
+                        f"{_did_you_mean(token, valid)}")
+                continue
             if (choices := DRAW_CHOICES.get(token)) is not None:
-                state[token] = entry_name
-                if entry_name in choices: continue
-                suggestion = _did_you_mean(entry_name, choices)
-                problems.append(f"{loc}: Program '{name}': {token} is {' or '.join(choices)}, not '{entry_name}'.{suggestion}")
-                ok = False
-                continue
-            if token not in (valid := sorted([*(s.value for s in _RASTER_STAGES), *DRAW_CHOICES])):
-                suggestion = _did_you_mean(token, valid)
-                problems.append(f"{loc}: Program '{name}': unknown stage or setting '{token}' (valid: {', '.join(valid)}).{suggestion}")
-                ok = False
-                continue
-            stage = ShaderStage(token)
-
-            if not (candidates := self.funcs.keyed_items.get(entry_name)):
-                suggestion = _did_you_mean(entry_name, sorted(self.funcs.keyed_items))
-                problems.append(f"{loc}: Program '{name}': {token}='{entry_name}' -- no such function.{suggestion}")
-                ok = False
-                continue
-            if len(candidates) > 1:
-                problems.append(f"{loc}: Program '{name}': {token}='{entry_name}' is ambiguous ({len(candidates)} overloads of '{entry_name}' exist)")
-                ok = False
-                continue
-            fn = candidates[0]
-
-            if fn.stage is None:
-                problems.append(f"{loc}: Program '{name}': {token}='{entry_name}' has no stage, such as [vertex]")
-                ok = False
+                state[token] = value
+                if value not in choices:
+                    problem(f": {token} is {' or '.join(choices)}, not '{value}'."
+                            f"{_did_you_mean(value, choices)}")
                 continue
 
-            if fn.stage != stage:
-                problems.append(
-                    f"{loc}: Program '{name}': {token}='{entry_name}' is in the {stage.value} slot, "
-                    f"but '{entry_name}' is [{fn.stage.value}], not [{stage.value}]"
-                )
-                ok = False
-                continue
+            overloads = self.funcs.keyed_items.get(value, [])
+            stage = overloads[0].stage if overloads else None
+            if not overloads:
+                problem(f": {token}='{value}' -- no such function."
+                        f"{_did_you_mean(value, sorted(self.funcs.keyed_items))}")
+            elif len(overloads) > 1:
+                problem(f": {token}='{value}' is ambiguous ({len(overloads)} overloads of "
+                        f"'{value}' exist)")
+            elif stage is None: problem(f": {token}='{value}' has no stage, such as [vertex]")
+            elif stage != token:
+                problem(f": {token}='{value}' is in the {token} slot, but '{value}' is "
+                        f"[{stage.value}], not [{token}]")
+            else: stages[stage] = overloads[0]
 
-            stages[stage] = fn
-
-        if ShaderStage.VERT.value not in attr.kwargs:
-            problems.append(f"{loc}: Program '{name}' requires a vertex stage entry point (vertex=...); none was given")
-            ok = False
+        if 'vertex' not in attr.kwargs:
+            problem(' requires a vertex stage entry point (vertex=...); none was given')
+        # the other way round is legal: its patch size is from glPatchParameteri
         if ShaderStage.TESC in stages and ShaderStage.TESE not in stages:
-            problems.append(f"{loc}: Program '{name}' has a tess_control stage but no tess_eval stage, which it needs")
-            ok = False
-        # TESE without TESC is legal: its patch size is from glPatchParameteri
+            problem(' has a tess_control stage but no tess_eval stage, which it needs')
 
-        if not ok: return
+        if len(problems) > wrong: return
         referenced.update(fn.name for fn in stages.values())
         self.programs[name] = PipelineDef(name, stages, loc, DrawState(**state))
 
@@ -324,10 +302,7 @@ class ShaderProcessor:
         for pdef in self.programs.values():
             self._validate_program_interfaces(pdef, table, quiet, problems)
 
-        if problems:
-            message = '\n'.join(problems)
-            if self.strict: raise TlangAttributeError(message)
-            for line in problems: logger.warning("%s (continuing: strict=False)", line)
+        self._report(problems)
 
     def _resolve_func_iface_refs(
         self, func: FunctionDef, table: InterfaceTable, quiet: Diagnostics, problems: list[str],
@@ -404,20 +379,8 @@ class ShaderProcessor:
             decl_b = table.resolve(in_ref.name, in_ref.location, quiet)
             if decl_a is None or decl_b is None or decl_a.signature == decl_b.signature: continue
 
-            a_txt, b_txt = self._first_signature_diff(decl_a, decl_b)
+            a_txt, b_txt = first_difference(decl_a, decl_b)
             problems.append(
                 f"{self.name}: program '{pdef.name}': '{out_ref.name}' is declared differently in two "
                 f"modules: {decl_a.location} has '{a_txt}' but {decl_b.location} has '{b_txt}'"
             )
-
-    @staticmethod
-    def _first_signature_diff(decl_a: InterfaceDecl, decl_b: InterfaceDecl) -> tuple[str, str]:
-        def render(m) -> str:
-            return ' '.join(f"{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}".split())
-
-        a_members, b_members = decl_a.members, decl_b.members
-        for i in range(max(len(a_members), len(b_members))):
-            a_txt = render(a_members[i]) if i < len(a_members) else '<nothing>'
-            b_txt = render(b_members[i]) if i < len(b_members) else '<nothing>'
-            if a_txt != b_txt: return a_txt, b_txt
-        return '', ''

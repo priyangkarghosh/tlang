@@ -17,7 +17,7 @@ from tlang.compiler.binding_registry import rank_buffers
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.compiler.plan import BuildOptions, Planner, ShaderPlan, VariantKey, describe_module
-from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.compiler.shader_processor import ShaderProcessor, first_difference
 from tlang.errors import SourceLocation, TlangAttributeError, TlangDependencyError, TlangError
 from tlang.frontend.interface_registry import InterfaceTable, extern_literal
 from tlang.shader_source_line import source_text
@@ -110,7 +110,7 @@ class TreePlanner:
                 for decl in self._modules[dep].interfaces:
                     if (existing := declared.get(decl.name)) is None: continue
                     if existing.signature == decl.signature: continue
-                    a_txt, b_txt = ShaderProcessor._first_signature_diff(existing, decl)
+                    a_txt, b_txt = first_difference(existing, decl)
                     problems.append(
                         f"{name}: '{decl.name}' is declared differently in two modules: "
                         f"{existing.location} has '{a_txt}' but {decl.location} has '{b_txt}'"

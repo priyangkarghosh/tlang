@@ -13,7 +13,7 @@ import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.glsl_scan import (
-    declarator_names, function_spans, mask, match_brace, splice, split_top_level, statement_field_names,
+    declarator_names, function_spans, mask, match_brace, splice, statements, statement_field_names,
     used_macros, words,
 )
 
@@ -53,7 +53,7 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
 
             instance_name, block_end = tail.group(1), tail.end()
             body = masked[open_brace + 1:close_brace]
-            field_names = [n for stmt in split_top_level(body)
+            field_names = [n for stmt in statements(body)
                            for n in statement_field_names(stmt)]
 
             # with an instance name, its members are only read through that

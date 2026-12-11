@@ -6,21 +6,24 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import logging
-logger = logging.getLogger(__name__)
-
 import bisect
-from tlang.frontend.attribute import Attribute
-from tlang.errors import SourceLocation, TlangSyntaxError
-from tlang.frontend.interface_registry import ExternConst, InterfaceTable
-from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import mask_comments_and_strings, mask_directives
+import logging
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import NamedTuple
+
 import regex as re
 
+from tlang.errors import SourceLocation, TlangSyntaxError
+from tlang.frontend.attribute import Attribute
+from tlang.frontend.interface_registry import ExternConst, InterfaceTable
 from tlang.shader_source_line import ShaderSourceLine
+from tlang.shader_stages import ShaderStage
+from tlang.shader_utils import (
+    mask_comments_and_strings, mask_directives, match_brace, split_top_level, statement_end,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class InterfaceRef(NamedTuple):
@@ -67,19 +70,6 @@ _PARAM_QUALIFIER_WORDS = frozenset({
 })
 
 
-def _split_top_level(s: str, sep: str) -> list[str]:
-    """`s` split at each `sep` that isn't in brackets."""
-    parts, depth, start = [], 0, 0
-    for i, c in enumerate(s):
-        if c in '([{': depth += 1
-        elif c in ')]}': depth -= 1
-        elif c == sep and depth == 0:
-            parts.append(s[start:i])
-            start = i + 1
-    parts.append(s[start:])
-    return parts
-
-
 def _depth(mask: str, pos: int) -> int:
     """How many braces and parentheses are open at `pos`."""
     return sum(mask.count(c, 0, pos) for c in '({') - sum(mask.count(c, 0, pos) for c in ')}')
@@ -96,17 +86,6 @@ def _is_conditional(code: str, pos: int) -> bool:
     return len(_IF.findall(code, 0, pos)) > len(_ENDIF.findall(code, 0, pos))
 
 
-def _stmt_end(mask: str, start: int) -> int | None:
-    """Where the statement at `start` ends, or None."""
-    depth = 0
-    for i in range(start, len(mask)):
-        c = mask[i]
-        if c in '([{': depth += 1
-        elif c in ')]}': depth -= 1
-        elif c == ';' and depth <= 0: return i
-    return None
-
-
 @lru_cache(maxsize=None)
 def param_type_signature(params: str) -> tuple[str, ...] | None:
     """The types in a parameter list, so that overloads differ. None if they can't be told."""
@@ -114,7 +93,7 @@ def param_type_signature(params: str) -> tuple[str, ...] | None:
     if not params: return ()
 
     sigs: list[str] = []
-    for part in _split_top_level(params, ','):
+    for part in split_top_level(params, ','):
         part = part.strip()
         if not part: return None
 
@@ -210,14 +189,10 @@ class FunctionManager:
 
             line_start = src[:func_start].count('\n') + 1
 
-            def match_brace():
-                brace_depth = 1
-                for i, chr in enumerate(mask[header_end:], start=header_end):
-                    if chr == '{': brace_depth += 1
-                    elif chr == '}': brace_depth -= 1
-                    if not brace_depth: return i
-                raise TlangSyntaxError("Unmatched brace in function", SourceLocation(shader_name, line_start))
-            func_end = match_brace() + 1
+            if (close := match_brace(mask, header_end - 1)) is None:
+                raise TlangSyntaxError(
+                    "Unmatched brace in function", SourceLocation(shader_name, line_start))
+            func_end = close + 1
 
             line_end = src[:func_end].count('\n') + 1
             line_body = {
@@ -291,14 +266,14 @@ class FunctionManager:
             pos = m.end()
             if skipped(m.start()): continue
 
-            if (end := _stmt_end(mask, m.end())) is None: continue
+            if (end := statement_end(mask, m.end())) is None: continue
             stmt = mask[m.end():end]
 
             if not (tm := re.match(r'\s*([A-Za-z_]\w*)\s+', stmt)): continue
             decl_list_offset = m.end() + tm.end()
 
             running = 0
-            for part in _split_top_level(stmt[tm.end():], ','):
+            for part in split_top_level(stmt[tm.end():], ','):
                 if (nm := re.match(r'\s*([A-Za-z_]\w*)', part)):
                     name_offset = decl_list_offset + running + nm.start(1)
                     decl_line = src[:name_offset].count('\n') + 1

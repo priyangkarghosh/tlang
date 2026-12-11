@@ -18,11 +18,10 @@ logger = logging.getLogger(__name__)
 # without a context, glGetError can give an error forever
 _MAX_DRAIN = 32
 
-_ERROR_NAMES = {
-    0x0500: 'GL_INVALID_ENUM', 0x0501: 'GL_INVALID_VALUE', 0x0502: 'GL_INVALID_OPERATION',
-    0x0503: 'GL_STACK_OVERFLOW', 0x0504: 'GL_STACK_UNDERFLOW', 0x0505: 'GL_OUT_OF_MEMORY',
-    0x0506: 'GL_INVALID_FRAMEBUFFER_OPERATION',
-}
+_ERROR_NAMES = {int(error): error.name for error in (
+    GL.GL_INVALID_ENUM, GL.GL_INVALID_VALUE, GL.GL_INVALID_OPERATION, GL.GL_STACK_OVERFLOW,
+    GL.GL_STACK_UNDERFLOW, GL.GL_OUT_OF_MEMORY, GL.GL_INVALID_FRAMEBUFFER_OPERATION,
+)}
 
 # logged quietly from the second time on
 _warned_codes: set[int] = set()
@@ -36,9 +35,8 @@ def _report_stale(codes: list[int], operation: str) -> None:
     names = ', '.join(_error_name(c) for c in codes)
     fresh = [c for c in codes if c not in _warned_codes]
     _warned_codes.update(codes)
-    level = logging.WARNING if fresh else logging.DEBUG
     logger.log(
-        level,
+        logging.WARNING if fresh else logging.DEBUG,
         "Cleared GL error(s) %s left pending by an earlier GL call outside tlang, so they are "
         "not blamed on tlang's %s. They are not tlang's: check the GL calls made before this "
         "one (e.g. with ctx.error after each).", names, operation,
@@ -72,10 +70,7 @@ def call(fn: Callable[..., Any], *args: Any) -> Any:
         return fn(*args)
     except GLError as first:
         stale = [int(first.err)] + drain_errors()
-        try:
-            result = fn(*args)
-        except GLError:
-            raise
+        result = fn(*args)
         _report_stale(stale, getattr(fn, '__name__', repr(fn)))
         return result
 

@@ -11,7 +11,7 @@ from typing import Any
 
 import regex as re
 
-from tlang.compiler.glsl_scan import function_spans, mask, match_brace, redeclared, splice, split_top_level
+from tlang.compiler.glsl_scan import function_spans, mask, match_brace, redeclared, splice, statements
 from tlang.frontend.interface_registry import EXTERN_TYPES, check_extern_value, extern_literal
 
 _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
@@ -35,7 +35,7 @@ def module_structs(text: str) -> dict[str, StructDef]:
         close = match_brace(masked, m.end() - 1)
         if close is None: continue
         members, unsupported = [], []
-        for statement in split_top_level(masked[m.end():close]):
+        for statement in statements(masked[m.end():close]):
             if not statement.strip(): continue
             if (member := _MEMBER_PATTERN.match(statement)) is None:
                 unsupported.append(' '.join(statement.split()))

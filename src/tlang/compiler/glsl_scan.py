@@ -15,6 +15,7 @@ import regex as re
 
 from tlang.errors import SourceLocation
 from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
+from tlang.shader_utils import match_brace, split_top_level
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,6 @@ def mask(src: str) -> str:
 
 _NOT_NEWLINE = re.compile(r'[^\n]')
 _WORD = re.compile(r'\w+')
-_BRACE = re.compile(r'[{}]')
 _BRACKET = re.compile(r'[][(){}]')
 _LINE = re.compile(r'^#line\s+(\d+)\s+"([^"]*)"', re.MULTILINE)
 
@@ -75,15 +75,6 @@ def words(text: str) -> Counter[str]:
     return Counter(_WORD.findall(text))
 
 
-def match_brace(text: str, open_pos: int) -> int | None:
-    """Where the brace at `open_pos` closes, or None."""
-    depth = 0
-    for m in _BRACE.finditer(text, open_pos):
-        depth += 1 if m.group() == '{' else -1
-        if not depth: return m.start()
-    return None
-
-
 def match_bracket(text: str, open_pos: int) -> int | None:
     """Where the bracket of any kind at `open_pos` closes, or None."""
     depth = 0
@@ -111,16 +102,9 @@ def splice(src: str, edits: Iterable[tuple[int, int, str]]) -> str:
     return ''.join(out) + src[cursor:]
 
 
-def split_top_level(body: str) -> list[str]:
+def statements(body: str) -> list[str]:
     """The statements of a block's body. A struct defined in it stays in one."""
-    stmts, depth, start = [], 0, 0
-    for i, c in enumerate(body):
-        if c == '{': depth += 1
-        elif c == '}': depth -= 1
-        elif c == ';' and depth == 0:
-            stmts.append(body[start:i])
-            start = i + 1
-    return stmts
+    return split_top_level(body, ';')[:-1]
 
 
 def declarator_names(decl_list: str) -> list[str]:

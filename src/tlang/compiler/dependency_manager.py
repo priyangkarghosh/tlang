@@ -6,9 +6,6 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import logging
-logger = logging.getLogger(__name__)
-
 import difflib
 import re
 from jinja2 import DictLoader, Environment, StrictUndefined, Template, TemplateSyntaxError, UndefinedError

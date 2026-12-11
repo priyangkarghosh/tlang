@@ -8,9 +8,6 @@
 
 from __future__ import annotations
 
-import logging
-logger = logging.getLogger(__name__)
-
 import difflib
 import math
 import regex as re
@@ -21,7 +18,9 @@ from typing import Any
 from tlang.frontend.attribute_registry import Diagnostics
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import mask_comments_and_strings
+from tlang.shader_utils import (
+    mask_comments_and_strings, match_brace, split_top_level, statement_end,
+)
 
 
 class InterfaceKind(str, Enum):
@@ -192,29 +191,6 @@ def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMembe
         )
 
 
-def _match_brace(text: str, open_pos: int) -> int | None:
-    """Where the brace at `open_pos` closes, or None."""
-    depth = 0
-    for i in range(open_pos, len(text)):
-        if text[i] == '{': depth += 1
-        elif text[i] == '}':
-            depth -= 1
-            if depth == 0: return i
-    return None
-
-
-def _split_top_level(body: str) -> list[tuple[int, int]]:
-    """Where each statement of `body` starts and ends."""
-    spans, depth, start = [], 0, 0
-    for i, c in enumerate(body):
-        if c == '{': depth += 1
-        elif c == '}': depth -= 1
-        elif c == ';' and depth == 0:
-            spans.append((start, i))
-            start = i + 1
-    return spans
-
-
 def _line_at(src: str, offset: int) -> int:
     return src.count('\n', 0, offset) + 1
 
@@ -288,7 +264,7 @@ def parse_struct_at(
     name = header.group(1)
     open_brace = header.end() - 1
 
-    if (close_brace := _match_brace(mask, open_brace)) is None:
+    if (close_brace := match_brace(mask, open_brace)) is None:
         raise TlangSyntaxError(f"struct '{name}': unterminated -- no matching '}}'", loc)
 
     if not (tail := _TAIL_RE.match(mask, close_brace + 1)):
@@ -303,10 +279,10 @@ def parse_struct_at(
 
     body = mask[open_brace + 1:close_brace]
     members: list[InterfaceMember] = []
-    for start, end in _split_top_level(body):
-        stmt = body[start:end]
-        if not stmt.strip(): continue
-        members.extend(_parse_member_statement(stmt, open_brace + 1 + start, src, module, name, kind))
+    start = open_brace + 1
+    for stmt in split_top_level(body, ';')[:-1]:
+        if stmt.strip(): members += _parse_member_statement(stmt, start, src, module, name, kind)
+        start += len(stmt) + 1
 
     if not members:
         raise TlangSyntaxError(f"struct '{name}' declares no members", loc)
@@ -323,15 +299,6 @@ def _synthesize_block_name(member_name: str) -> str:
     return f'{member_name}__blk'
 
 
-def _find_top_level_semicolon(mask: str, start: int) -> int | None:
-    depth = 0
-    for i in range(start, len(mask)):
-        if mask[i] == '{': depth += 1
-        elif mask[i] == '}': depth -= 1
-        elif mask[i] == ';' and depth == 0: return i
-    return None
-
-
 def parse_declarator_at(
     src: str, start_offset: int, module: str, kind: InterfaceKind,
     *, block_name: str | None = None, allow_default: bool = False, **opts: Any,
@@ -341,7 +308,7 @@ def parse_declarator_at(
     `block_name` is the name Python binds it by, instead of the member's.
     """
     mask = mask_comments_and_strings(src)
-    if (end := _find_top_level_semicolon(mask, start_offset)) is None:
+    if (end := statement_end(mask, start_offset)) is None:
         return None
 
     stmt = mask[start_offset:end]

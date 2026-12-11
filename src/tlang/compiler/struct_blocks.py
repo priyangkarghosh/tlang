@@ -9,7 +9,7 @@
 import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN
-from tlang.compiler.glsl_scan import FIELD_QUALIFIER_WORDS, mask, match_brace, splice, split_top_level
+from tlang.compiler.glsl_scan import FIELD_QUALIFIER_WORDS, mask, match_brace, splice, statements
 
 _STRUCT_PATTERN = re.compile(r'\bstruct\s+([A-Za-z_]\w*)\s*\{')
 _RUNTIME_ARRAY_PATTERN = re.compile(r'\[\s*\]\s*$')
@@ -34,16 +34,15 @@ def _runtime_structs(src: str, masked: str) -> tuple[dict[str, list[str]], list[
         if not (tail := _CLOSE_PATTERN.match(masked, close_brace + 1)): continue
 
         body = masked[open_brace + 1:close_brace]
-        offsets, cursor = [], 0
-        for stmt in split_top_level(body):
-            offsets.append((cursor, cursor + len(stmt)))
-            cursor += len(stmt) + 1
-        # without comments, as they go on one line, which a `//` would end
-        statements = [_COMMENT_PATTERN.sub(' ', src[open_brace + 1 + a:open_brace + 1 + b]).strip() for a, b in offsets]
-        statements = [s for s in statements if s]
+        members, start = [], open_brace + 1
+        for stmt in statements(body):
+            # without comments, as they go on one line, which a `//` would end
+            member = _COMMENT_PATTERN.sub(' ', src[start:start + len(stmt)])
+            if member.strip(): members.append(' '.join(member.split()))
+            start += len(stmt) + 1
 
-        if not statements or not _RUNTIME_ARRAY_PATTERN.search(mask(statements[-1])): continue
-        structs[m.group(1)] = [' '.join(s.split()) for s in statements]
+        if not members or not _RUNTIME_ARRAY_PATTERN.search(mask(members[-1])): continue
+        structs[m.group(1)] = members
         spans.append((m.start(), tail.end()))
 
     return structs, spans
@@ -62,9 +61,9 @@ def expand_struct_buffers(src: str) -> str:
         if (close_brace := match_brace(masked, open_brace)) is None: continue
         if not (tail := _CLOSE_PATTERN.match(masked, close_brace + 1)): continue
 
-        statements = [s for s in split_top_level(masked[open_brace + 1:close_brace]) if s.strip()]
-        if len(statements) != 1: continue
-        if not (member := _SHORTHAND_MEMBER_PATTERN.match(statements[0])): continue
+        members = [s for s in statements(masked[open_brace + 1:close_brace]) if s.strip()]
+        if len(members) != 1: continue
+        if not (member := _SHORTHAND_MEMBER_PATTERN.match(members[0])): continue
         qualifiers, type_name, instance = member.groups()
         if type_name not in structs: continue
         if any(q not in FIELD_QUALIFIER_WORDS for q in qualifiers.split()): continue

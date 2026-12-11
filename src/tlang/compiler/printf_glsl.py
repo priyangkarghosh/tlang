@@ -18,50 +18,39 @@ from tlang.shader_utils import mask_comments_and_strings
 
 # one per number of arguments, all uint: with a function per type, GLSL would convert the
 # arguments of a mixed call to fit one, and their values would be lost
-def _signature(arity: int) -> str:
-    params = ['uint tlang_pf_id'] + [f'uint a{i}' for i in range(arity)]
-    return ', '.join(params)
-
-
 def _overload(arity: int, *, real: bool, capacity: int) -> str:
-    sig = _signature(arity)
-    if not real:
-        return f'void printf({sig}) {{}}\n'
+    params = ''.join(f', uint a{i}' for i in range(arity))
+    if not real: return f'void printf(uint tlang_pf_id{params}) {{}}\n'
 
-    lines = [f'void printf({sig}) {{']
-    # a slot is claimed only if it is then written, as the host stops at one that isn't
-    # (see printf_log)
-    lines.append('    uint tlang_pf_pos = ' + RESERVED_FIELD + ';')
-    lines.append('    bool tlang_pf_claimed = false;')
-    lines.append('    uint tlang_pf_slot = 0u;')
-    lines.append(f'    for (int tlang_pf_spin = 0; tlang_pf_spin < {CAS_SPIN_LIMIT}; ++tlang_pf_spin) {{')
-    lines.append(f'        tlang_pf_slot = tlang_pf_pos % {capacity}u;')
-    lines.append(f'        int tlang_pf_dif = int({READY_FIELD}[tlang_pf_slot]) - int(tlang_pf_pos);')
-    lines.append('        if (tlang_pf_dif == 0) {')
-    lines.append(f'            uint tlang_pf_prev = atomicCompSwap({RESERVED_FIELD}, tlang_pf_pos, tlang_pf_pos + 1u);')
-    lines.append('            if (tlang_pf_prev == tlang_pf_pos) { tlang_pf_claimed = true; break; }')
-    lines.append('            tlang_pf_pos = tlang_pf_prev;')
-    lines.append('        } else if (tlang_pf_dif < 0) {')
-    lines.append(f'            atomicAdd({DROPPED_FIELD}, 1u);')
-    lines.append('            return;')
-    lines.append('        } else {')
-    lines.append(f'            tlang_pf_pos = {RESERVED_FIELD};')
-    lines.append('        }')
-    lines.append('    }')
-    lines.append('    if (!tlang_pf_claimed) {')  # it ran out of tries
-    lines.append(f'        atomicAdd({DROPPED_FIELD}, 1u);')
-    lines.append('        return;')
-    lines.append('    }')
-    lines.append(f'    uint tlang_pf_base = tlang_pf_slot * {RECORD_WORDS}u;')
-    lines.append(f'    {DATA_FIELD}[tlang_pf_base] = tlang_pf_id;')
-    for i in range(arity):
-        # the call has cast it to uint
-        lines.append(f'    {DATA_FIELD}[tlang_pf_base + {i + 1}u] = a{i};')
-    # before the ready flag, or the host could read half a record
-    lines.append('    memoryBarrierBuffer();')
-    lines.append(f'    {READY_FIELD}[tlang_pf_slot] = tlang_pf_pos + 1u;')
-    lines.append('}')
-    return '\n'.join(lines) + '\n'
+    # the call has cast each to uint
+    writes = '\n'.join(f'    {DATA_FIELD}[tlang_pf_base + {i + 1}u] = a{i};' for i in range(arity))
+    # a slot is claimed only if it is then written, as the host stops at one that isn't (see
+    # printf_log). its ready flag goes last, or the host could read half a record
+    return f'''\
+void printf(uint tlang_pf_id{params}) {{
+    uint tlang_pf_pos = {RESERVED_FIELD}, tlang_pf_slot = 0u;
+    bool tlang_pf_claimed = false;
+    for (int tlang_pf_spin = 0; tlang_pf_spin < {CAS_SPIN_LIMIT}; ++tlang_pf_spin) {{
+        tlang_pf_slot = tlang_pf_pos % {capacity}u;
+        int tlang_pf_dif = int({READY_FIELD}[tlang_pf_slot]) - int(tlang_pf_pos);
+        if (tlang_pf_dif == 0) {{
+            uint tlang_pf_prev = atomicCompSwap({RESERVED_FIELD}, tlang_pf_pos, tlang_pf_pos + 1u);
+            if (tlang_pf_prev == tlang_pf_pos) {{ tlang_pf_claimed = true; break; }}
+            tlang_pf_pos = tlang_pf_prev;
+        }} else if (tlang_pf_dif < 0) break;
+        else tlang_pf_pos = {RESERVED_FIELD};
+    }}
+    if (!tlang_pf_claimed) {{
+        atomicAdd({DROPPED_FIELD}, 1u);
+        return;
+    }}
+    uint tlang_pf_base = tlang_pf_slot * {RECORD_WORDS}u;
+    {DATA_FIELD}[tlang_pf_base] = tlang_pf_id;
+{writes}
+    memoryBarrierBuffer();
+    {READY_FIELD}[tlang_pf_slot] = tlang_pf_pos + 1u;
+}}
+'''
 
 
 def render_overloads(*, real: bool, capacity: int) -> str:
@@ -77,61 +66,38 @@ def render_buffer_decl(capacity: int) -> str:
 
     `tlang_pf_ready` says of each slot whether it is written, and then whether it is read.
     """
-    return (
-        f'layout(std430) buffer {BUFFER_HANDLE} {{\n'
-        f'    uint {RESERVED_FIELD};\n'
-        f'    uint {DROPPED_FIELD};\n'
-        f'    uint {READY_FIELD}[{capacity}];\n'
-        f'    uint {DATA_FIELD}[];\n'
-        '};\n'
-    )
+    return f'''\
+layout(std430) buffer {BUFFER_HANDLE} {{
+    uint {RESERVED_FIELD};
+    uint {DROPPED_FIELD};
+    uint {READY_FIELD}[{capacity}];
+    uint {DATA_FIELD}[];
+}};
+'''
 
 
 def render_printf_module(*, debug: bool, capacity: int, used: bool) -> str:
     """The GLSL that `printf` needs. Nothing unless `used`, and empty functions unless `debug`."""
-    if not used:
-        return ''
-    if not debug:
-        return '\n#line 1 "TLANG_PRINTF"\n' + render_overloads(real=False, capacity=capacity)
-    return (
-        '\n#line 1 "TLANG_PRINTF"\n'
-        + render_buffer_decl(capacity)
-        + render_overloads(real=True, capacity=capacity)
-    )
+    if not used: return ''
+    buffer = render_buffer_decl(capacity) if debug else ''
+    return '\n#line 1 "TLANG_PRINTF"\n' + buffer + render_overloads(real=debug, capacity=capacity)
 
 
 # only ever calls, as the functions aren't in the text yet
 _PRINTF_CALL_PATTERN = re.compile(r'\bprintf\s*\(')
+_STRING = re.compile(r'"((?:[^"\\]|\\.)*+)"', re.DOTALL)
 _SPEC_PATTERN = re.compile(r'%(.)')
 
-_ESCAPES: dict[str, str] = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', '"': '"', '0': '\0'}
+_ESCAPES: dict[str, str] = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0'}
 
 
 def _unescape(raw: str) -> str:
-    out: list[str] = []
-    i, n = 0, len(raw)
-    while i < n:
-        c = raw[i]
-        if c == '\\' and i + 1 < n:
-            out.append(_ESCAPES.get(raw[i + 1], raw[i + 1]))
-            i += 2
-        else:
-            out.append(c)
-            i += 1
-    return ''.join(out)
+    return re.sub(r'\\(.)', lambda m: _ESCAPES.get(m[1], m[1]), raw, flags=re.DOTALL)
 
 
 def _scan_string_literal(src: str, start: int, loc: SourceLocation) -> tuple[str, int]:
     """The text of the string at `start`, and where it ends."""
-    i, n = start + 1, len(src)
-    while i < n:
-        c = src[i]
-        if c == '\\':
-            i += 2
-            continue
-        if c == '"':
-            return src[start + 1:i], i + 1
-        i += 1
+    if m := _STRING.match(src, start): return m[1], m.end()
     raise TlangAttributeError(
         "printf(...): unterminated string literal (missing closing '\"')",
         loc,

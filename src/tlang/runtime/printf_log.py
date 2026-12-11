@@ -19,7 +19,7 @@ import regex as re
 from moderngl import Context
 
 from tlang.errors import SourceLocation, TlangError
-from tlang.runtime.pinned_buffer import PinnedBuffer, PinnedBufferFallback, create_pinned_buffer
+from tlang.runtime.pinned_buffer import create_pinned_buffer
 
 logger = logging.getLogger(__name__)
 

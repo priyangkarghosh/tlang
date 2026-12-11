@@ -10,7 +10,7 @@ import regex as re
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
 from tlang.compiler.dead_code import INSTANCE_TAIL_PATTERN
 from tlang.compiler.glsl_scan import (
-    macro_bodies, mask, match_brace, split_top_level, statement_field_names,
+    macro_bodies, mask, match_brace, statements, statement_field_names,
 )
 
 _ASSIGN = re.compile(r'\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)')
@@ -104,7 +104,7 @@ def _written_members(source: _Source) -> dict[str, dict[str, bool]]:
         tail = close and INSTANCE_TAIL_PATTERN.match(source.text, close + 1)
         if not tail: continue
         written, instance = found.setdefault(block.group(3), {}), tail.group(1)
-        for stmt in split_top_level(source.text[block.end():close]):
+        for stmt in statements(source.text[block.end():close]):
             for member in statement_field_names(stmt):
                 if instance: name = rf'\b{instance}(?:{_INDEX.pattern})?\s*\.\s*{member}\b'
                 else: name = rf'(?<!\.\s*)\b{member}\b'

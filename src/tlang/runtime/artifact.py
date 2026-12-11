@@ -27,7 +27,6 @@ from tlang.runtime.binding_shadow import (
 )
 from tlang.runtime.buffer_pool import TempHandle
 from tlang.runtime.double import Double
-from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
     BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, Declaration,
     declarations, fits_declared, mismatch_error, read_and_written, use_texture,

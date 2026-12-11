@@ -2,7 +2,7 @@
 # @file          shader_utils.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-10
-# @description   GLSL's extensions and functions, and blanking a text's comments and strings.
+# @description   GLSL's extensions and functions, and finding one's way in its text.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -14,6 +14,7 @@ _MASKED = re.compile(
 )
 _DIRECTIVE = re.compile(r'^[ \t]*#(?:\\\n|[^\n])*', re.MULTILINE)
 _NOT_NEWLINE = re.compile(r'[^\n]')
+_BRACE = re.compile(r'[{}]')
 
 
 def _blank(match: re.Match) -> str:
@@ -35,6 +36,38 @@ def mask_comments_and_strings(src: str, mask_strings: bool = True) -> str:
 def mask_directives(masked: str) -> str:
     """Text masked by `mask_comments_and_strings` with its preprocessor directives blanked too."""
     return _DIRECTIVE.sub(_blank, masked)
+
+
+def match_brace(masked: str, open_pos: int) -> int | None:
+    """Where the brace at `open_pos` closes, or None."""
+    depth = 0
+    for m in _BRACE.finditer(masked, open_pos):
+        depth += 1 if m.group() == '{' else -1
+        if not depth: return m.start()
+    return None
+
+
+def split_top_level(masked: str, separator: str) -> list[str]:
+    """Text split at each `separator` that isn't in brackets."""
+    parts, depth, start = [], 0, 0
+    for i, c in enumerate(masked):
+        if c in '([{': depth += 1
+        elif c in ')]}': depth -= 1
+        elif c == separator and depth == 0:
+            parts.append(masked[start:i])
+            start = i + 1
+    return [*parts, masked[start:]]
+
+
+def statement_end(masked: str, start: int) -> int | None:
+    """Where the statement at `start` ends, or None."""
+    depth = 0
+    for i in range(start, len(masked)):
+        c = masked[i]
+        if c in '([{': depth += 1
+        elif c in ')]}': depth -= 1
+        elif c == ';' and depth <= 0: return i
+    return None
 
 
 # the names `[extend]` takes for a set of extensions
