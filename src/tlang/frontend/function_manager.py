@@ -2,7 +2,7 @@
 # @file          function_manager.py
 # @author        Priyangkar Ghosh
 # @created       2025-06-13
-# @description   Extracts all functions (including kernels) from the shader source.
+# @description   Finds the functions and the top-level declarations of a module.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -23,7 +23,7 @@ from tlang.shader_source_line import ShaderSourceLine
 
 
 class InterfaceRef(NamedTuple):
-    """One [uses(...)] reference, resolved later against the merged table."""
+    """A `[uses(...)]`, looked up when the interfaces of all includes are known."""
     name: str
     direction: str
     location: SourceLocation
@@ -31,23 +31,19 @@ class InterfaceRef(NamedTuple):
 
 @dataclass(frozen=True, slots=True)
 class TopLevelDecl:
-    """One raw (non-`[buffer]`/`[uniforms]`-attribute) top-level declaration --
-    a `const` or a `buffer`/`uniform { ... }` block -- found outside every
-    function body. `ShaderManager` cross-references these by name across a
-    module's include closure the same way it already does for functions."""
+    """A `const`, or a `buffer` or `uniform` block, that no attribute declares."""
     kind: str    # 'const' | 'buffer' | 'uniform'
     name: str
     line: int    # 1-based
 
 
-# matches function declarations with opening brace
+# a function up to its brace
 FUNC_PATTERN = re.compile(r'''
-    ^[ \t]*                          # leading indent only -- \s* would span into a
-                                     # masked-out comment block above the function
-    (?P<ret_type>\w[\w\s\*]*(?:\[[^\]{};]*\])*)\s+  # return type
-    (?P<name>\w+)\s*                 # function name
-    \((?P<params>[^\)]*)\)\s*        # parameter list
-    \{                               # opening brace
+    ^[ \t]*  # not \s*, which would take in a comment above
+    (?P<ret_type>\w[\w\s\*]*(?:\[[^\]{};]*\])*)\s+
+    (?P<name>\w+)\s*
+    \((?P<params>[^\)]*)\)\s*
+    \{
 ''', re.MULTILINE | re.VERBOSE)
 
 # the attributes a line starts with, however many lines they take
@@ -56,22 +52,12 @@ _IF = re.compile(r'^[ \t]*#[ \t]*if', re.MULTILINE)
 _ENDIF = re.compile(r'^[ \t]*#[ \t]*endif\b', re.MULTILINE)
 _NOT_NEWLINE = re.compile(r'[^\n]')
 
-# GLSL control-flow keywords, so `else if (cond) {` isn't mistaken for a function header.
+# `else if (x) {` looks like a function's header
 CONTROL_KEYWORDS: frozenset[str] = frozenset({'if', 'for', 'while', 'switch', 'else', 'do'})
 
-# raw `buffer Name { ... }` / `uniform Name { ... }` blocks -- anchored on the required
-# keyword literal so this never regresses build time the way an unanchored pattern did.
-# `[buffer(std430)]`/`[uniforms(...)]` attribute markers never match: those are followed
-# by '(', not a name then '{'.
+# starts with the keyword, as a pattern with an optional start is slow
 _BLOCK_RE = re.compile(r'\b(buffer|uniform)\s+([A-Za-z_]\w*)\s*\{')
-
-# start of a top-level `const` statement; the statement's end is found separately by
-# scanning forward for a bracket-depth-zero ';' (`_stmt_end`), since a const initializer
-# can itself contain '(', '[' or '{' (e.g. `float[](0.0, 1.0)`).
 _CONST_RE = re.compile(r'\bconst\b')
-
-# qualifiers recognised on a function parameter; anything else in the leading word run is
-# treated as (part of) the parameter's type, not a qualifier.
 _PARAM_QUALIFIER_WORDS = frozenset({
     'in', 'out', 'inout', 'const', 'highp', 'mediump', 'lowp',
     'precise', 'coherent', 'volatile', 'restrict', 'readonly', 'writeonly', 'patch',
@@ -79,9 +65,7 @@ _PARAM_QUALIFIER_WORDS = frozenset({
 
 
 def _split_top_level(s: str, sep: str) -> list[str]:
-    """Split `s` on `sep` at bracket-depth zero only, so a nested `(...)`/`[...]`/`{...}`
-    -- a default-array initializer, a function call inside a const expression -- never
-    gets split on its own internal separators."""
+    """`s` split at each `sep` that isn't in brackets."""
     parts, depth, start = [], 0, 0
     for i, c in enumerate(s):
         if c in '([{': depth += 1
@@ -104,7 +88,7 @@ def _is_conditional(code: str, pos: int) -> bool:
 
 
 def _stmt_end(mask: str, start: int) -> int | None:
-    """Index of the bracket-depth-zero ';' at/after `start`, or None if there isn't one."""
+    """Where the statement at `start` ends, or None."""
     depth = 0
     for i in range(start, len(mask)):
         c = mask[i]
@@ -115,15 +99,7 @@ def _stmt_end(mask: str, start: int) -> int | None:
 
 
 def param_type_signature(params: str) -> tuple[str, ...] | None:
-    """Normalised parameter *type* list for one function's parameter text -- names and
-    whitespace dropped, so two overloads (different types, legal GLSL) read as different
-    keys while a genuine duplicate (same types, maybe different parameter names) collides.
-
-    tlang has no type system: this is textual, not resolved. Returns None when a
-    parameter's shape can't be read with confidence, so a duplicate-declaration check
-    built on top of this can stay silent rather than guess -- see utils.tlang's three
-    `hash` overloads, the false-positive class this guards against.
-    """
+    """The types in a parameter list, so that overloads differ. None if they can't be told."""
     params = params.strip()
     if not params: return ()
 
@@ -149,10 +125,11 @@ def param_type_signature(params: str) -> tuple[str, ...] | None:
             elif (am := re.match(r'(\[[^\]]*\])$', tail)):
                 array = am.group(1)
             else:
-                return None  # unrecognised shape -- stay quiet rather than guess
+                return None
 
         sigs.append(re.sub(r'\s+', '', type_name + array))
     return tuple(sigs)
+
 
 @dataclass(eq=False)
 class FunctionDef:
@@ -169,39 +146,19 @@ class FunctionDef:
     exported: bool = False
     conditional: bool = False  # under an #if, so another may share its name
 
-    # FunctionDefs this function depends on via [link(...)]; their bodies are emitted ahead of
-    # this function's own in its stage source.
-    links: list['FunctionDef'] = field(
-        default_factory=list
-    )
-    attrs: list[Attribute] = field(
-        default_factory=list
-    )
-    config: list[str] = field(
-        default_factory=list
-    )
+    # the [link]ed functions, which go before this one in its source
+    links: list['FunctionDef'] = field(default_factory=list)
+    attrs: list[Attribute] = field(default_factory=list)
+    config: list[str] = field(default_factory=list)
+    iface_refs: list[InterfaceRef] = field(default_factory=list)
 
-    # [uses(...)] references recorded at attach time, resolved later
-    iface_refs: list[InterfaceRef] = field(
-        default_factory=list
-    )
 
 @dataclass
 class FunctionList:
     items: list[FunctionDef]
-    # GLSL permits overloads, so a name may map to more than one FunctionDef; a lookup that
-    # needs exactly one must check the list length and diagnose ambiguity itself.
-    keyed_items: dict[str, list[FunctionDef]]
-
-    # [varyings]/[uniforms]/[buffer] declarations for this module only (ShaderManager merges
-    # in transitive dependencies).
+    keyed_items: dict[str, list[FunctionDef]]  # more than one if overloaded
     interfaces: InterfaceTable = field(default_factory=InterfaceTable)
-
-    # raw (non-attribute) top-level `const`/`buffer`/`uniform` block declarations found
-    # outside every function body, for this module only -- see TopLevelDecl.
     decls: list[TopLevelDecl] = field(default_factory=list)
-
-    # [extern] constant declarations for this module only, in source order -- see ExternConst.
     externs: list[ExternConst] = field(default_factory=list)
 
     def __post_init__(self):
@@ -218,15 +175,14 @@ class FunctionList:
                 return fn
         return None
 
+
 class FunctionManager:
     @staticmethod
     def extract_funcs(shader_name: str, src: str, src_map: dict[int, ShaderSourceLine]) -> FunctionList:
         funcs: list[FunctionDef] = []
         keyed_funcs: dict[str, list[FunctionDef]] = {}
 
-        # Mask used only to locate headers and match braces, so comments/strings/`if (x) {`
-        # can't be mistaken for a function, nor one a macro defines. Bodies are always sliced from
-        # the original `src`.
+        # what comments, strings, directives and attributes hold is not a function
         code = mask_comments_and_strings(src)
         mask = mask_directives(code)
         mask = _ATTRIBUTES.sub(lambda m: _NOT_NEWLINE.sub(' ', m.group()), mask)
@@ -239,7 +195,6 @@ class FunctionManager:
             ret_type = match.group("ret_type").strip()
             params = match.group("params").strip()
 
-            # `else if (cond) {` reads as a two-word header ("else" + "if") -- reject it.
             ret_last_word = ret_type.rsplit(None, 1)[-1] if ret_type else ''
             if ret_last_word in CONTROL_KEYWORDS or name in CONTROL_KEYWORDS:
                 search_pos = match.start() + 1
@@ -247,7 +202,6 @@ class FunctionManager:
 
             line_start = src[:func_start].count('\n') + 1
 
-            # Brace matching runs on the mask, not the original source.
             def match_brace():
                 brace_depth = 1
                 for i, chr in enumerate(mask[header_end:], start=header_end):
@@ -283,7 +237,6 @@ class FunctionManager:
             )
             funcs.append(fdef)
 
-            # GLSL allows overloads -- keep every definition instead of clobbering earlier ones.
             overloads = keyed_funcs.setdefault(name, [])
             if overloads: logger.info("Function '%s' has %d overloads in %s", name, len(overloads) + 1, shader_name)
             overloads.append(fdef)
@@ -296,10 +249,7 @@ class FunctionManager:
 
     @staticmethod
     def _extract_top_level_decls(src: str, code: str, mask: str) -> list[TopLevelDecl]:
-        """Raw `const`/`buffer`/`uniform` block declarations outside every function body.
-        Runs on the same mask already used for header matching, so a lookalike inside a
-        comment or string never surfaces here either.
-        """
+        """The `const`s and blocks outside every function."""
         def skipped(pos: int) -> bool:
             # in a body or a parameter list, or one of several alternatives
             return _depth(mask, pos) > 0 or _is_conditional(code, pos)
@@ -328,6 +278,6 @@ class FunctionManager:
                     name_offset = decl_list_offset + running + nm.start(1)
                     decl_line = src[:name_offset].count('\n') + 1
                     decls.append(TopLevelDecl(kind='const', name=nm.group(1), line=decl_line))
-                running += len(part) + 1  # +1 accounts for the comma `_split_top_level` consumed
+                running += len(part) + 1  # the comma
 
         return decls
