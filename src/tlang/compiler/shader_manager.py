@@ -405,7 +405,7 @@ class ShaderManager:
                 process.src_map[decl.line].data = f'const {decl.type_name} {decl.name} = {decl.literal};' + decl.trailing
 
             dm.modules[name] = Shader.build_map(process.module)
-            variant_common = dm._build(name)
+            variant_common = dm.build(name)
             key = tuple(sorted((decl.name, value) for decl, value in zip(axis_decls, combo)))
             variants[key] = Shader(
                 ctx, name, version, variant_common, process, pref_rank, strict=strict,
