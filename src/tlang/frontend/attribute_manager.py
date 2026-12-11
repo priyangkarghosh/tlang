@@ -21,13 +21,8 @@ from tlang.shader_source_line import ShaderSourceLine
 from tlang.shader_utils import mask_comments_and_strings
 
 
-BLOCK_PATTERN = re.compile(r'\[((?:[^\[\]]|\[[^\[\]]*\])*)\]',re.DOTALL) # support for one nested bracket
-# The maximal run of '[...]' blocks (optionally separated by whitespace) starting at the
-# beginning of an attribute line/block. Attribute matching is confined to this run -- not the
-# whole accumulated `line_str` -- so a `[]` (or `[16]`, `[{{ N }}]`, ...) inside trailing GLSL on
-# the same line (e.g. the `[buffer]` single-declarator shorthand's `vec2 name[];`) is never
-# mistaken for another attribute block.
-_ATTR_RUN_PATTERN = re.compile(r'^(?:\s*\[(?:[^\[\]]|\[[^\[\]]*\])*\])*', re.DOTALL)
+_BLOCK_OPEN = re.compile(r'\s*\[')
+_PROTOTYPE = re.compile(r'\s*[A-Za-z_]\w*(?:\s+(?!layout\b)\w+)+\s*\(')
 ATTR_PATTERN = re.compile(
     r'''
     (?P<name>\w+!?)          # attribute name: shader / include / glsl / …
@@ -89,7 +84,23 @@ ARG_PATTERN = re.compile(r"""
 # with '[' and has no matching top-level ']' before the next comma still falls through to it.
 
 
-# class to extract anything in the form []
+def _leading_blocks(masked: str) -> tuple[list[tuple[int, int]], int]:
+    """The inside of each '[...]' that `masked` starts with, and where the last one ends."""
+    blocks: list[tuple[int, int]] = []
+    end = 0
+    while (opening := _BLOCK_OPEN.match(masked, end)):
+        depth = 0
+        for i in range(opening.end() - 1, len(masked)):
+            if masked[i] == '[': depth += 1
+            elif masked[i] == ']': depth -= 1
+            if not depth: break
+        else:
+            break
+        blocks.append((opening.end(), i))
+        end = i + 1
+    return blocks, end
+
+
 class AttributeManager:
     @classmethod
     def match_attr(cls, attr_str: str, location: SourceLocation | None = None) -> Attribute | None:
@@ -142,14 +153,12 @@ class AttributeManager:
         cls, block_str: str, location: SourceLocation | None = None,
         diagnostics: Diagnostics | None = None,
     ) -> list[Attribute]:
-        buffer: list[str] = []
         attrs: list[Attribute] = []
-        stack_depth: int = 0
+        stack_depth = start = 0
 
         # Paren depth and top-level commas are decided on a masked copy, so a comment inside
         # one attribute's argument list can't desync the split (a stray '(' or a ',' in a
-        # `//` or `/* */` comment no longer fools the depth counter). The actual characters
-        # -- comment text included -- still come from block_str itself via `buffer`.
+        # `//` or `/* */` comment no longer fools the depth counter).
         masked = mask_comments_and_strings(block_str)
 
         # Without a collector (direct calls, tests) this raises; with one it honours `strict`.
@@ -157,28 +166,28 @@ class AttributeManager:
             if diagnostics is None: raise TlangSyntaxError(message, location)
             diagnostics.fail(message, location, TlangSyntaxError)
 
-        def flush_buffer():
-            text = ''.join(buffer).strip()
-            buffer.clear()
-            if not text: return
+        def take(end: int) -> None:
+            part = masked[start:end]  # blank where a comment comes before or after the attribute
+            if not part.strip(): return
+            text = block_str[start + len(part) - len(part.lstrip()):start + len(part.rstrip())]
             if (attr := cls.match_attr(text, location)) is None:
                 fail(f"Malformed attribute '{text}' in [{block_str.strip()}]. "
                      f"Expected 'name' or 'name(args)'.")
                 return
             attrs.append(attr)
 
-        for c, mc in zip(block_str, masked):
-            if mc == '(': stack_depth += 1
-            elif mc == ')': stack_depth -= 1
-
-            if mc == ',' and not stack_depth: flush_buffer()
-            else: buffer.append(c)
+        for i, c in enumerate(masked):
+            if c == '(': stack_depth += 1
+            elif c == ')': stack_depth -= 1
+            elif c == ',' and not stack_depth:
+                take(i)
+                start = i + 1
 
         if stack_depth != 0:
             fail(f"Unbalanced parentheses in attribute block [{block_str.strip()}]"
                  f" ({'missing' if stack_depth > 0 else 'unexpected'} ')')")
             return attrs
-        flush_buffer()
+        take(len(masked))
         return attrs
 
     @classmethod
@@ -211,6 +220,7 @@ class AttributeManager:
         if spec.deferred:
             # Resolved later, in ShaderProcessor, once this function's stage is known.
             if fn := funcs.find_next(index): fn.attrs.append(attr)
+            else: diagnostics.fail(f"[{attr.name}]: no function follows it", attr.location)
             return f"//<<ATTR '{attr.name}'>>//\n", False
 
         assert spec.handler is not None, f"attribute '{attr.name}' is non-deferred but has no handler"
@@ -293,16 +303,15 @@ class AttributeManager:
         **kwargs
     ) -> tuple[int, str]:
         # Accumulate the (possibly multi-line) '[...]' block without mutating `map` yet, so a
-        # raised error leaves the source map untouched. Bracket depth is measured on a masked
-        # copy of each line so a stray '['/']' in a comment or string can't desync the span.
-        start_index = index
-        line_str, depth = '', 0
+        # raised error leaves the source map untouched. Brackets are found on a masked copy, so
+        # one in a comment or string can't desync the span.
+        start_index, init = index, map[index].data
+        line_str = init
         while True:
-            line_str += (line := map[index].data)
-            masked = mask_comments_and_strings(line)
-            depth += masked.count('[') - masked.count(']')
-            if depth <= 0 or (index + 1) not in map: break
+            masked = mask_comments_and_strings(line_str)
+            if masked.count('[') <= masked.count(']') or (index + 1) not in map: break
             index += 1
+            line_str += map[index].data
         end_index = index
 
         def handle_attr(attr: Attribute, tail: str) -> tuple[str, bool]:
@@ -321,14 +330,24 @@ class AttributeManager:
         # it always has been), and only when that attribute actually claims it (`ctx.result` /
         # `ctx.tail_consumed`, e.g. `[buffer]`'s same-line shorthand) is the raw tail withheld
         # from the default verbatim append.
-        run_end = _ATTR_RUN_PATTERN.match(line_str).end()
+        location = map[start_index].location(start_index)
+        blocks, run_end = _leading_blocks(masked)
         tail = line_str[run_end:]
+        if _BLOCK_OPEN.match(masked, run_end):
+            diagnostics.fail(f"'{tail.strip().splitlines()[0]}' has no closing ']'", location, TlangSyntaxError)
+            return start_index, init
 
         attrs: list[Attribute] = []
-        for match in BLOCK_PATTERN.finditer(line_str, 0, run_end):
-            for attr in cls.split_attr_block(match.group(1).strip(), map[start_index].location(start_index), diagnostics):
-                attr.location = map[start_index].location(start_index)
+        for start, end in blocks:
+            for attr in cls.split_attr_block(line_str[start:end].strip(), location, diagnostics):
+                attr.location = location
                 attrs.append(attr)
+
+        if scope is Scope.GLOBAL and attrs and _PROTOTYPE.match(masked, run_end):
+            diagnostics.fail(
+                f"[{attrs[-1].name}] goes on a function's definition, not on a declaration of it "
+                f"('{tail.strip().splitlines()[0]}')", location, TlangSyntaxError,
+            )
 
         out_line, tail_consumed = '', False
         for i, attr in enumerate(attrs):

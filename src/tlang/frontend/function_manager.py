@@ -45,11 +45,15 @@ class TopLevelDecl:
 FUNC_PATTERN = re.compile(r'''
     ^[ \t]*                          # leading indent only -- \s* would span into a
                                      # masked-out comment block above the function
-    (?P<ret_type>\w[\w\s\*]*)\s+     # return type
+    (?P<ret_type>\w[\w\s\*]*(?:\[[^\]{};]*\])*)\s+  # return type
     (?P<name>\w+)\s*                 # function name
     \((?P<params>[^\)]*)\)\s*        # parameter list
     \{                               # opening brace
 ''', re.MULTILINE | re.VERBOSE)
+
+# the attributes a line starts with, however many lines they take
+_ATTRIBUTES = re.compile(r'^[ \t]*(?:(?P<block>\[(?:[^\[\]]++|(?&block))*+\])[ \t]*)+', re.MULTILINE)
+_NOT_NEWLINE = re.compile(r'[^\n]')
 
 # GLSL control-flow keywords, so `else if (cond) {` isn't mistaken for a function header.
 CONTROL_KEYWORDS: frozenset[str] = frozenset({'if', 'for', 'while', 'switch', 'else', 'do'})
@@ -195,7 +199,7 @@ class FunctionList:
         self.starts: list[int] = [fn.line_start for fn in self.items]
 
     def find_next(self, line: int) -> FunctionDef | None:
-        i = bisect.bisect_right(self.starts, line)
+        i = bisect.bisect_left(self.starts, line)
         return self.items[i] if i < len(self.items) else None
 
     def find_within(self, line: int) -> FunctionDef | None:
@@ -218,10 +222,11 @@ class FunctionManager:
         # can't be mistaken for a function, nor one a macro defines. Bodies are always sliced from
         # the original `src`.
         mask = mask_directives(mask_comments_and_strings(src))
+        mask = _ATTRIBUTES.sub(lambda m: _NOT_NEWLINE.sub(' ', m.group()), mask)
 
         search_pos: int = 0
         while match := FUNC_PATTERN.search(mask, search_pos):
-            func_start, header_end = match.span()  # span of the function header only
+            func_start, header_end = match.start('ret_type'), match.end()
 
             name = match.group("name")
             ret_type = match.group("ret_type").strip()
@@ -230,7 +235,7 @@ class FunctionManager:
             # `else if (cond) {` reads as a two-word header ("else" + "if") -- reject it.
             ret_last_word = ret_type.rsplit(None, 1)[-1] if ret_type else ''
             if ret_last_word in CONTROL_KEYWORDS or name in CONTROL_KEYWORDS:
-                search_pos = func_start + 1
+                search_pos = match.start() + 1
                 continue
 
             line_start = src[:func_start].count('\n') + 1
@@ -250,6 +255,10 @@ class FunctionManager:
                 index: src_map.pop(index)
                 for index in range(line_start, line_end + 1) if index in src_map
             }
+            before = src[src.rfind('\n', 0, func_start) + 1:func_start]
+            if before.strip():  # its attributes, left for AttributeManager
+                src_map[line_start] = ShaderSourceLine(shader_name, before + '\n')
+                line_body[line_start].data = line_body[line_start].data[len(before):]
 
             logger.info("Found function '%s' in %s", name, shader_name)
 

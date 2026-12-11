@@ -235,6 +235,15 @@ def _coerce_param(p: Param, raw: str, resolve_alias: Callable[[str], str], label
             raise TlangAttributeError(f"{label}: '{p.name}' must be one of {{{', '.join(p.choices)}}} (got '{raw}')", loc)
     return _COERCERS[p.type](raw, f"{label}({p.name}=...)", loc)
 
+def _check_positional(params: tuple[Param, ...], attr: Attribute) -> None:
+    takes = [p.name for p in params if p.positional is not None]
+    if len(attr.args) <= len(takes): return
+    named = [f'{p.name}=...' for p in params if p.positional is None]
+    raise TlangAttributeError(
+        f"{_label(attr)}: unexpected argument '{attr.args[len(takes)]}' "
+        f"(expected: {', '.join(takes + named)})", attr.location,
+    )
+
 def bind_params(
     params: tuple[Param, ...], attr: Attribute, resolve_alias: Callable[[str], str], variadic: bool = False,
 ) -> dict[str, Any]:
@@ -255,6 +264,7 @@ def bind_params(
         else:
             raise TlangAttributeError(f"{label}: missing required argument '{p.name}'", loc)
     if not variadic:
+        if params: _check_positional(params, attr)
         for k in attr.kwargs:
             if k not in by_name:
                 raise TlangAttributeError(f"{label}: unknown argument '{k}' (expected: {', '.join(by_name) or '(none)'})", loc)
@@ -267,6 +277,7 @@ def bind_update(
     settings dict that already holds defaults for everything else."""
     label, loc = _label(attr), attr.location
     by_name = {p.name: p for p in params}
+    _check_positional(params, attr)
     out: dict[str, Any] = {}
     for k, raw in attr.kwargs.items():
         if (p := by_name.get(k)) is None:

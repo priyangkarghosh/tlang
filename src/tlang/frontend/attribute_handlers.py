@@ -50,9 +50,12 @@ class AttributeHandlers:
     def shader(ctx: AttrCtx, args: dict[str, Any]) -> None:
         if not isinstance(funcs := ctx.funcs, FunctionList) or ctx.index is None:
             raise TlangAttributeError("[shader]: internal error -- missing function context", ctx.attr.location)
-        if fn := funcs.find_next(ctx.index):
-            if fn.stage: raise TlangAttributeError(f"Function '{fn.name}' already has a stage set.", ctx.attr.location)
-            fn.stage = ShaderStage.from_token(args['stage'])
+        if not (fn := funcs.find_next(ctx.index)):
+            ctx.diagnostics.fail("[shader]: no function follows it", ctx.attr.location)
+            return
+        if fn.stage: raise TlangAttributeError(f"Function '{fn.name}' already has a stage set.", ctx.attr.location)
+        try: fn.stage = ShaderStage.from_token(args['stage'])
+        except ValueError as exc: raise TlangAttributeError(f"[shader]: {exc}", ctx.attr.location) from None
 
     @staticmethod
     def program(ctx: AttrCtx, args: dict[str, Any]) -> None:
@@ -122,6 +125,7 @@ class AttributeHandlers:
         if not isinstance(funcs := ctx.funcs, FunctionList) or ctx.index is None:
             raise TlangAttributeError("[export]: internal error -- missing function context", ctx.attr.location)
         if fn := funcs.find_next(ctx.index): fn.exported = True
+        else: ctx.diagnostics.fail("[export]: no function follows it", ctx.attr.location)
 
     @staticmethod
     def numthreads(ctx: AttrCtx, args: dict[str, Any]) -> None:
