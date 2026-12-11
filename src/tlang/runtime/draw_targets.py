@@ -89,6 +89,8 @@ def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None) 
     """Sets what is drawn to and how, then puts things back."""
     ctx, framebuffer = mgl.get_context(), _framebuffer(to)
     before = ctx.fbo
+    # else this one would stay in use, and moderngl would use it once it's released
+    if before is None or is_released(before): before = ctx.detect_framebuffer(0)
     framebuffer.use()
     framebuffer.scissor = None
     if clear is not False: framebuffer.clear(*(() if clear is True else clear))
@@ -112,4 +114,4 @@ def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None) 
             ctx.depth_func = '<'
         if srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
         framebuffer.scissor = None
-        if before is not None and not is_released(before): before.use()
+        before.use()

@@ -95,6 +95,59 @@ def test_an_unknown_format_is_refused(gl_ctx):
     with pytest.raises(TlangError, match='only a plain 2D'): Texture((4, 4), 'srgb8_alpha8', layers=2)
 
 
+@pytest.mark.parametrize('kwargs, says', [
+    (dict(size=(0, 4)), r"two or three whole numbers, not \(0, 4\)"),
+    (dict(size=(4.0, 4.0)), 'two or three whole numbers'),
+    (dict(size=4), 'two or three whole numbers, not 4'),
+    (dict(size=(10 ** 6, 1)), "the driver can't make <Texture rgba8 1000000x1>"),
+    (dict(size=(4, 4), layers=-1), "can't have -1 layers"),
+    (dict(size=(4, 4), levels=0), 'has 1 to 3 levels, not 0'),
+    (dict(size=(4, 4), levels=4), 'has 1 to 3 levels, not 4'),
+    (dict(size=(4, 4), format='r32ui', levels=2), "of integers, as 'r32ui' is, has just one level"),
+    (dict(size=(4, 4), format='depth', layers=2), "only a plain 2D texture can be 'depth'"),
+    (dict(size=(4, 4, 4), format='depth'), "only a plain 2D texture can be 'depth'"),
+    (dict(size=(4, 4), format='RGBA8'), "no texture format 'RGBA8'. Did you mean 'rgba8'?"),
+    (dict(size=(4, 4), swizzle=None), "swizzle=None isn't four of 'RGBA01'"),
+])
+def test_a_texture_that_cant_be_is_refused(gl_ctx, kwargs, says):
+    with pytest.raises(TlangError, match=says): Texture(**kwargs)
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+@pytest.mark.parametrize('kind, upload, says', [
+    ({}, dict(pixels=np.zeros((8, 8, 4))), '8x8 pixels of <Texture rgba32f 8x8> are 1024 bytes, not 2048 of float64'),
+    ({}, dict(pixels=bytes(1020)), 'are 1024 bytes, not 1020'),
+    ({}, dict(pixels=bytes(1024), size=(4, 4)), '4x4 pixels of .* are 256 bytes, not 1024'),
+    ({}, dict(pixels=bytes(256), size=(4, 4), at=(5, 0)), r"can't take pixels at=\(5, 0\), size=\(4, 4\), layer=0"),
+    ({}, dict(pixels=bytes(256), size=(4, 4), at=(-1, 0)), "can't take pixels"),
+    ({}, dict(pixels=bytes(1024), layer=1), "can't take pixels"),
+    (dict(layers=2), dict(pixels=bytes(2048)), 'are 1024 bytes, not 2048'),
+    (dict(layers=2), dict(pixels=bytes(1024), layer=2), "can't take pixels"),
+    (dict(size=(8, 8, 2)), dict(pixels=bytes(1024), size=(8, 8)), 'a 3D texture is uploaded whole'),
+])
+def test_an_upload_that_doesnt_fit_is_refused(gl_ctx, kind, upload, says):
+    with pytest.raises(TlangError, match=says): Texture(**dict(size=(8, 8), format='rgba32f') | kind).upload(**upload)
+
+
+def test_a_level_it_doesnt_have_is_refused(gl_ctx):
+    for n in (-1, 2, 'x'):
+        with pytest.raises(TlangError, match=f'no level {n}: its levels go from 0 to 1'): light(levels=2).level(n)
+
+
+@pytest.mark.parametrize('other', [dict(format='r8'), dict(size=(4, 4)), dict(size=(8, 8, 8))])
+def test_a_copy_that_doesnt_fit_is_refused(gl_ctx, other):
+    with pytest.raises(TlangError, match="can't copy 8x8 pixels of <Texture rgba32f 8x8>"):
+        light().copy_to(Texture(**dict(size=(8, 8), format='rgba32f') | other))
+
+
+@pytest.mark.parametrize('format', ['rgb10_a2', 'r11f_g11f_b10f'])
+def test_a_kernel_writes_the_packed_formats(k, format):
+    t, into = Texture((8, 8), format), Buffer(8)
+    k.store.dispatch(_tex=t, _colour=(1, 0, 1, 1))
+    k.peek.dispatch(_tex=t, items=into)
+    assert floats(into)[1] == 1
+
+
 def test_uploads_follow_one_another(gl_ctx):
     t = light()
     for n in range(8):
@@ -246,6 +299,15 @@ def test_a_released_target_is_forgotten(gl_ctx, k):
     g.launch()
     t.release()
     with pytest.raises(TlangBindingError, match='released'): g.launch()
+
+
+def test_a_released_target_isnt_in_use(gl_ctx, k):
+    gl_ctx.fbo = None  # as in a context without a window
+    t = light()
+    k.plain.rasterize(4, to=t)
+    t.release()
+    gl_ctx.framebuffer([gl_ctx.texture((4, 4), 4)])
+    assert gl_ctx.error == 'GL_NO_ERROR'
 
 
 def test_it_may_follow_a_released_framebuffer(gl_ctx, k):
