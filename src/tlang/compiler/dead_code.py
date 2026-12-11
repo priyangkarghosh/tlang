@@ -2,10 +2,8 @@
 # @file          dead_code.py
 # @author        Priyangkar Ghosh
 # @created       2025-07-13
-# @description   Dead-code elimination for generated GLSL: strips SSBO/uniform blocks and whole
-#                functions unreachable from `main`, plus the diagnostic for a call that resolves
-#                to no definition at all. All three share one reachability analysis, walked over
-#                masked text via `glsl_scan`.
+# @description   Removes the functions, blocks, samplers and images `main` never uses. The driver
+#                counts the ones a shader declares, so unused ones can fail the link.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -20,23 +18,17 @@ from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
 
 logger = logging.getLogger(__name__)
 
-# Optional instance name (and array suffix) between a block's '}' and its ';'.
+# the rest of a block after its '}'
 INSTANCE_TAIL_PATTERN = re.compile(r"\s*(\w+)?(?:\s*\[[^\]]*\])?\s*;")
 
-# An identifier immediately followed by '(' -- a call site, a function header, OR a builtin/
-# type-constructor invocation (`vec4(...)`, `atomicAdd(...)`). Builtins are never keys in the
-# function map this module builds, so they fall out of consideration on their own -- nothing
-# here special-cases them.
+# a call, a function's header or a type's constructor
 CALL_SITE_PATTERN = re.compile(r'\b([A-Za-z_]\w*)\s*\(')
 
 
 def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform')) -> str:
-    """Strip blocks of each kind in `keywords` whose fields are never referenced elsewhere in `src`.
+    """Removes the blocks nothing names, keeping any that may be used.
 
-    A best-effort identifier scan with no notion of scope, biased toward keeping when
-    uncertain (a wrongly-kept block costs a binding slot; a wrongly-removed one is a
-    compile error). An instance-named block is searched for by its instance name. Must
-    run before `allocate_artifact` so bindings are only spent on survivors.
+    `remove_dead_functions` must run first, and the bindings be assigned after.
     """
     masked = mask(src)
     macros = used_macros(src, masked)
@@ -61,8 +53,7 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
             field_names = [n for stmt in split_top_level(body)
                            for n in statement_field_names(stmt)]
 
-            # an instance-named block is only ever referenced through the
-            # instance (`inst.field`), never the bare field names
+            # with an instance name, its members are only read through that
             search_names = [instance_name] if instance_name else field_names
             if not search_names:
                 logger.warning("DCE: %s block '%s' has no field/instance name to check -- keeping.", keyword, block_name)
@@ -70,15 +61,14 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
 
             rest = f'{masked[:lm.start()]} {macros} {masked[block_end:]}'
             if any(re.search(r'\b' + re.escape(n) + r'\b', rest) for n in search_names):
-                continue  # at least one name is referenced elsewhere -- keep
+                continue
 
             removable.append((lm.start(), block_end))
 
     if not removable: return src
     removable.sort()
 
-    # Replace each removed span with blank lines (not a deletion) so #line-based
-    # diagnostics further down the module stay line-accurate.
+    # the newlines stay, to keep the lines of errors right
     out, cursor = [], 0
     for start, end in removable:
         out.append(src[cursor:start])
@@ -89,12 +79,7 @@ def remove_dead_blocks(src: str, keywords: tuple[str, ...] = ('buffer', 'uniform
 
 
 def remove_dead_opaque(src: str) -> str:
-    """Strip sampler and image uniform declarations whose name is never used elsewhere in `src`.
-
-    A module may declare its images (or samplers) together in one [uniforms] struct, more of
-    them than any one kernel uses. Left in, each would take a texture or image unit, and a
-    kernel could run out of units it never needed. Must run before the units are allocated.
-    """
+    """Removes the samplers and images nothing names."""
     masked = mask(src)
     uses = f'{masked} {used_macros(src, masked)}'
     removable: list[tuple[int, int]] = []
@@ -117,18 +102,9 @@ def remove_dead_opaque(src: str) -> str:
 
 
 def _function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
-    """Every top-level function definition in `masked`, in source order.
+    """Each function in `masked`: its name, where it starts and ends, and where its body does.
 
-    Each entry is `(name, def_start, def_end, body_start, body_end)` where
-    `[def_start, def_end)` spans the whole definition (header + body, for
-    blanking) and `[body_start, body_end)` spans just the body (for a callee
-    scan that must not mistake a function's own header for a call to itself).
-
-    Reuses `FunctionManager.FUNC_PATTERN`/`CONTROL_KEYWORDS` so a multi-line
-    parameter list (its `[^\\)]*` spans newlines) and an `else if (` false
-    match are handled identically to real function extraction. Returns
-    `None` -- "do nothing, bias toward keeping" -- on an unbalanced brace,
-    the same policy `remove_dead_blocks` applies per-block.
+    None if a brace never closes.
     """
     spans: list[tuple[str, int, int, int, int]] = []
     pos = 0
@@ -157,21 +133,9 @@ def _function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
 def _analyze_reachability(
     src: str,
 ) -> tuple[list[tuple[str, int, int, int, int]], set[str], set[str]] | None:
-    """Walks the call graph of `src` from `main`, on masked text.
+    """The functions, the names of those that `main` reaches, and the calls that reach none.
 
-    Returns `(spans, reachable_names, unresolved_calls)`:
-      - `spans`: every top-level function definition, as `_function_spans` returns.
-      - `reachable_names`: function names reachable from `main`, keyed by NAME (an
-        overload group is one node -- if any overload is called, the name is reachable
-        and every body sharing it is kept; a textual walk cannot resolve overloads, and
-        over-inclusion is the safe direction).
-      - `unresolved_calls`: names called from `main`, from a name in `reachable_names`,
-        or from module-scope code (outside any function -- a global initializer counts
-        as a root, same as `main`), that resolve to no definition anywhere in `src`.
-        Builtins/type-constructors end up here and are simply never looked up further.
-
-    Returns `None` -- do nothing -- when the text can't be safely analyzed (unbalanced
-    braces) or has no `main` to root the walk at.
+    Overloads count as one. None if `src` has no `main` or a brace that never closes.
     """
     masked = mask(src)
     if (spans := _function_spans(masked)) is None: return None
@@ -221,17 +185,7 @@ def _analyze_reachability(
 
 
 def remove_dead_functions(src: str) -> str:
-    """Blanks every top-level function definition in `src` unreachable from `main`.
-
-    Must run before `remove_dead_blocks` (and before `allocate_artifact`) so the block
-    DCE sees only text `main` can actually reach -- otherwise an `[export()]`ed helper
-    that this particular entry point never calls still keeps whatever SSBO/UBO blocks
-    it touches alive. Same bias as `remove_dead_blocks`: keep when uncertain, since a
-    wrongly-removed function is a loud compile error, never silent wrongness.
-
-    Blanks with `'\\n' * newline-count`, exactly like `remove_dead_blocks`, so `#line`
-    directives further down the unit stay line-accurate.
-    """
+    """Removes the functions `main` never reaches."""
     if (analysis := _analyze_reachability(src)) is None: return src
     spans, reachable, _ = analysis
 
@@ -249,19 +203,7 @@ def remove_dead_functions(src: str) -> str:
 
 
 def find_missing_export_calls(src: str) -> set[str]:
-    """Names called from `main`-reachable code (or module scope) in `src` that resolve
-    to no function definition anywhere in `src` itself.
-
-    `Shader._build` must call this before `remove_dead_functions` touches the same
-    `src`: this diagnostic exists to name the fix for a helper that was never emitted
-    at all, and once DFE runs the reachable call sites it needs are the only evidence
-    that a call happened -- checking after would mean re-deriving exactly what DFE just
-    threw away, for no benefit.
-
-    A name that comes back here is either a builtin/type-constructor (not this
-    diagnostic's concern) or a real problem for the caller to classify against whatever
-    it knows about the project's module-scope functions (same file, `[include]` closure).
-    """
+    """The calls `main` reaches that `src` has no function for, GLSL's own among them."""
     if (analysis := _analyze_reachability(src)) is None: return set()
     _, _, reachable_unresolved = analysis
     return reachable_unresolved
