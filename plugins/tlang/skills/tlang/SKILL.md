@@ -97,6 +97,8 @@ shaders.glow.glow.rasterize(4, instances=n, to=texture, clear=True, sparks=buf, 
   `[buffer] struct Counts { uint a; uint b; };`, bound as `Counts`, whose members the shader names alone: `a`.
 - **`[extern] int SIZE;`** is a constant that Python gives, usable anywhere, as in `[compute(SIZE)]`. Prefer it to
   `#define SIZE {{ SIZE }}`.
+- **`SUBGROUP_SIZE`** is a constant in every shader, the card's, so it may be an array's size or a work group's, as in
+  `[compute(SUBGROUP_SIZE)]`.
 - **`[varyings]`** is for `[in(Name)]` and `[out(Name)]`, of which a stage takes one each. A fragment stage's output is
   `[glsl(out vec4 colour;)]`.
 - **Geometry and tessellation stages array their inputs by themselves**: index `color[i]`, and declare no `[]`.

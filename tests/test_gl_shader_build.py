@@ -16,6 +16,8 @@ import struct
 
 import pytest
 
+import tlang
+
 pytestmark = pytest.mark.gl
 
 
@@ -221,3 +223,20 @@ def test_graphics_program_links_and_binds_ssbo(gl_ctx, make_shader_dir):
     pipeline = shader.pipelines['gfx']
     buf = gl_ctx.buffer(reserve=4)
     pipeline.bind(FragData=buf)  # must not raise
+
+
+def test_the_subgroup_size_is_a_constant(gl_ctx, make_shader_dir, build_manager):
+    source = """
+[buffer] uint sizes[];
+shared uint held[SUBGROUP_SIZE];
+[compute(SUBGROUP_SIZE)] void k() {
+    held[gl_SubgroupInvocationID] = SUBGROUP_SIZE;
+    sizes[0] = subgroupMax(gl_SubgroupInvocationID) + 1;
+    sizes[1] = held[gl_SubgroupInvocationID];
+}
+"""
+    shaders = build_manager(make_shader_dir({'main.tlang': source}), version='460 core')
+    kernel, sizes = shaders.main.k, tlang.Buffer(8)
+    kernel.dispatch(sizes=sizes)
+    assert kernel.local_size == (shaders.subgroup_size, 1, 1)
+    assert sizes.read() == 2 * shaders.subgroup_size.to_bytes(4, 'little')

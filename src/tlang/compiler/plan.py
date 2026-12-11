@@ -46,6 +46,7 @@ class BuildOptions:
     debug: bool = False
     printf_table: PrintfTable = field(default_factory=PrintfTable)
     printf_log: PrintfLog | None = None
+    subgroup_size: int | None = None  # the card's, if it has subgroups
 
 
 @dataclass(frozen=True)
@@ -183,7 +184,9 @@ class Planner:
 
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
         extensions = ''.join(f'#extension {ext}\n' for ext in sorted(wanted))
-        return f'#version {self._options.version}\n{extensions}{needed}{src}'
+        size = self._options.subgroup_size
+        constants = f'const int SUBGROUP_SIZE = {size};\n' if size else ''
+        return f'#version {self._options.version}\n{extensions}{constants}{needed}{src}'
 
 
 def _text(func: FunctionDef) -> str:

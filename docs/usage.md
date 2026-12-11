@@ -262,6 +262,8 @@ void cs_go() { ... }
 shaders = ShaderManager('shaders', {'TILE': 16})
 ```
 
+`SUBGROUP_SIZE` is a constant in every shader, the card's threads per subgroup: in Python it's `shaders.subgroup_size`.
+
 A struct is declared above its `[extern]`, and given as a mapping of its members.
 
 With `[extern(precompile=[...])]` the module is built once for each value, and Python picks one:

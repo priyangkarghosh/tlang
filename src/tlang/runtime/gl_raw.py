@@ -75,9 +75,9 @@ def call(fn: Callable[..., Any], *args: Any) -> Any:
         return result
 
 
-def get_integer(name: str) -> int | None:
-    """`glGetIntegerv(GL.<name>)`, or None if GL doesn't have it."""
-    if (pname := getattr(GL, name, None)) is None: return None
+def get_integer(name: str | int) -> int | None:
+    """`glGetIntegerv(name)`, or None if GL doesn't have it."""
+    if (pname := getattr(GL, name, None) if isinstance(name, str) else name) is None: return None
     out = (ctypes.c_int * 1)()
     try:
         call(glGetIntegerv, pname, out)

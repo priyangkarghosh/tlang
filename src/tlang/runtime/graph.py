@@ -564,6 +564,7 @@ class Graph:
         """Runs the passes with these uniforms."""
         with self._launching(values) as due:
             for fn, args in self._ops[due]: fn(*args)
+        GL.glFlush()  # else the driver may not send so few calls to the GPU yet
 
     def profile(self, **values: Any) -> list[tuple[str, float]]:
         """Launches one pass at a time, and returns each one's name and GPU ms.

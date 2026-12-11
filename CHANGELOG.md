@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   framebuffer. The `shape`, `blend` and `depth` test are settings of `[program(...)]`.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one. A texture needs no image
   declared beside its sampler to be written, and has one name in Python.
+- `SUBGROUP_SIZE` is a constant in every shader, the card's threads per subgroup, so it may size an array or a work
+  group. In Python it's `shaders.subgroup_size`.
 - `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
 - `kernel.bound` and `pipeline.bound`: what is bound to them, by name.
 - `bind()` and the dispatches take uniform blocks.

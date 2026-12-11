@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
 from moderngl import Buffer, Context, get_context
+from OpenGL.raw.GL.KHR.shader_subgroup import GL_SUBGROUP_SIZE_KHR
 
 from tlang.compiler.binding_registry import context_limits
 from tlang.compiler.build_cache import BuildCache, LogCapture, TreeRecord, cache_enabled, tree_key
@@ -25,6 +26,7 @@ from tlang.compiler.shader import Shader
 from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
 from tlang.errors import SourceLocation, TlangBuildError, TlangDependencyError, TlangError, TlangSyntaxError
+from tlang.runtime import gl_raw
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
 from tlang.runtime.resource_kinds import Declaration, describe, meaning
 from tlang.runtime.tree_names import TreeNames
@@ -66,7 +68,8 @@ class ShaderManager(ShaderGroup):
         table = PrintfTable()
         log = PrintfLog(ctx, table, debug_log_capacity) if debug else None
         self._stdout: PrintfStream | None = PrintfStream(log) if log is not None else None
-        self._options = BuildOptions(version, strict, keep_sources, debug, table, log)
+        subgroup_size = gl_raw.get_integer(GL_SUBGROUP_SIZE_KHR)
+        self._options = BuildOptions(version, strict, keep_sources, debug, table, log, subgroup_size)
         constants = dict(constants or {})
 
         t0 = time.perf_counter()
@@ -88,7 +91,7 @@ class ShaderManager(ShaderGroup):
                 key = tree_key(
                     sources, constants, version,
                     {'strict': strict, 'keep_sources': keep_sources, 'debug': debug,
-                     'debug_log_capacity': debug_log_capacity},
+                     'debug_log_capacity': debug_log_capacity, 'subgroup_size': subgroup_size},
                     context_limits(ctx),
                 )
             except Exception as e:
@@ -196,6 +199,11 @@ class ShaderManager(ShaderGroup):
 
     @property
     def ctx(self) -> Context: return self._ctx
+
+    @property
+    def subgroup_size(self) -> int | None:
+        """The card's threads per subgroup, or None if it has none. A shader's `SUBGROUP_SIZE`."""
+        return self._options.subgroup_size
 
     def __getitem__(self, module: str) -> Shader:
         """A module, such as `shaders['fx.blur']`."""
