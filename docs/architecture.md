@@ -281,5 +281,3 @@ A `Kernel` binds when it is dispatched. A `Pipeline` also binds at once, as a ca
   stays inside that boundary, and that boundary is what keeps the codebase small.
 - **The `.tlang` surface syntax is the product.** Internal restructuring should not
   require users to edit shaders.
-
-See [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md) for the current roadmap.

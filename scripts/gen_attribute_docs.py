@@ -1,14 +1,4 @@
-"""Regenerate the attribute reference tables from the live attribute registry.
-
-The registry in `tlang.attribute_handlers.SPECS` is the single source of truth for
-every attribute's scope, applicable stages, and argument schema. Writing the
-reference by hand would let it drift the moment someone adds a row, so both the
-project docs and the bundled agent skill are generated from it instead.
-
-Run from the repo root after changing any AttrSpec:
-
-    python scripts/gen_attribute_docs.py
-"""
+"""Writes the attribute tables in the docs from `tlang.frontend.attribute_handlers`."""
 
 from __future__ import annotations
 
@@ -83,14 +73,13 @@ elsewhere. Arguments are coerced to the declared type, and values outside
 }
 
 
-def main() -> int:
+def render() -> dict[Path, str]:
+    """The text of each file."""
     table = generate_docs(REGISTRY)
-    for path, template in TARGETS.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(template.format(banner=BANNER, table=table), encoding='utf-8')
-        print(f'wrote {path.relative_to(ROOT)} ({len(table.splitlines())} attribute rows)')
-    return 0
+    return {path: text.format(banner=BANNER, table=table) for path, text in TARGETS.items()}
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    for path, text in render().items():
+        path.write_text(text, encoding='utf-8', newline='\n')
+        print(f'wrote {path.relative_to(ROOT)}')
