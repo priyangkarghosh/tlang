@@ -157,40 +157,35 @@ def test_bind_draws_required_set_from_superset_and_ignores_extras(gl_ctx, make_s
         kernel_two.bind(BufTwo=buf_two)  # BufThree absent from the provided set
 
 
-def test_generation_counter_skips_redundant_rebind_but_not_after_another_kernel_writes(gl_ctx, make_shader_dir, monkeypatch):
-    import tlang.runtime.kernel as kernel_mod
+def test_generation_counter_skips_redundant_rebind_but_not_after_another_kernel_writes(gl_ctx, make_shader_dir):
+    from tlang.runtime.kernel import ssbo_table_generation
 
     shader = _build(gl_ctx, make_shader_dir, 'gen', XWIRE_SRC)
     kernel_one = shader.get_kernel('cs_one')
     kernel_two = shader.get_kernel('cs_two')
 
-    calls = []
-    original = kernel_mod.bump_ssbo_table_generation
+    start = ssbo_table_generation()
 
-    def spy():
-        calls.append(1)
-        return original()
-
-    monkeypatch.setattr(kernel_mod, 'bump_ssbo_table_generation', spy)
+    def writes() -> int: return ssbo_table_generation() - start
 
     buf_one = gl_ctx.buffer(reserve=4)
     kernel_one.bind_ssbo('BufOne', buf_one)
     kernel_one.dispatch(1, 1, 1)
-    assert len(calls) == 1  # first dispatch always asserts
+    assert writes() == 1  # first dispatch always asserts
 
     kernel_one.dispatch(1, 1, 1)
     kernel_one.dispatch(1, 1, 1)
-    assert len(calls) == 1  # repeat dispatches of the same, already-current kernel cost nothing
+    assert writes() == 1  # repeat dispatches of the same, already-current kernel cost nothing
 
     buf_two = gl_ctx.buffer(reserve=4)
     buf_three = gl_ctx.buffer(reserve=4)
     kernel_two.bind_ssbo('BufTwo', buf_two)
     kernel_two.bind_ssbo('BufThree', buf_three)
     kernel_two.dispatch(1, 1, 1)
-    assert len(calls) == 2  # another kernel's dispatch bumps the shared counter
+    assert writes() == 2  # another kernel's dispatch bumps the shared counter
 
     kernel_one.dispatch(1, 1, 1)
-    assert len(calls) == 3  # kernel_one must NOT skip -- the table moved since its last assert
+    assert writes() == 3  # kernel_one must NOT skip -- the table moved since its last assert
 
 
 def test_freed_temp_handle_raises_at_dispatch_instead_of_silently_running(gl_ctx, make_shader_dir):
