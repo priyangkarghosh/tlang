@@ -559,6 +559,15 @@ compute_shader
 demo(4) : error C0000: syntax error, unexpected ';', expecting "::" at token ";"
 ```
 
+**One in a program's stage** — the same, and it says which program:
+```
+demo:5: Failed to compile frag shader 'fs' of program 'p': GLSL Compiler failed
+
+fragment_shader
+===============
+demo(5) : error C1503: undefined variable "broken_ident"
+```
+
 **A `[program(...)]` link failure** (e.g. a raw `[glsl(...)]` on each stage
 declaring the same varying name with mismatched types — the struct/`[uses(...)]`
 form catches this before it ever reaches the driver; raw declarations don't get that
