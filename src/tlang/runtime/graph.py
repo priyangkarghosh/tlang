@@ -5,6 +5,7 @@
 # -------------------------------------------------------------
 
 import ctypes
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -55,17 +56,25 @@ def _gl(name: str) -> Callable[..., None]:
     return ctypes.CFUNCTYPE(None, *_SIGNATURES[name])(address)
 
 
-# texture view -> the texture it shows
-_viewed: dict[int, int] = {}
+# GL name of a view -> the view, and the GL name of the texture it shows
+_viewed: dict[int, tuple[weakref.ref[Any], int]] = {}
 
 
 def alias(texture: Any, view: Any) -> None:
     """Tells graphs that `view` is a `glTextureView` of `texture`."""
-    _viewed[view.glo] = _viewed.get(texture.glo, texture.glo)
+    _viewed[view.glo] = weakref.ref(view), _shown(texture.glo)
+
+
+def _shown(glo: int) -> int:
+    if glo not in _viewed: return glo
+    ref, texture = _viewed[glo]
+    # GL gives a released view's name to the next texture
+    view = ref()
+    return glo if view is None or is_released(view) else texture
 
 
 def _resource(value: Any) -> Resource:
-    if isinstance(value, TEXTURE_TYPES): return 'texture', _viewed.get(value.glo, value.glo)
+    if isinstance(value, TEXTURE_TYPES): return 'texture', _shown(value.glo)
     if isinstance(value, mgl.Renderbuffer): return 'renderbuffer', value.glo
     return 'buffer', value.glo
 

@@ -590,6 +590,17 @@ def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, tex):
     assert order() == 2
 
 
+def test_a_texture_given_a_released_views_name_is_no_view(gl_ctx, k, buf, tex):
+    t, view, b, g = tex(), tex(), buf(), Graph(gl_ctx)
+    alias(t, view)
+    view.release()
+    new = tex()
+    assert new.glo == view.glo
+    g.dispatch_for(k.store, 8, 8, _out=t, amount=1)
+    g.dispatch_for(k.sampled, 8, 8, _tex=new, dst=b)
+    assert len(epochs(g)) == 1
+
+
 @pytest.mark.parametrize('both', [False, True])
 def test_a_swap_that_leaves_a_view_behind(gl_ctx, k, buf, tex, both):
     s, s_view, t, t_view, b, g = tex(), tex(), tex(), tex(), buf(), Graph(gl_ctx)
