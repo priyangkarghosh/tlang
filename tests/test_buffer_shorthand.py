@@ -188,7 +188,7 @@ def test_same_line_multiple_declarators_rejected_with_correct_line():
 # single-declarator shorthand and there is nothing to disambiguate
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('attr', ['[varyings]', '[uniforms]', '[buffer]'])
+@pytest.mark.parametrize('attr', ['[varyings]', '[buffer]'])
 def test_same_line_struct_is_accepted_for_every_declaration_attribute(attr):
     processor = _processor('demo', f"{attr} struct X {{ vec3 a; }};\n")
     decl = processor.interfaces._decls['X']
@@ -197,20 +197,19 @@ def test_same_line_struct_is_accepted_for_every_declaration_attribute(attr):
     assert decl.line == 1
 
 
-@pytest.mark.parametrize('attr', ['[varyings]', '[uniforms]', '[buffer]'])
+@pytest.mark.parametrize('attr', ['[varyings]', '[buffer]'])
 def test_same_line_struct_body_may_span_following_lines(attr):
     processor = _processor('demo', f"{attr} struct X {{\n    vec3 a;\n    vec2 b;\n}};\n")
     decl = processor.interfaces._decls['X']
     assert [m.name for m in decl.members] == ['a', 'b']
 
 
-@pytest.mark.parametrize('attr', ['[varyings]', '[uniforms]'])
-def test_same_line_non_struct_content_is_rejected_for_varyings_and_uniforms(attr):
+def test_same_line_non_struct_content_is_rejected_for_varyings():
     """Only [buffer] gets the single-declarator shorthand; a same-line
-    declarator after [varyings]/[uniforms] is rejected, not silently
-    mis-parsed as a struct-form attempt."""
+    declarator after [varyings] is rejected, not silently mis-parsed as a
+    struct-form attempt."""
     with pytest.raises(TlangAttributeError) as exc_info:
-        _processor('demo', f"{attr} vec2 x;\n")
+        _processor('demo', "[varyings] vec2 x;\n")
     msg = str(exc_info.value)
     assert 'same line' in msg
 

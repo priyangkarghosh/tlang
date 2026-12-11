@@ -37,10 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[program(...)]` takes the same names. A size that `[compute]` isn't given is 1.
 - A kernel that calls subgroup functions needs no `[extend]` for them. The groups `subgroup` and `subgroup_all`
   are gone.
+- Uniforms are plain GLSL: `uniform int count;`, or `layout(std140) uniform Frame { ... };` for a block.
 - `[in(VertexOut)]` and `[out(VertexOut)]` are `[uses(VertexOut, dir='in')]` and `[uses(VertexOut, dir='out')]`.
 
 ### Removed
-- `[link(...)]`, `[export]`, `[shader(...)]`, `[numthreads(...)]` and `[uses(...)]`.
+- `[link(...)]`, `[export]`, `[shader(...)]`, `[numthreads(...)]`, `[uses(...)]` and `[uniforms]`.
 - `[extend!(...)]` and `[require(...)]`: write `[extend(...)]`.
 - `[triangles]`, `[quads]`, `[max_verts(n)]`, `[cw]`, `[early_fragment_tests]` and the other attributes that
   were one setting of a stage, and `[geom(...)]`, `[tesc(...)]`, `[tese(...)]` and `[frag(...)]`.
@@ -75,8 +76,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in declaration order: `shaders.cascade.reciprocal[3]` is that variant's group. `Shader.variants` is public.
 - `Kernel.default_barrier_bits` is settable, for kernels whose later readers need more bits than the
   derived default.
-- `[uniforms]` struct members may be images with their own `layout(...)` (format, binding) and memory
-  qualifiers (`readonly`, `writeonly`, ...), emitted as loose uniforms; rejected in std140 blocks.
 - `[shared(Type name)]` on a compute kernel declares work-group shared memory for that kernel only
   (a struct type reads as `name.member`), replacing raw `[glsl(shared ...)]`.
 - A buffer can be declared from a plain struct that ends in a runtime-sized array: write

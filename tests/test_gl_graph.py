@@ -22,16 +22,14 @@ SHADERS = {'main.tlang': """
 [buffer] uint src[];
 [buffer] uint dst[];
 [buffer] uint other[];
-[uniforms] struct Frame { int amount; int step; };
+uniform int amount, step;
 
 struct Args { uvec4 a; uvec4 b; uint tail[]; };
 [buffer] Args args;
 
-[uniforms] struct Images {
-    layout(r32ui) writeonly uimage2D _out;
-    layout(r32ui) uimage2D _io;
-    usampler2D _tex;
-};
+layout(r32ui) uniform writeonly uimage2D _out;
+layout(r32ui) uniform uimage2D _io;
+uniform usampler2D _tex;
 
 // dst = 3 src + amount. not commutative with itself, so the order shows
 [compute(64)]
@@ -555,7 +553,7 @@ def test_a_dispatch_after_a_call_that_failed_binds_its_own(gl_ctx, k, buf):
 
 def test_printf(gl_ctx, make_shader_dir):
     shaders = make_shader_dir({'p.tlang': """
-[uniforms] struct Frame { int amount; };
+uniform int amount;
 [compute(1)]
 void say() { printf("amount %d", amount); }
 """})

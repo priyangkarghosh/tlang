@@ -41,7 +41,7 @@ def test_basic_struct_parses_members_in_order():
 
 def test_struct_line_is_the_struct_keyword_line():
     src = "\n\nstruct Frame { mat4 view; };\n"
-    decl, _ = parse_struct_at(src, 0, 'demo', InterfaceKind.UNIFORMS)
+    decl, _ = parse_struct_at(src, 0, 'demo', InterfaceKind.VARYINGS)
     assert decl.line == 3
     assert decl.location == SourceLocation('demo', 3)
 
@@ -124,10 +124,9 @@ def test_start_offset_skips_earlier_text():
 def test_opts_are_carried_onto_the_decl():
     src = "struct Lights { vec4 positions[16]; };"
     decl, _ = parse_struct_at(
-        src, 0, 'demo', InterfaceKind.UNIFORMS, layout='std140', block=True, locations=False,
+        src, 0, 'demo', InterfaceKind.BUFFER, layout='std140', locations=False,
     )
     assert decl.layout == 'std140'
-    assert decl.block is True
     assert decl.locations is False
 
 
@@ -268,27 +267,6 @@ def test_emit_varyings_preserves_qualifiers_before_direction():
 def test_emit_varyings_requires_direction():
     with pytest.raises(TlangAttributeError):
         emit_glsl(_varyings_decl())
-
-
-def test_emit_loose_uniforms():
-    decl = InterfaceDecl(
-        name='Frame', kind=InterfaceKind.UNIFORMS, module='demo', line=1,
-        members=(InterfaceMember('mat4', 'view', line=1), InterfaceMember('float', 'time', line=2)),
-    )
-    assert emit_glsl(decl) == ['uniform mat4 view;', 'uniform float time;']
-
-
-def test_emit_ubo_block():
-    decl = InterfaceDecl(
-        name='Frame', kind=InterfaceKind.UNIFORMS, module='demo', line=1, layout='std140', block=True,
-        members=(InterfaceMember('mat4', 'view', line=1), InterfaceMember('float', 'time', line=2)),
-    )
-    assert emit_glsl(decl) == [
-        'layout(std140) uniform Frame {',
-        '    mat4 view;',
-        '    float time;',
-        '};',
-    ]
 
 
 def test_emit_buffer_block():

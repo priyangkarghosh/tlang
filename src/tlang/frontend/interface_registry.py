@@ -2,8 +2,7 @@
 # @file          interface_registry.py
 # @author        Priyangkar Ghosh
 # @created       2026-09-08
-# @description   Parses `[varyings]`, `[uniforms]`, `[buffer]` and `[extern]` declarations and
-#                writes their GLSL.
+# @description   Parses `[varyings]`, `[buffer]` and `[extern]` declarations and writes their GLSL.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -27,7 +26,6 @@ from tlang.shader_utils import mask_comments_and_strings
 
 class InterfaceKind(str, Enum):
     VARYINGS = 'varyings'
-    UNIFORMS = 'uniforms'
     BUFFER = 'buffer'
     EXTERN = 'extern'  # a constant, not a block, but parsed as the rest are
 
@@ -39,7 +37,6 @@ class InterfaceMember:
     array: str = ''  # as written: '[16]'
     qualifiers: tuple[str, ...] = ()
     line: int = 0
-    layout: str = ''  # the arguments of its own `layout(...)`, as an image's format
     default: str = ''  # the text after '=', which only [extern] has
 
 
@@ -52,7 +49,6 @@ class InterfaceDecl:
     line: int
     layout: str = ''  # 'std430', 'std140' or ''
     locations: bool = True  # whether varyings get a `layout(location=N)`
-    block: bool = False  # whether uniforms are a block
     emit_name: str = ''  # the block's name in the GLSL, if not `name`
     source_member: str = ''  # the member `[buffer] vec2 name[];` is named by
 
@@ -70,7 +66,7 @@ class InterfaceDecl:
         """The members as text, to compare two declarations by."""
         parts = []
         for m in self.members:
-            raw = f"{'layout(' + m.layout + ') ' if m.layout else ''}{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}"
+            raw = f"{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}"
             parts.append(re.sub(r'\s+', ' ', raw).strip())
         return '; '.join(parts)
 
@@ -177,20 +173,11 @@ _MEMORY_QUALIFIER_WORDS = frozenset({'readonly', 'writeonly', 'coherent', 'volat
 _INTERPOLATION_QUALIFIER_WORDS = frozenset({'flat', 'noperspective', 'smooth', 'centroid', 'sample', 'patch'})
 
 
-_IMAGE_TYPE_RE = re.compile(r'^[iu]?image(1D|2D|3D|Cube|2DRect|Buffer|1DArray|2DArray|CubeArray|2DMS|2DMSArray)$')
-
-
-def _is_image(type_name: str) -> bool:
-    return bool(_IMAGE_TYPE_RE.match(type_name))
-
-
 def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMember, module: str) -> None:
     """Raises if GLSL doesn't take the qualifier `word` on this kind of member."""
     if kind is InterfaceKind.EXTERN:
         return
     loc = SourceLocation(module, member.line)
-    if word in _MEMORY_QUALIFIER_WORDS and kind is InterfaceKind.UNIFORMS and _is_image(member.type_name):
-        return
     if word in _MEMORY_QUALIFIER_WORDS and kind is not InterfaceKind.BUFFER:
         raise TlangAttributeError(
             f"[{kind.value}] member '{member.name}': memory qualifier '{word}' is only legal "
@@ -238,16 +225,6 @@ def _parse_member_statement(
 ) -> list[InterfaceMember]:
     """The members a statement declares. `allow_default` takes the `= value` of `[extern]`."""
     consumed = 0
-    layout = ''
-    if (lm := re.match(r'\s*layout\s*\(([^)]*)\)', masked_stmt)):
-        if kind is not InterfaceKind.UNIFORMS:
-            raise TlangSyntaxError(
-                f"struct '{struct_name}': a member's own 'layout(...)' is only taken on a [uniforms] member "
-                f"(an image's format or a binding)",
-                SourceLocation(module, _line_at(src, stmt_offset)),
-            )
-        layout = ' '.join(src[stmt_offset + lm.start(1):stmt_offset + lm.end(1)].split())
-        consumed = lm.end()
     qualifiers: list[str] = []
     while (qm := re.match(r'\s*(\w+)\s+', masked_stmt[consumed:])):
         word = qm.group(1)
@@ -287,7 +264,6 @@ def _parse_member_statement(
             array=dm.group(2).strip() + type_m.group(2).strip(),  # `T[2] x[3]` is `T x[3][2]`
             qualifiers=tuple(qualifiers),
             line=_line_at(src, name_offset),
-            layout=layout,
             default=(dm.group(3) or '').strip(),
         )
         for word in member.qualifiers:
@@ -338,7 +314,6 @@ def parse_struct_at(
     decl = InterfaceDecl(
         name=name, kind=kind, members=tuple(members), module=module, line=line,
         layout=opts.get('layout', ''), locations=opts.get('locations', True),
-        block=opts.get('block', False),
     )
     return decl, end_offset
 
@@ -412,7 +387,7 @@ def parse_declarator_at(
     decl = InterfaceDecl(
         name=handle, kind=kind, members=(member,), module=module, line=line,
         layout=opts.get('layout', ''), locations=opts.get('locations', True),
-        block=opts.get('block', False), source_member=member.name,
+        source_member=member.name,
         emit_name=_synthesize_block_name(member.name) if kind is InterfaceKind.BUFFER else '',
     )
     return decl, end + 1
@@ -499,25 +474,9 @@ def _emit_varyings(decl: InterfaceDecl, direction: str, base_location: int, arra
     return lines
 
 
-def _emit_loose(decl: InterfaceDecl, keyword: str) -> list[str]:
-    lines = []
-    for m in decl.members:
-        layout = f'layout({m.layout}) ' if m.layout else ''
-        quals = ''.join(f'{q} ' for q in m.qualifiers)
-        lines.append(f'{layout}{quals}{keyword} {m.type_name} {m.name}{m.array};')
-    return lines
-
-
-def _emit_block(decl: InterfaceDecl, keyword: str) -> list[str]:
-    for m in decl.members:
-        if m.layout or _is_image(m.type_name):
-            raise TlangAttributeError(
-                f"interface '{decl.name}' member '{m.name}': an image or a member with its own layout(...) can't "
-                f"sit in a block -- declare it in a loose [uniforms] struct",
-                SourceLocation(decl.module, m.line),
-            )
+def _emit_block(decl: InterfaceDecl) -> list[str]:
     header = f'layout({decl.layout}) ' if decl.layout else ''
-    lines = [f'{header}{keyword} {decl.emitted_name} {{']
+    lines = [f'{header}buffer {decl.emitted_name} {{']
     for m in decl.members:
         quals = ''.join(f'{q} ' for q in m.qualifiers)
         lines.append(f'    {quals}{m.type_name} {m.name}{m.array};')
@@ -537,9 +496,7 @@ def emit_glsl(
                 decl.location,
             )
         return _emit_varyings(decl, direction, base_location, arrayed)
-    if decl.kind is InterfaceKind.UNIFORMS:
-        return _emit_block(decl, 'uniform') if decl.block else _emit_loose(decl, 'uniform')
-    return _emit_block(decl, 'buffer')  # InterfaceKind.BUFFER
+    return _emit_block(decl)
 
 
 class InterfaceTable:

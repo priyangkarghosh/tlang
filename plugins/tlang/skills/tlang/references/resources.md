@@ -1,26 +1,21 @@
 # Declaring resources: varyings, uniforms, buffers
 
-Three attributes declare a resource once, as a struct, for reference by name from any
-stage. All three desugar to plain GLSL text before anything downstream (binding
-assignment, dead-block stripping, `#line` accounting) runs — an unreferenced one is
-stripped exactly like a hand-written `buffer`/`uniform` block.
+Two attributes declare a resource once, as a struct, for reference by name from any
+stage. Both desugar to plain GLSL text before anything downstream (binding assignment,
+dead-block stripping, `#line` accounting) runs — an unreferenced one is stripped exactly
+like a hand-written `buffer`/`uniform` block.
+
+Uniforms are plain GLSL, at module scope: `uniform int _jump;`, or
+`layout(std140) uniform Lights { vec4 positions[16]; };` for a block.
 
 | Attribute | Declares | Emits |
 |---|---|---|
 | `[varyings]` | stage-to-stage interface (also used for vertex attributes) | nothing at module scope — only through `[in(...)]` or `[out(...)]`, per stage |
-| `[uniforms]` | loose uniforms (default) | `uniform <type> <name>;` per member |
-| `[uniforms(std140)]` | a UBO block | `layout(std140) uniform Name { ... };` |
 | `[buffer(std430)]` (or `std140`) | an SSBO block | `layout(std430) buffer Name { ... };` |
 
 ```glsl
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
-
-[uniforms]
-struct Frame { mat4 view; float time; };
-
-[uniforms(std140)]
-struct Lights { vec4 positions[16]; };
 
 [buffer(std430)]
 struct Particles { vec4 pos[]; };
@@ -32,9 +27,9 @@ message naming what was actually written — see below). It takes no instance na
 (`struct Name { ... };`, not `struct Name { ... } inst;`) — that's a `TlangSyntaxError` if
 violated.
 
-`[uniforms]`/`[uniforms(std140)]`/`[buffer(...)]` are unconditional, unambiguous GLSL —
-they mean the same thing regardless of which stage reads them, so they need no
-direction and are visible at module scope to any stage that references a member.
+`[buffer(...)]` is unconditional, unambiguous GLSL — it means the same thing regardless
+of which stage reads it, so it needs no direction and is visible at module scope to any
+stage that references a member.
 `[varyings]` is different: the same declaration is `out` in the vertex stage and `in`
 in the fragment stage, so it has no single correct module-scope form and emits nothing
 until a stage brings it in with `[in(...)]` or `[out(...)]`.
@@ -90,9 +85,9 @@ ComputeDispatch computeDispatch[]; }` need no override at all, `numElements`/
 `computeDispatch` bind by their own names. Reach for `name=...` only when you actually want
 a different Python-side handle than the member's name.
 
-**Only `[buffer]`** gets this shorthand — `[varyings]`/`[uniforms]` always take the struct
-form, since a bare varying/uniform declarator has no single obviously-correct desugaring
-(direction, block-vs-loose) the way a buffer's `layout(std430) buffer Name { ... };` does.
+**Only `[buffer]`** gets this shorthand — `[varyings]` always takes the struct
+form, since a bare varying declarator has no single obviously-correct desugaring
+(direction) the way a buffer's `layout(std430) buffer Name { ... };` does.
 
 **One declarator only:** a block has exactly one name, so `vec2 a[], b[];` (two
 declarators in one statement) is rejected — give each its own `[buffer]`, or use the
@@ -121,7 +116,7 @@ written; the handle is unaffected — `[buffer] coherent float pressurePartials[
 binds by `pressurePartials`, exactly as it would without the qualifier.
 
 These are rejected — a build-time `TlangAttributeError` naming the member, the qualifier
-and the source line — on a `[uniforms]` or `[varyings]` member, since GLSL only allows a
+and the source line — on a `[varyings]` member, since GLSL only allows a
 memory qualifier on a buffer block member. The converse also holds: an interpolation or
 auxiliary qualifier (`flat`, `smooth`, `noperspective`, `centroid`, `sample`, `patch`) is
 rejected on a `[buffer]` member, since GLSL only allows those on a varying.
@@ -309,7 +304,7 @@ void vs_main() { ... }
 - One interface per direction per stage. A second `[out(...)]` on the same
   function is a build error naming both interfaces and both lines — not a silent
   overwrite.
-- Only accepts a `[varyings]` declaration. Naming a `[uniforms]`/`[buffer]` struct is
+- Only accepts a `[varyings]` declaration. Naming a `[buffer]` struct is
   rejected, and the message names the kind it actually is.
 - Compute stages have no in/out to attach to — `[in(...)]` or `[out(...)]` on a `[compute]`
   function is a build error.
@@ -510,7 +505,7 @@ declarations, `.has_default`/`.default_value` included, before `constants={...}`
 `.resolved`/`.value`/`.literal` only populate once `resolve_externs` has run. `ExternConst` is
 importable directly from `tlang`.
 
-## Bindings for `[uniforms(std140)]` and `[buffer(...)]`
+## Bindings for uniform blocks and `[buffer(...)]`
 
 UBOs and SSBOs are separate GL binding pools (`GL_MAX_UNIFORM_BUFFER_BINDINGS` /
 per-stage `GL_MAX_*_UNIFORM_BLOCKS` vs. `GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS` /
@@ -522,6 +517,5 @@ function names does not survive. See
 `references/runtime.md` for `kernel.bind(...)`, the per-kernel binding model, and the
 exact stripping/limit-exceeded errors.
 
-A `std140` block must be laid out to the std140 rules, which is why loose
-`[uniforms]` (no layout rules to get right) is the
-default and the block form is opt-in.
+A `std140` block must be laid out to the std140 rules. Loose uniforms have no layout
+rules to get right.

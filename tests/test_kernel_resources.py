@@ -1,9 +1,7 @@
 # -------------------------------------------------------------
 # @file          test_kernel_resources.py
-# @description   Images declared in a loose [uniforms] struct (a member may carry its own
-#                layout(...) and memory qualifiers, as GLSL allows on an image), and a
-#                kernel's own work-group shared memory through [shared(Type name)], so
-#                neither needs a raw [glsl(...)] block.
+# @description   Images declared as plain GLSL uniforms, and a kernel's own work-group
+#                shared memory through [shared(Type name)].
 # -------------------------------------------------------------
 
 import struct
@@ -14,12 +12,9 @@ from tlang.errors import TlangError
 
 
 IMAGE_SRC = '''\
-[uniforms]
-struct Images {
-    layout(r32f) writeonly image2D _outValues;
-    layout(r32f) readonly image2D _inValues;
-    int _scale;
-};
+layout(r32f) uniform writeonly image2D _outValues;
+layout(r32f) uniform readonly image2D _inValues;
+uniform int _scale;
 
 struct Reduction { uint most; uint seen; };
 
@@ -58,49 +53,23 @@ def test_gl_image_uniforms_and_shared_memory(gl_ctx, make_shader_dir):
     for t in (src, out): t.release()
 
 
-def test_image_layout_and_memory_qualifiers_emit_as_loose_uniforms(make_shader_dir):
-    from tlang.compiler.shader_processor import ShaderProcessor
-
-    text = ''.join(l.data for l in ShaderProcessor('d', IMAGE_SRC).src_map.values())
-    assert 'layout(r32f) writeonly uniform image2D _outValues;' in text
-    assert 'layout(r32f) readonly uniform image2D _inValues;' in text
-    assert 'uniform int _scale;' in text
-
-
-def test_memory_qualifier_still_rejected_on_a_non_image_uniform():
-    from tlang.compiler.shader_processor import ShaderProcessor
-
-    with pytest.raises(TlangError):
-        ShaderProcessor('d', '[uniforms]\nstruct U { writeonly float x; };\n')
-
-
-def test_member_layout_rejected_outside_uniforms():
+def test_a_member_of_a_buffer_takes_no_layout():
     from tlang.compiler.shader_processor import ShaderProcessor
 
     with pytest.raises(TlangError):
         ShaderProcessor('d', '[buffer]\nstruct B { layout(r32f) float x[]; };\n')
 
 
-def test_image_rejected_in_a_std140_block():
-    from tlang.compiler.shader_processor import ShaderProcessor
-
-    with pytest.raises(TlangError):
-        ShaderProcessor('d', '[uniforms(std140)]\nstruct U { layout(r32f) image2D img; };\n')
-
-
 MANY_IMAGES_SRC = '''\
-[uniforms]
-struct Outputs {
-    layout(r32f) writeonly image2D _out0;
-    layout(r32f) writeonly image2D _out1;
-    layout(r32f) writeonly image2D _out2;
-    layout(r32f) writeonly image2D _out3;
-    layout(r32f) writeonly image2D _out4;
-    layout(r32f) writeonly image2D _out5;
-    layout(r32f) writeonly image2D _out6;
-    layout(r32f) writeonly image2D _out7;
-    layout(r32f) writeonly image2D _out8;
-};
+layout(r32f) uniform writeonly image2D _out0;
+layout(r32f) uniform writeonly image2D _out1;
+layout(r32f) uniform writeonly image2D _out2;
+layout(r32f) uniform writeonly image2D _out3;
+layout(r32f) uniform writeonly image2D _out4;
+layout(r32f) uniform writeonly image2D _out5;
+layout(r32f) uniform writeonly image2D _out6;
+layout(r32f) uniform writeonly image2D _out7;
+layout(r32f) uniform writeonly image2D _out8;
 
 [compute(1)]
 void cs_one() { imageStore(_out8, ivec2(0), vec4(5.0)); }

@@ -40,7 +40,7 @@ file and line.
 ## Complete example (vertex + fragment, structured interfaces)
 
 Verified to build. This is the pattern to reach for by default — declare each
-resource once as a struct, reference it by name from each stage:
+interface once as a struct, reference it by name from each stage:
 
 ```glsl
 // Vertex attributes from the vertex buffer. No measurable location span issue
@@ -53,9 +53,8 @@ struct MeshVertex { vec3 position; vec3 normal; };
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-// Loose uniforms (default form). Set with pipeline.bind(time=...).
-[uniforms]
-struct Frame { float time; };
+// Plain GLSL. Set with pipeline.bind(time=...).
+uniform float time;
 
 [program('default', vertex='vs_main', fragment='fs_main')]   // required to link a raster stage
 
@@ -103,10 +102,12 @@ shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the 
   Reordering or inserting a member shifts every location after it. Use
   `member_locations(decl)` (importable from `tlang`) instead of computing by hand.
 - **`[in(Name)]` and `[out(Name)]`** only name a `[varyings]` declaration — never
-  `[uniforms]`/`[buffer]` — and a stage function takes one of each at most.
+  `[buffer]` — and a stage function takes one of each at most.
 - **The declaration follows its attribute directly** — on the same line or the next,
   with nothing between: `[varyings] struct VertexOut { vec3 color; };` and the two-line
   form are equivalent.
+- **Uniforms, samplers and images are plain GLSL at module scope**: `uniform int _jump;`. Group them by blank
+  lines and comments.
 - **`[buffer] vec2 ptcPositions[];` declares a one-member SSBO block**, and you bind by
   the name you wrote (`kernel.bind(ptcPositions=buf)`). GLSL forbids a block sharing its
   member's name, so tlang synthesises the block name and hides it — like a binding index.

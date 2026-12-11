@@ -14,7 +14,7 @@ from tlang.errors import (
 
 | Exception | Raised when |
 |---|---|
-| `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated body, malformed `[varyings]`/`[uniforms]`/`[buffer]` struct |
+| `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated body, malformed `[varyings]`/`[buffer]` struct |
 | `TlangAttributeError` | unknown/misapplied attribute, bad arguments, invalid `[program(...)]`, an interface that isn't there or doesn't match |
 | `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing shader dir, missing template constant, `{{ }}` template syntax error |
 | `TlangBindingError` | binding conflict/exhaustion, unknown block name at runtime, stage over its block limit |
@@ -33,6 +33,11 @@ has it only if built with `ShaderManager(..., keep_sources=True)`.
 **Unknown attribute — did-you-mean:**
 ```
 demo:2: Unknown attribute 'vertx'. Did you mean 'vertex'?
+```
+
+**What plain GLSL says, as an attribute:**
+```
+demo:2: Unknown attribute 'uniforms'. Write each uniform as GLSL, at module scope: 'uniform int count;', or 'layout(std140) uniform Frame { ... };' for a block.
 ```
 
 **Two stages on one function:**
@@ -110,9 +115,9 @@ demo:9: [out(B)]: function 'vs_main' already declares an 'out' interface ('A' at
 demo:6: [in(A)]: function 'cs_bad' is a compute stage; compute has no stage interface direction to attach 'A' to
 ```
 
-**`[in(...)]` naming a `[uniforms]`/`[buffer]` struct instead of `[varyings]`:**
+**`[in(...)]` naming a `[buffer]` struct instead of `[varyings]`:**
 ```
-demo:6: [in(Frame)]: 'Frame' is a uniforms interface (declared demo:3), not varyings; only a [varyings] declaration can be referenced with [in(...)]
+demo:6: [in(Frame)]: 'Frame' is a buffer interface (declared demo:3), not varyings; only a [varyings] declaration can be referenced with [in(...)]
 ```
 
 **Missing `[varyings(locations=false)]` on a member with no measurable location
@@ -242,7 +247,7 @@ const 'EPSILON' is declared twice across the include closure (first at a:1, agai
 ```
 
 **Two included modules declare a raw `buffer`/`uniform` block with the same name**
-(not the `[buffer]`/`[uniforms]` attribute form -- that's caught separately, and
+(not the `[buffer]` attribute form -- that's caught separately, and
 earlier, by `InterfaceTable.add` above):
 ```
 buffer block 'Config' is declared twice across the include closure (first at a:1, again at b:1)

@@ -243,6 +243,13 @@ def parse_glsl_block(raw: str) -> tuple[dict[Direction, dict[str, str | None]], 
     return claims, remainder
 
 
+# what isn't an attribute, as GLSL already says it
+_PLAIN_GLSL = {
+    'uniforms': "Write each uniform as GLSL, at module scope: 'uniform int count;', or "
+                "'layout(std140) uniform Frame { ... };' for a block.",
+}
+
+
 class AttrRegistry:
     def __init__(self, specs: list[AttrSpec]) -> None:
         self._specs = {spec.name: spec for spec in sorted(specs, key=lambda s: s.name)}
@@ -257,8 +264,9 @@ class AttrRegistry:
         """The attribute's row, or None once it is reported as unknown."""
         if (spec := self.get(attr.name)) is not None: return spec
         close = difflib.get_close_matches(attr.name, self._specs, n=1)
-        hint = f" Did you mean '{close[0]}'?" if close else ''
-        diagnostics.fail(f"Unknown attribute '{attr.name}'.{hint}", attr.location)
+        hint = f"Did you mean '{close[0]}'?" if close else ''
+        hint = _PLAIN_GLSL.get(attr.name, hint)
+        diagnostics.fail(f"Unknown attribute '{attr.name}'. {hint}".strip(), attr.location)
         return None
 
 

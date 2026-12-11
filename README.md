@@ -6,12 +6,9 @@ everything by name.
 
 ```glsl
 // shaders/post.tlang
-[uniforms]
-struct Frame {
-    sampler2D _scene;
-    layout(rgba16f) writeonly image2D _screen;
-    float exposure;
-};
+uniform sampler2D _scene;
+layout(rgba16f) uniform writeonly image2D _screen;
+uniform float exposure;
 
 [compute(8, 8)]
 void tonemap() {

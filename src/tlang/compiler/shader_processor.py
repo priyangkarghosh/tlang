@@ -403,8 +403,7 @@ class ShaderProcessor:
     @staticmethod
     def _first_signature_diff(decl_a: InterfaceDecl, decl_b: InterfaceDecl) -> tuple[str, str]:
         def render(m) -> str:
-            layout = f'layout({m.layout})' if m.layout else ''
-            return ' '.join(f"{layout} {' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}".split())
+            return ' '.join(f"{' '.join(m.qualifiers)} {m.type_name} {m.name}{m.array}".split())
 
         a_members, b_members = decl_a.members, decl_b.members
         for i in range(max(len(a_members), len(b_members))):

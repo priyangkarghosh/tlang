@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_gl_interfaces.py
-# @description   GL-marked integration tests for [varyings]/[uniforms]/
+# @description   GL-marked integration tests for [varyings]/
 #                [buffer]/[in(...)]: builds and links a real vert+frag
 #                program, dispatches a compute kernel, and confirms the
 #                V4 headline diagnostic replaces the driver's unlocated
@@ -87,8 +87,7 @@ BUFFER_SRC = """\
 [buffer(std430)]
 struct Data {{ float values[]; }};
 
-[uniforms(std140)]
-struct Params {{ float scale; }};
+layout(std140) uniform Params {{ float scale; }};
 
 [compute(1)]
 void cs_go() {{

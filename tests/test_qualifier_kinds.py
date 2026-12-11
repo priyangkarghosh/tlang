@@ -5,7 +5,7 @@
 #                noperspective/centroid/sample/patch) on interface members:
 #                that they parse and emit on [buffer] (including the
 #                single-declarator shorthand), and that placing a memory
-#                qualifier on [uniforms]/[varyings] or an interpolation
+#                qualifier on [varyings] or an interpolation
 #                qualifier on [buffer] is a tlang error naming the member,
 #                the qualifier and the source location. GL-free except the
 #                one @pytest.mark.gl test, which proves the driver accepts
@@ -86,23 +86,6 @@ def test_shorthand_handle_is_still_the_member_name_with_a_qualifier():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize('qualifier', ['readonly', 'writeonly', 'coherent', 'volatile', 'restrict'])
-def test_memory_qualifier_rejected_on_uniforms_struct_member(qualifier):
-    src = (
-        "[uniforms]\n"                      # line 1
-        "struct Frame {\n"                  # line 2
-        "    mat4 view;\n"                  # line 3
-        f"    {qualifier} float time;\n"    # line 4 -- the offending member
-        "};\n"                              # line 5
-    )
-    with pytest.raises(TlangAttributeError) as exc_info:
-        _processor('demo', src)
-    msg = str(exc_info.value)
-    assert 'time' in msg
-    assert qualifier in msg
-    assert 'demo:4' in msg
-
-
-@pytest.mark.parametrize('qualifier', ['readonly', 'writeonly', 'coherent', 'volatile', 'restrict'])
 def test_memory_qualifier_rejected_on_varyings_struct_member(qualifier):
     src = (
         "[varyings]\n"                      # line 1
@@ -154,7 +137,7 @@ def test_memory_qualifier_error_names_source_location_across_lines():
     """The error must point at the physical line the offending member sits
     on, not line 1 of the struct's opening brace."""
     src = (
-        "[uniforms]\n"          # line 1
+        "[varyings]\n"          # line 1
         "struct Frame {\n"      # line 2
         "    mat4 view;\n"      # line 3
         "    coherent float k;\n"  # line 4

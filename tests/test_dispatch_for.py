@@ -25,8 +25,7 @@ pytestmark = pytest.mark.gl
 MAIN_SRC = '''\
 layout(std430) buffer Data { uint data[]; };
 
-[uniforms]
-struct Params { uint n; };
+uniform uint n;
 
 [compute(64, 2)]
 void cs_local_size_literal() {

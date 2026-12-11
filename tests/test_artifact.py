@@ -19,10 +19,8 @@ uniform vec2 pair;
 uniform sampler2D tex;
 uniform sampler2D many[2];
 layout(std430) buffer Out { float result[]; };
-[uniforms(std140)]
-struct First { float first; };
-[uniforms(std140)]
-struct Second { float second; };
+layout(std140) uniform First { float first; };
+layout(std140) uniform Second { float second; };
 
 [compute(1)]
 void cs_pair() { result[0] = pair.x + pair.y; }

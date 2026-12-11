@@ -32,7 +32,7 @@ the end of this document). The public API is re-exported from `tlang/__init__.py
      ├─ ShaderProcessor        per file: extract functions, resolve attributes
      │      ├─ FunctionManager     find function definitions, split out their bodies
      │      ├─ AttributeManager    parse [attrs], dispatch through the registry
-     │      ├─ InterfaceRegistry   parse [varyings]/[uniforms]/[buffer] structs,
+     │      ├─ InterfaceRegistry   parse [varyings]/[buffer] structs,
      │      │                      desugar them to GLSL, record the declarations
      │      └─ (module text)       everything but the functions
      │
@@ -137,7 +137,7 @@ planned fix.
 
 ## Resource interfaces
 
-`[varyings]`, `[uniforms]` and `[buffer]` declare a resource once as a struct.
+`[varyings]` and `[buffer]` declare a resource once as a struct.
 `interface_registry.py` parses the struct, computes location spans, and emits flat GLSL.
 
 Each declaration does two things: it **desugars to ordinary GLSL** written back into the
@@ -150,10 +150,10 @@ consumed slot and the remaining slots become `'
 '`, so `source_text` brackets the blob
 with `#line N` / `#line N+1` and everything after it stays line-accurate.
 
-`[buffer]` and `[uniforms]` desugar into module text. **`[varyings]` does not** — the
-same declaration is `out` in one stage and `in` in the next, so there is no correct
-module-scope form. Varyings reach a stage only through an `[in(...)]` or `[out(...)]` reference, which
-emits into `func.config`.
+`[buffer]` desugars into module text. **`[varyings]` does not** — the same declaration
+is `out` in one stage and `in` in the next, so there is no correct module-scope form.
+Varyings reach a stage only through an `[in(...)]` or `[out(...)]` reference, which emits
+into `func.config`.
 
 Emission is **flat**, not GLSL interface blocks: blocks are illegal for vertex inputs and
 fragment outputs, so flat is the only form covering all three directions, and it lets one
@@ -189,8 +189,8 @@ Allocation happens **per compiled artifact**, after dead-code elimination:
 A compute kernel is one artifact. A `[program(...)]` is one artifact spanning its stages,
 so a block shared between vertex and fragment gets one binding in both.
 
-SSBO blocks and uniform blocks (`[uniforms(std140)]`) are separate GL namespaces, so each
-allocates from its own pool through the same code path, and `finish_link` reflects both.
+SSBO blocks and uniform blocks are separate GL namespaces, so each allocates
+from its own pool through the same code path, and `finish_link` reflects both.
 `Kernel.bindings` stays SSBO-only; `Kernel.uniform_blocks` is the uniform counterpart.
 
 Two limits are checked, and they are different: the binding *index* ceiling

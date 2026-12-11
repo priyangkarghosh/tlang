@@ -19,7 +19,7 @@ Syntax highlighting for `.tlang` files -- GLSL plus tlang's two extra syntaxes.
   arguments get real string/number scopes; a block may span multiple lines
   (e.g. `[glsl(...)]`) and the raw GLSL inside a `glsl`
   payload is tokenized with the same GLSL rules as everywhere else. Also
-  covers the newer `varyings`, `uniforms`, `buffer`, `in` and `out` attributes.
+  covers the newer `varyings`, `buffer`, `in` and `out` attributes.
   A `[...]` is only ever treated as an attribute block when it is the first
   thing on its line, so an array subscript like `data[gid]` is never mistaken
   for one.

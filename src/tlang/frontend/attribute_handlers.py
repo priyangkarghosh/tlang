@@ -242,11 +242,6 @@ class AttributeHandlers:
         AttributeHandlers._declare_interface(ctx, InterfaceKind.VARYINGS, {'locations': args['locations']})
 
     @staticmethod
-    def uniforms(ctx: AttrCtx, args: dict[str, Any]) -> None:
-        layout = args['layout']
-        AttributeHandlers._declare_interface(ctx, InterfaceKind.UNIFORMS, {'layout': layout, 'block': layout == 'std140'})
-
-    @staticmethod
     def buffer(ctx: AttrCtx, args: dict[str, Any]) -> None:
         name = args.get('name')
         if name is not None and not name.isidentifier():
@@ -498,13 +493,6 @@ SPECS: list[AttrSpec] = [
         handler=AttributeHandlers.varyings,
         summary="Declares a flat varying interface from the following struct; a stage takes it with [in(...)] or [out(...)].",
         example="[varyings]\nstruct VertexOut { vec3 color; vec2 uv; };",
-    ),
-    AttrSpec(
-        name='uniforms',
-        params=(Param('layout', str, choices=('', 'std140'), default='', positional=0),),
-        handler=AttributeHandlers.uniforms,
-        summary="Declares loose uniforms (default), or a std140 UBO block, from the following struct.",
-        example="[uniforms(std140)]\nstruct Frame { mat4 view; float time; };",
     ),
     AttrSpec(
         name='buffer',

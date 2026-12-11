@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_interface_attributes.py
-# @description   GL-free tests for the [varyings]/[uniforms]/[buffer]/
+# @description   GL-free tests for the [varyings]/[buffer]/
 #                [in(...)] attributes: desugaring, line-slot
 #                discipline, and the V1-V6 cross-stage validation rules
 #                in ShaderProcessor.resolve_interfaces.
@@ -25,7 +25,7 @@ def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
 
 
 # ---------------------------------------------------------------------------
-# desugaring: [buffer] / [uniforms] write module text; [varyings] blanks
+# desugaring: [buffer] writes module text; [varyings] blanks
 # ---------------------------------------------------------------------------
 
 def test_buffer_desugars_to_ssbo_block_in_module_text():
@@ -37,21 +37,15 @@ def test_buffer_desugars_to_ssbo_block_in_module_text():
     assert '[buffer' not in text
 
 
-def test_uniforms_desugars_to_loose_uniform():
-    src = "[uniforms]\nstruct Frame { mat4 view; float time; };\n"
-    proc = _processor('demo', src)
-    text = ''.join(line.data for line in proc.src_map.values())
-    assert 'uniform mat4 view;' in text
-    assert 'uniform float time;' in text
-    assert 'buffer' not in text
-
-
-def test_uniforms_std140_desugars_to_ubo_block():
-    src = "[uniforms(std140)]\nstruct Frame { mat4 view; };\n"
-    proc = _processor('demo', src)
-    text = ''.join(line.data for line in proc.src_map.values())
-    assert 'layout(std140) uniform Frame {' in text
-    assert 'mat4 view;' in text
+@pytest.mark.parametrize('src', [
+    '[uniforms]\nstruct Frame { mat4 view; };\n', '[uniforms(std140)] struct Frame { mat4 view; };\n',
+])
+def test_the_error_for_uniforms_shows_the_glsl_to_write(src):
+    with pytest.raises(TlangAttributeError) as exc_info:
+        _processor('demo', src)
+    msg = str(exc_info.value)
+    assert "'uniform int count;'" in msg and "'layout(std140) uniform Frame" in msg
+    assert 'demo:1' in msg
 
 
 def test_varyings_emits_no_module_text():
@@ -66,13 +60,11 @@ def test_varyings_emits_no_module_text():
 def test_declarations_are_recorded_on_the_interface_table():
     src = (
         "[varyings]\nstruct VertexOut { vec3 color; };\n\n"
-        "[uniforms]\nstruct Frame { mat4 view; };\n\n"
         "[buffer(std430)]\nstruct Particles { vec4 pos[]; };\n"
     )
     proc = _processor('demo', src)
-    assert len(proc.interfaces) == 3
+    assert len(proc.interfaces) == 2
     assert proc.interfaces.resolve('VertexOut', None, proc.diagnostics).kind is InterfaceKind.VARYINGS
-    assert proc.interfaces.resolve('Frame', None, proc.diagnostics).kind is InterfaceKind.UNIFORMS
     assert proc.interfaces.resolve('Particles', None, proc.diagnostics).kind is InterfaceKind.BUFFER
 
 
@@ -104,10 +96,10 @@ def test_lines_after_a_multiline_struct_are_untouched_and_unshifted():
 
 
 def test_single_line_struct_collapses_into_one_slot():
-    src = "[uniforms]\nstruct Frame { mat4 view; float time; };\n\nuniform float k;\n"
+    src = "[buffer]\nstruct Frame { mat4 view; float time; };\n\nuniform float k;\n"
     proc = ShaderProcessor('demo', src)
-    assert 'uniform mat4 view;' in proc.src_map[2].data
-    assert 'uniform float time;' in proc.src_map[2].data
+    assert 'mat4 view;' in proc.src_map[2].data
+    assert 'float time;' in proc.src_map[2].data
     assert proc.src_map[4].data == 'uniform float k;\n'
 
 
@@ -116,7 +108,7 @@ def test_single_line_struct_collapses_into_one_slot():
 # an intervening function -- must raise naming what was actually found
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('attr', ['[varyings]', '[uniforms]', '[buffer]'])
+@pytest.mark.parametrize('attr', ['[varyings]', '[buffer]'])
 def test_declaration_attribute_does_not_skip_past_a_function(attr):
     src = (
         f"{attr}\n"
@@ -133,7 +125,7 @@ def test_declaration_attribute_does_not_skip_past_a_function(attr):
     assert 'SomethingElse' not in msg
 
 
-@pytest.mark.parametrize('attr', ['[varyings]', '[uniforms]', '[buffer]'])
+@pytest.mark.parametrize('attr', ['[varyings]', '[buffer]'])
 def test_declaration_attribute_with_nothing_after_it_raises(attr):
     src = f"{attr}\n"
     with pytest.raises(TlangAttributeError) as exc_info:

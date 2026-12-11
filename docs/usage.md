@@ -218,7 +218,7 @@ read and the write, which is what `imageAtomicAdd` is for.
 
 ## Declaring resources as structs
 
-Varyings, uniforms and SSBOs can be declared once, as a struct, and referenced by name
+Varyings and SSBOs can be declared once, as a struct, and referenced by name
 instead of hand-written and duplicated across stages:
 
 ```glsl
@@ -251,20 +251,21 @@ This is an alternative syntax, not a replacement. Raw GLSL declarations keep wor
 exactly as before, and the two can be mixed freely — migrate one stage at a time, or
 never.
 
-**The four declaration attributes:**
+**The declaration attributes:**
 
 | Attribute | Declares | Emits |
 |---|---|---|
 | `[varyings]` | a stage-to-stage interface | nothing at module scope — only through `[in(...)]` or `[out(...)]`, per stage (see below) |
-| `[uniforms]` | loose uniforms (default) | `uniform <type> <name>;` per member |
-| `[uniforms(std140)]` | a UBO block | `layout(std140) uniform Name { ... };` |
 | `[buffer(std430)]` (or `std140`) | an SSBO block | `layout(std430) buffer Name { ... };` |
 
-`[uniforms]`, `[uniforms(std140)]` and `[buffer(...)]` desugar to ordinary module-scope
-GLSL as soon as the attribute is attached — everything downstream (binding assignment,
-dead-block stripping, `#line` accounting) sees exactly the text it would have seen had
-you written the raw form. An unreferenced interface of any of these three kinds is
-simply stripped, the same as an unreferenced raw `buffer`/`uniform` block.
+Uniforms are plain GLSL, at module scope: `uniform int count;`, or
+`layout(std140) uniform Name { ... };` for a block.
+
+`[buffer(...)]` desugars to ordinary module-scope GLSL as soon as the attribute is
+attached — everything downstream (binding assignment, dead-block stripping, `#line`
+accounting) sees exactly the text it would have seen had you written the raw form. An
+unreferenced one is simply stripped, the same as an unreferenced raw `buffer`/`uniform`
+block.
 
 `[varyings]` is different: it has no single correct module-scope form (the same
 declaration is `out` in the vertex stage and `in` in the fragment stage), so it emits
@@ -282,7 +283,7 @@ void vs_main() { ... }
 
 A stage may reference at most one interface per direction — a second `[out(...)]`
 on the same function is a build error naming both interfaces and both lines. `[in(...)]` or `[out(...)]`
-only accepts a `[varyings]` declaration; naming a `[uniforms]` or `[buffer]` struct is
+only accepts a `[varyings]` declaration; naming a `[buffer]` struct is
 rejected, naming the kind it actually is. Compute stages have no stage in/out to attach
 to, so `[in(...)]` or `[out(...)]` on a `[compute]` function is also an error.
 
@@ -379,7 +380,7 @@ demo: 'VertexOut' is declared differently in two modules: b:2 has 'vec4 color' b
 Either way, `strict=False` downgrades these to logged warnings, like every other tlang
 diagnostic — the message names the fix either way.
 
-**`[uniforms(std140)]` bindings work like SSBO bindings, but are a separate pool** —
+**Uniform block bindings work like SSBO bindings, but are a separate pool** —
 `GL_MAX_UNIFORM_BUFFER_BINDINGS` and the per-stage `GL_MAX_*_UNIFORM_BLOCKS` are
 distinct from the SSBO limits described above. tlang allocates and strips dead UBO
 blocks the same way it does SSBOs. Bind them by name, like buffers:
@@ -388,9 +389,8 @@ blocks the same way it does SSBOs. Bind them by name, like buffers:
 kernel.bind(Params=ubo_buffer, Lights=(lights_buf, 0, 256))   # (buffer, offset, size)
 ```
 
-A `std140` block needs its contents laid out to the std140 rules, which is why loose
-`[uniforms]` is the default and the block form is
-opt-in.
+A `std140` block needs its contents laid out to the std140 rules, which loose uniforms
+don't.
 
 **Reflection.** A module has its declared interfaces:
 
@@ -530,7 +530,7 @@ Every exception derives from `TlangError` and carries a `module:line` location:
 
 | Exception | Raised when |
 |---|---|
-| `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated function body, malformed `[varyings]`/`[uniforms]`/`[buffer]` struct |
+| `TlangSyntaxError` | malformed attribute, unbalanced brackets, unterminated function body, malformed `[varyings]`/`[buffer]` struct |
 | `TlangAttributeError` | unknown or misapplied attribute, bad arguments, invalid `[program(...)]`, an interface that isn't there or doesn't match |
 | `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing constant |
 | `TlangBindingError` | binding conflict or exhaustion, unknown block name at runtime |
@@ -589,8 +589,8 @@ every member in a single struct.
 **No interface-block form for `[varyings]` yet.** `[varyings]` always desugars to flat,
 individually-located members, never a GLSL interface block (`out Block { ... } name;`).
 Flat covers all three directions with one mechanism and lets you migrate one stage at a
-time; block emission is future work, not a current option. `[uniforms(std140)]` and
-`[buffer(...)]` do emit block form, since blocks are legal (and required) there.
+time; block emission is future work, not a current option.
+`[buffer(...)]` does emit block form, since blocks are legal (and required) there.
 
 **Only GLSL's builtin scalar/vector/matrix types can be auto-located.** `location_span`
 is a fixed lookup table over `bool`/`float`/`int`/`uint`/`vec*`/`ivec*`/`uvec*`/`bvec*`/

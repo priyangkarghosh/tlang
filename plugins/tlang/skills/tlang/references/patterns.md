@@ -30,7 +30,7 @@ out = array.array('I'); out.frombytes(buf.read())
 
 ## Vertex + fragment with structured varyings
 
-Vertex attributes, inter-stage varyings, and a loose uniform, each declared once:
+Vertex attributes and inter-stage varyings, each declared once, and a uniform:
 
 ```glsl
 // Vertex attributes from the vertex buffer.
@@ -41,9 +41,8 @@ struct MeshVertex { vec3 position; vec3 normal; };
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-// Loose uniforms -- set with pipeline.bind(time=...).
-[uniforms]
-struct Frame { float time; };
+// Set with pipeline.bind(time=...).
+uniform float time;
 
 [program('default', vertex='vs_main', fragment='fs_main')]
 
@@ -71,8 +70,7 @@ shaders.pipe.default.render(vao, time=1.5)   # shaders/pipe.tlang
 ```
 
 `member_locations(...)` for each interface after this build: `MeshVertex` ->
-`{'position': 0, 'normal': 1}`, `VertexOut` -> `{'color': 0, 'uv': 1}`, `Frame` ->
-`{}` (loose uniforms never have locations).
+`{'position': 0, 'normal': 1}`, `VertexOut` -> `{'color': 0, 'uv': 1}`.
 
 ## Cross-module `[include]`
 
@@ -142,11 +140,10 @@ void fs_main() {
 Note `gs_main` does not add `[]` itself — `[in(VOut)]` on a geometry
 stage already emits `in vec3 color[];`; the shader indexes `color[i]`.
 
-## UBO (`[uniforms(std140)]`) bound by name
+## UBO bound by name
 
 ```glsl
-[uniforms(std140)]
-struct Lights { vec4 positions[16]; int count; };
+layout(std140) uniform Lights { vec4 positions[16]; int count; };
 
 layout(std430) buffer Out { vec4 results[]; };
 

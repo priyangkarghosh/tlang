@@ -10,9 +10,8 @@ layout(std430) buffer Data { uint data[]; };
 [buffer(std430)]
 struct Scratch { uint scratch[]; };
 
-// Loose uniforms, grouped. Set them with pipeline.bind(tint=...).
-[uniforms]
-struct Frame { vec4 tint; };
+// Set it with pipeline.bind(tint=...).
+uniform vec4 tint;
 
 // Declared once; both stages reference it, so locations match by construction
 // and a rename on one side is a build error rather than a link failure.

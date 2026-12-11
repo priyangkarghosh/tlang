@@ -13,7 +13,7 @@ pytestmark = pytest.mark.gl
 
 
 def kernel_src(*names: str) -> str:
-    out = 'layout(std430) buffer Data { uint data[]; };\n[uniforms]\nstruct Params { uint value; };\n'
+    out = 'layout(std430) buffer Data { uint data[]; };\nuniform uint value;\n'
     for name in names:
         out += f"\n[compute]\nvoid {name}() {{ data[0] = value; }}\n"
     return out

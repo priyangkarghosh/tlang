@@ -33,8 +33,7 @@ MAIN_SRC = '''\
 layout(std430) buffer Out { uint out_vals[]; };
 [buffer] uint inVals[];
 
-[uniforms]
-struct Params { uint bias; };
+uniform uint bias;
 
 [compute(4)]
 void cs_main() {
