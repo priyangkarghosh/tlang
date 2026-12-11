@@ -56,6 +56,7 @@ class Pipeline(Artifact):
 
         They are four uints: vertices, instances, first vertex and first instance.
         """
+        self._check_counts(buffer, offset, 4)
         vao = self._prepared(bindings)
         with drawing(to, self._state, clear, area):
             # moderngl draws with index counts

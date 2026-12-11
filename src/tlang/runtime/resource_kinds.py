@@ -5,6 +5,7 @@
 # -------------------------------------------------------------
 
 from collections.abc import Mapping
+from functools import cache
 from typing import Any
 
 from moderngl import (
@@ -29,6 +30,7 @@ UNIFORM = 'uniform'
 Declaration = tuple[str, str]  # its kind and GLSL type, as ('uniform', 'vec2')
 
 TEXTURE_TYPES = (Texture, Texture3D, TextureArray, TextureCube, TlangTexture)
+_TEXTURE_KINDS = (SAMPLER, IMAGE, TARGET)
 _GL_OBJECT_TYPES = (
     Buffer, TempHandle, Double, *TEXTURE_TYPES, Framebuffer, Renderbuffer, Sampler, VertexArray,
     Program, ComputeShader, Query, Scope,
@@ -128,10 +130,23 @@ def fits(kind: str, value: Any) -> bool:
 def fits_declared(decl: Declaration, value: Any) -> bool:
     """`fits()`, or for a sampler array, whether `value` has a texture for each element."""
     kind, glsl = decl
+    if isinstance(value, TlangTexture): return kind in _TEXTURE_KINDS and _takes(kind, glsl, value)
     if kind != SAMPLER or not glsl.endswith(']'): return fits(kind, value)
     if not isinstance(value, (tuple, list)): return False
     length = int(glsl[glsl.index('[') + 1:-1])
     return len(value) == length and all(isinstance(v, TEXTURE_TYPES) for v in value)
+
+
+def _takes(kind: str, glsl: str, texture: TlangTexture) -> bool:
+    # GL would silently read zeros of a kind that differs
+    if kind != SAMPLER and texture.format in ('srgb8_alpha8', 'depth'): return False
+    return glsl in _glsl_types(texture._glsl)
+
+
+@cache
+def _glsl_types(texture: str) -> frozenset[str]:
+    prefix, dims = (texture[0], texture[1:]) if texture[0] in 'iu' else ('', texture)
+    return frozenset({f'{prefix}sampler{dims}', f'{prefix}image{dims}', f'sampler{dims}Shadow'})
 
 
 def use_texture(value: Any, units: int | tuple[int, ...]) -> None:
@@ -159,6 +174,7 @@ def _fits(kind: str, value: Any) -> bool:
 
 
 def _describe(value: Any) -> str:
+    if isinstance(value, TlangTexture): return f'a {value!r}'
     cls, package = type(value), type(value).__module__.split('.')[0]
     name = cls.__qualname__ if package == 'builtins' else f'{package}.{cls.__qualname__}'
     if not isinstance(value, tuple) or not value: return name

@@ -18,6 +18,7 @@ from OpenGL.error import GLError
 
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.binding_shadow import IMAGES, TEXTURES, Released, is_released
 from tlang.runtime.draw_targets import forget_target
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 
@@ -80,6 +81,9 @@ class Texture:
         self._bytes = found.components * int(found.dtype[-1])  # per pixel
         self._image_format = found.internal or 0
         self._levels = levels
+        # as GLSL calls it, after 'sampler' or 'image'
+        dims = '2DArray' if layers else f'{len(size)}D'
+        self._glsl = found.dtype[0] + dims if found.dtype[0] in 'iu' else dims
         self._uploads = _Uploads()
         try: self._fill(found, linear, repeat, swizzle)
         except (GLError, mgl.Error) as e: raise TlangError(f"the driver can't make {self}") from e
@@ -178,9 +182,12 @@ class Texture:
             gl_raw.call(GL.glClearTexImage, self.glo, level, layout, kind, (array * 4)(*[value] * 4))
 
     def release(self) -> None:
+        if is_released(self): return
         forget_target(self)
         self._uploads.release()
         self._gl.release()
+        self._gl = Released(str(self))
+        for table in (TEXTURES, IMAGES): table.bump()
 
     # what binds one calls these
     def use(self, unit: int) -> None: self._gl.use(unit)
