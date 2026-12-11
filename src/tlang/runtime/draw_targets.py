@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          draw_targets.py
-# @description   What a pipeline draws to: textures, or the screen.
+# @description   What a pipeline draws to, textures or the screen, and how.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -89,11 +89,12 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
 
 @contextmanager
 def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None) -> Iterator[None]:
-    """Sets what is drawn to and how, then puts things back."""
+    """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
     ctx, framebuffer = mgl.get_context(), _framebuffer(to)
     before = ctx.fbo
     # else this one would stay in use, and moderngl would use it once it's released
-    if before is None or is_released(before): before = ctx.detect_framebuffer(0)
+    if gone := before is None or is_released(before): before = ctx.detect_framebuffer(0)
+    used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
     blend, depth = _BLENDS.get(state.blend), _DEPTHS.get(state.depth)
     srgb = any(getattr(t, 'format', '').startswith('srgb') for t in targets_of(to))
     try:
@@ -103,19 +104,21 @@ def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None) 
             farthest = 0.0 if state.depth.startswith('greater') else 1.0
             framebuffer.clear(color=() if clear is True else clear, depth=farthest)
         if area is not None: framebuffer.scissor = area
+        # GL's own aren't kept, as reading them makes the driver finish its work
+        ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
         if blend:
             ctx.enable(mgl.BLEND)
-            ctx.blend_func = blend
+            ctx.blend_func, ctx.blend_equation = blend, mgl.FUNC_ADD
         if depth:
             ctx.enable(mgl.DEPTH_TEST)
             ctx.depth_func = depth
         if srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
         yield
     finally:
-        if blend: ctx.disable(mgl.BLEND)
-        if depth:
-            ctx.disable(mgl.DEPTH_TEST)
-            ctx.depth_func = '<'
+        ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
+        if blend: ctx.blend_func = mgl.DEFAULT_BLENDING
+        if depth: ctx.depth_func = '<'
         if srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
         framebuffer.scissor = None
-        before.use()
+        ctx.fbo = before
+        used.use()

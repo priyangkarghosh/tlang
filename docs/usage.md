@@ -344,6 +344,8 @@ The vertices have no attributes: the shader makes them from `gl_VertexID`, or re
 | `blend` | `off`, `over` (colours multiplied by their alpha), `alpha` (those that aren't) or `add` |
 | `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
 
+A draw uses these whatever GL was set to. After it, blending and the depth test are off.
+
 For vertex attributes, make a vertex array of `pipeline.mglo` and draw with `pipeline.render(vao, vertices=3)`,
 `render_indirect()` or `transform()`, which are its own with the pipeline's resources bound first. Don't call
 `vao.render()`, which draws with whatever is bound.

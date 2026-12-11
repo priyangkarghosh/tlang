@@ -6,11 +6,13 @@
 import moderngl as mgl
 import numpy as np
 import pytest
+from OpenGL import GL
 
 import tlang
 from tlang import Buffer, Double, Graph, Texture
 from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
 from tlang.runtime import draw_targets, texture
+from tlang.runtime.gl_raw import get_integer
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 from tlang.runtime.texture import FORMATS
 
@@ -258,6 +260,25 @@ def test_blending_ends_with_its_draw(k):
     k.added.rasterize(4, to=t)
     k.plain.rasterize(4, to=t)
     assert (pixels(t) == 1).all()
+
+
+def test_a_draw_uses_its_own_blending_and_depth_test(gl_ctx, k):
+    t, depth = light(), Texture((8, 8), 'depth')
+    for program, value in (k.plain, 1), (k.plain, 1), (k.added, 2):
+        gl_ctx.enable(mgl.BLEND | mgl.DEPTH_TEST)
+        gl_ctx.blend_func, gl_ctx.blend_equation = mgl.ADDITIVE_BLENDING, mgl.MAX
+        program.rasterize(4, to=[t, depth])
+        assert (pixels(t) == value).all()
+        assert not get_integer(GL.GL_BLEND) and not get_integer(GL.GL_DEPTH_TEST)
+    gl_ctx.blend_equation = mgl.FUNC_ADD
+
+
+def test_a_draw_in_a_scope_puts_its_framebuffer_back(gl_ctx, k):
+    other = gl_ctx.framebuffer([gl_ctx.texture((8, 8), 4)])
+    with gl_ctx.scope(other):
+        k.plain.rasterize(4, to=light())
+        assert get_integer(GL.GL_FRAMEBUFFER_BINDING) == other.glo
+    other.release()
 
 
 def test_the_depth_test(k):
