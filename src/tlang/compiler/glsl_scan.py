@@ -13,6 +13,8 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+from functools import lru_cache
+
 import regex as re
 
 # Comments, strings and preprocessor lines, blanked before scanning so none of
@@ -29,6 +31,7 @@ FIELD_QUALIFIER_WORDS = frozenset({
 })
 
 
+@lru_cache(maxsize=16)  # most passes leave the text as it was
 def mask(src: str) -> str:
     """Blank comments, string literals, and preprocessor lines in `src`.
 

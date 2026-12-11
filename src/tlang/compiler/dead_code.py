@@ -11,6 +11,7 @@
 
 import logging
 from collections import defaultdict
+from functools import lru_cache
 import regex as re
 
 from tlang.compiler.binding_registry import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
@@ -152,6 +153,7 @@ def _function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
     return spans
 
 
+@lru_cache(maxsize=2)  # asked twice of one text
 def _analyze_reachability(
     src: str,
 ) -> tuple[list[tuple[str, int, int, int, int]], set[str], set[str]] | None:
