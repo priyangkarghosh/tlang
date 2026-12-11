@@ -438,7 +438,8 @@ class Graph:
         # swapping a texture and not its view, or not the framebuffer it is in, changes which passes
         # conflict. all that is swapped then counts as one resource
         swapped, place = self._swapped(), {}
-        for value in (r for p in self._passes for r in p.resources) if swapped else ():
+        used = {id(r): r for p in self._passes for r in p.resources} if swapped else {}
+        for value in used.values():
             other = swapped.get(id(value), value)
             for r, to in zip(_resources_of(value), _resources_of(other)):
                 place.setdefault(r, set()).add(to)
@@ -533,16 +534,14 @@ class Graph:
                 k = p.kernel
                 take = lambda value: swapped.get(id(value), value)
                 units = {u: take(t).glo for u, t in p.textures.items()}
-                stale = {u: glo for u, glo in units.items() if bound.get(('texture', u)) != glo}
-                span = range(min(stale), max(stale) + 1) if len(stale) > 2 else ()
-                run = [units.get(u, bound.get(('texture', u))) for u in span]
-                # a unit the graph doesn't know of keeps its texture
-                if run and None not in run:
-                    bound.update({('texture', u): glo for u, glo in zip(span, run)})
-                    ops.append((_gl('glBindTextures'), (span[0], len(run), (_U * len(run))(*run))))
-                else:
-                    for u, glo in stale.items():
-                        put(('texture', u), glo, 'glBindTextureUnit', u, glo)
+                known = {u: bound.get(('texture', u)) for u in range(max(units, default=-1) + 1)}
+                for run in _runs(known | units, [u for u in units if known[u] != units[u]]):
+                    if len(run) < 3:
+                        for u, glo in run.items(): put(('texture', u), glo, 'glBindTextureUnit', u, glo)
+                        continue
+                    bound.update({('texture', u): glo for u, glo in run.items()})
+                    textures = (_U * len(run))(*run.values())
+                    ops.append((_gl('glBindTextures'), (min(run), len(run), textures)))
                 for n, (tex, read, write, level, form) in p.images.items():
                     tex, unit = take(tex), k._image_units[n]
                     form = form or made.image_format(tex, level)
@@ -658,6 +657,18 @@ class Graph:
         if not self._epochs and self._passes: self._order()
         rows = ('  '.join(p.name for p in passes) for passes in self._epochs)
         return '\n'.join(f'{i:3d}  {row}' for i, row in enumerate(rows))
+
+
+def _runs(units: Mapping[int, int | None], stale: Iterable[int]) -> list[dict[int, int]]:
+    # the stale units in runs to bind at once. a run may take in other units, but not ones whose
+    # texture isn't known
+    runs: list[dict[int, int]] = []
+    for u in sorted(stale):
+        since = max(runs[-1]) + 1 if runs else 0
+        between = {v: units[v] for v in range(since, u + 1)}
+        if runs and None not in between.values(): runs[-1] |= between
+        else: runs.append({u: units[u]})
+    return runs
 
 
 class _Packed:
