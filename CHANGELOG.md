@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffers (`[buffer] Segments kept;`). Line numbers are kept.
 
 ### Fixed
+- Calling one of GLSL's functions no longer fails when an included module has a private function of that name.
 - A compile error in `[glsl(...)]` points at its function's line, and one with warnings before it at its own
   line. A compute shader with no `[numthreads]` is an error that says so.
 - An `[include]` of a module that isn't there names its line and suggests a close name.

@@ -33,6 +33,7 @@ from tlang.runtime.kernel import Kernel
 from tlang.runtime.pipeline import Pipeline
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind
 from tlang.compiler.shader_processor import ShaderProcessor
+from tlang.shader_utils import GLSL_FUNCTIONS
 from tlang.shader_source_line import ShaderSourceLine
 from tlang.shader_stages import ShaderStage
 
@@ -368,6 +369,8 @@ class Shader:
                     SourceLocation(self._name, helper.line_start),
                 )
 
+            # GLSL's own, as the include's isn't visible here
+            if name in GLSL_FUNCTIONS: continue
             if (owner := dep_plain_funcs.get(name)) is not None:
                 raise TlangAttributeError(
                     f"'{func.name}' calls '{name}', a module-scope function defined in included "
