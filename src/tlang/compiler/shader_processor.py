@@ -58,6 +58,11 @@ def _did_you_mean(name: str, candidates: list[str]) -> str:
     return f" Did you mean '{matches[0]}'?" if matches else ""
 
 
+# those that tlang has another way to say
+_DIRECTIVES = {'version': "tlang writes the #version, so remove it", 'include': 'write [include(module)]'}
+_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*(version|include)\b', re.MULTILINE)
+
+
 class ShaderProcessor:
     def __init__(self, name: str, src: str, strict: bool = True) -> None:
         self.name, self.src, self.strict = name, src, strict
@@ -65,6 +70,10 @@ class ShaderProcessor:
             index: ShaderSourceLine(name, line)
             for index, line in enumerate(re.findall(r'[^\n]*\n|[^\n]+', src), start=1)
         }
+
+        for m in _DIRECTIVE.finditer(mask_comments_and_strings(src)):
+            line = SourceLocation(name, src.count('\n', 0, m.start()) + 1)
+            Diagnostics(strict).fail(f'#{m.group(1)}: {_DIRECTIVES[m.group(1)]}', line, TlangSyntaxError)
 
         self.dps: set[str] = set()
         self.include_lines: dict[str, int | None] = {}

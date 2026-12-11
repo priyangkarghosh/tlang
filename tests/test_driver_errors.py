@@ -6,7 +6,10 @@
 
 import pytest
 
+from tlang.compiler.binding_registry import Bindings
+from tlang.compiler.plan import ArtifactPlan
 from tlang.compiler.shader import Shader
+from tlang.shader_stages import ShaderStage
 
 
 @pytest.fixture
@@ -26,3 +29,13 @@ def shader():
 ])
 def test_the_line_of_a_driver_error(shader, message, location):
     assert str(shader._parse_error_location(message)) == location
+
+
+@pytest.mark.parametrize('message, shown', [
+    ('error C1115: unable to find compatible overloaded function "tlang_uvec4(float)"', 'a texel here takes a uvec4, not a (float)'),
+    ('error C1038: declaration of "x__blk" conflicts', 'declaration of "x" conflicts'),
+    ('error C1038: declaration of "tlang_imgfield" conflicts', 'declaration of "field" conflicts'),
+])
+def test_a_driver_error_has_no_names_that_tlang_made(shader, message, shown):
+    plan = ArtifactPlan('cs', {ShaderStage.COMP: ''}, {ShaderStage.COMP: 'cs'}, Bindings({}, {}, {}, {}, {}))
+    assert shown in str(shader._driver_error(plan, f'm(7) : {message}'))

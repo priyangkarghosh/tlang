@@ -112,6 +112,7 @@ def rewrite_texels(src: str, module: str) -> Texels:
 
     # a function's own names hide these
     others = [(name, at) for name, at in redeclared(masked, names) if at not in at_names]
+    hidden = {at for _, at in others}
     functions = function_spans(masked) or [] if params or others else []
     starts = [start for _, start, *_ in functions]
 
@@ -132,7 +133,7 @@ def rewrite_texels(src: str, module: str) -> Texels:
     written: dict[str, str] = {}
     for m in found:
         name, start, opens = m.group(1), m.start(1), m.start()
-        if (unit := unit_at(name, start)) is None: continue
+        if start in hidden or (unit := unit_at(name, start)) is None: continue
         kind = unit.type
 
         closes = match_bracket(text, opens)

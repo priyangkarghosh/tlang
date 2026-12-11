@@ -311,13 +311,13 @@ WARNING tlang.compiler.shader_manager: Resource name 'gain' means different thin
 etc., read from the driver, not hardcoded — this GPU reports 16) — names the
 artifact, the count, and every block name:
 ```
-cs_overflow: Artifact 'cs_overflow': compute stage references 17 SSBO blocks ['Blk0', 'Blk1', 'Blk10', 'Blk11', 'Blk12', 'Blk13', 'Blk14', 'Blk15', 'Blk16', 'Blk2', 'Blk3', 'Blk4', 'Blk5', 'Blk6', 'Blk7', 'Blk8', 'Blk9'] but the driver allows only 16 (GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS)
+demo.cs_overflow: compute stage references 17 SSBO blocks ['Blk0', 'Blk1', 'Blk10', 'Blk11', 'Blk12', 'Blk13', 'Blk14', 'Blk15', 'Blk16', 'Blk2', 'Blk3', 'Blk4', 'Blk5', 'Blk6', 'Blk7', 'Blk8', 'Blk9'] but the driver allows only 16 (GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS)
 ```
 
 **A block that tlang can't bind** — one that a macro declares, or an array of blocks:
 ```
-cs: Artifact 'cs': tlang didn't find block 'Bx', so it has no binding. A macro can't declare a block: write it out.
-cs: Artifact 'cs': block 'A' is at binding 1, where tlang put it at 0. If it is an array of blocks, declare each as a block of its own.
+demo.cs: tlang didn't find block 'Bx', so it has no binding. A macro can't declare a block: write it out.
+demo.cs: block 'A' is at binding 1, where tlang put it at 0. If it is an array of blocks, declare each as a block of its own.
 ```
 
 ## Atomic counter binding errors
@@ -333,20 +333,20 @@ the way there is for a sampler.
 **Two counters explicitly pinned to the same `(binding, offset)`** (sharing one binding at
 *different* offsets, the idiomatic form above, is never an error):
 ```
-cs_conflict: Artifact 'cs_conflict': atomic counters 'a' and 'b' are both explicitly bound to binding=1, offset=0
+demo.cs_conflict: atomic counters 'a' and 'b' are both explicitly bound to binding=1, offset=0
 ```
 
 **An explicit `binding=` pin past the driver's binding-index ceiling** (`GL_MAX_ATOMIC_COUNTER_
 BUFFER_BINDINGS` is 8 on this GPU/driver; moderngl's `ctx.info` doesn't carry it, so tlang
 asks GL directly):
 ```
-cs_ceil: Artifact 'cs_ceil': binding 10 on atomic counter 'a' exceeds the driver's binding-index ceiling (8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)
+demo.cs_ceil: binding 10 on atomic counter 'a' exceeds the driver's binding-index ceiling (8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)
 ```
 
 **The binding pool is exhausted** while packing an unpinned counter (every binding up to the
 ceiling is already claimed, by a pin or by an earlier unpinned counter's own packed binding):
 ```
-cs_exhaust: Artifact 'cs_exhaust': out of atomic counter bindings while assigning 'overflow' (binding-index ceiling 8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)
+demo.cs_exhaust: out of atomic counter bindings while assigning 'overflow' (binding-index ceiling 8, from GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS)
 ```
 
 A limit the context genuinely doesn't report falls back to 8 and says so — once per

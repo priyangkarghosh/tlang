@@ -133,7 +133,8 @@ class Planner:
             if not sources.keys() >= set(entries.values()): continue
             try:
                 # all stages of a program at once, so that they share bindings
-                bound, bindings = allocate(self._ctx, name, {s: sources[e] for s, e in entries.items()}, self._rank)
+                shared = {s: sources[e] for s, e in entries.items()}
+                bound, bindings = allocate(self._ctx, f'{self._process.name}.{name}', shared, self._rank)
             except TlangError as e:
                 unbound.update(entries.values())
                 failed(f"'{name}' failed to build", e)

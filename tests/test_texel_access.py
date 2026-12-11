@@ -135,6 +135,14 @@ def test_a_parameter_hides_a_unit():
     assert rewritten('vec4 f(image2D _a) { return _a[q]; }\n') == 'vec4 f(image2D _a) { return imageLoad(_a, q); }\n'
 
 
+@pytest.mark.parametrize('code', [
+    'struct S { vec4 _a[4]; };\n', 'struct S { float n, _a[4]; };\n', 'buffer B { vec4 _a[4]; } b;\n', 'void f(vec4 _a[2]);\n',
+])
+def test_a_declaration_of_another_thing_is_left_alone(code):
+    main = 'void main() { v = _a[q]; }\n'
+    assert rewritten(code + main) == code + main.replace('_a[q]', 'texelFetch(_a, q, 0)')
+
+
 def test_a_local_hides_a_unit_in_its_function():
     code = 'float f() { float _a[4]; return _a[1]; }\nvec4 g() { return _a[q]; }\n'
     assert rewritten(code) == code.replace('_a[q]', 'texelFetch(_a, q, 0)')
