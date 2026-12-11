@@ -38,8 +38,8 @@ void cs_plain() { result = 1.0; }
 
 
 def _kernels(build_manager, make_shader_dir):
-    shader = build_manager(make_shader_dir({'img.tlang': SRC})).get_shader('img')
-    return shader.get_kernel('cs_write'), shader.get_kernel('cs_sample'), shader.get_kernel('cs_plain')
+    shader = build_manager(make_shader_dir({'img.tlang': SRC}))['img']
+    return shader.kernels['cs_write'], shader.kernels['cs_sample'], shader.kernels['cs_plain']
 
 
 def test_image_bits_cover_image_access_texture_fetch_update_and_framebuffer():
@@ -66,14 +66,14 @@ def test_samplers_alone_and_no_images_add_nothing(build_manager, make_shader_dir
 def test_bare_dispatch_issues_the_default_and_explicit_bits_win(build_manager, make_shader_dir, gl_ctx, monkeypatch):
     write, _sample, _plain = _kernels(build_manager, make_shader_dir)
     dst = gl_ctx.texture((1, 1), 4)
-    write.bind_image('dst', dst, read=False, write=True)
+    write.bind(dst=(dst, False, True))
 
     issued: list[int] = []
     real = type(gl_ctx).memory_barrier
     monkeypatch.setattr(type(gl_ctx), 'memory_barrier', lambda self, bits=-1, by_region=False: (issued.append(bits), real(self, bits, by_region)))
 
     write.dispatch(1)
-    write.dispatch(1, barrier_bits=SHADER_STORAGE_BARRIER_BIT)
+    write.dispatch(1, barrier=SHADER_STORAGE_BARRIER_BIT)
     assert issued == [write.default_barrier_bits, SHADER_STORAGE_BARRIER_BIT]
     dst.release()
 
@@ -83,10 +83,10 @@ def test_store_then_sample_reads_back_the_stored_texel(build_manager, make_shade
     tex = gl_ctx.texture((1, 1), 4)
     out = gl_ctx.buffer(reserve=4)
 
-    write.bind_image('dst', tex, read=False, write=True)
+    write.bind(dst=(tex, False, True))
     write.dispatch(1)  # no barrier_bits: the default must order the sample below
-    sample.bind_texture('src', tex)
-    sample.bind_ssbo('Out', out)
+    sample.bind(src=tex)
+    sample.bind(Out=out)
     sample.dispatch(1)
 
     assert struct.unpack('f', out.read())[0] == pytest.approx(0.5, abs=1 / 255)

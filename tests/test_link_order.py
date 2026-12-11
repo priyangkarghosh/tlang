@@ -168,7 +168,7 @@ def test_no_warning_about_one_that_is_meant(caplog, src):
 @pytest.mark.parametrize('links', ['', "[link('extendRay')]", "[link('mergeRadiance'), link('extendRay'), link('getVolume')]"])
 def test_links_are_optional(gl_ctx, build_manager, make_shader_dir, links):
     src = DOWNSTREAM_SRC.replace("[link('extendRay'), link('getVolume'), link('mergeRadiance')]", links)
-    kernel = build_manager(make_shader_dir({'hrc.tlang': src})).get_shader('hrc').get_kernel('hrc_extend')
+    kernel = build_manager(make_shader_dir({'hrc.tlang': src}))['hrc'].kernels['hrc_extend']
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)
@@ -180,7 +180,7 @@ def test_links_are_optional(gl_ctx, build_manager, make_shader_dir, links):
 def test_a_helper_replaces_the_glsl_function_it_is_named_like(gl_ctx, build_manager, make_shader_dir):
     src = 'layout(std430) buffer Out { float result; };\n' \
           'float min(float a, float b) { return 5.0; }\n' + ENTRY + '{ result = min(1.0, 2.0); }'
-    kernel = build_manager(make_shader_dir({'m.tlang': src})).get_shader('m').get_kernel('cs')
+    kernel = build_manager(make_shader_dir({'m.tlang': src}))['m'].kernels['cs']
     out = gl_ctx.buffer(reserve=4)
     kernel.bind(Out=out)
     kernel.dispatch(1)

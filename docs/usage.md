@@ -30,13 +30,7 @@ from tlang import ShaderManager
 
 ctx = mgl.create_context(require=460, standalone=True)   # or your window's context
 
-sm = ShaderManager(
-    ctx=ctx,                       # the parameter is `ctx`, not `context`
-    version='460 core',            # emitted as `#version 460 core`
-    dir='shaders',                 # one folder or a list of them -- see path resolution below
-    constants={'BLOCK_SIZE': 256},
-    strict=True,                   # raise on any build failure (default)
-)
+shaders = ShaderManager('shaders', {'BLOCK_SIZE': 256})  # the folder, and the [extern]s' values
 ```
 
 **Path resolution.** A relative `dir` resolves against **the directory of the file that
@@ -58,13 +52,13 @@ across folders. There is no overriding: a module name found in two folders raise
 | `shaders/demo.tlang` | `demo` |
 | `shaders/fx/blur.tlang` | `fx.blur` |
 
-That dotted name is what `[include(...)]` and `get_shader()` take. Two files that map to
+That dotted name is what `[include(...)]` takes. Two files that map to
 the same module name (`a/b.tlang` and `a.b.tlang`, or the same path in two folders) are rejected.
 
 **`strict`.** With `strict=True` (the default) any compile, link, attribute or pipeline
 error raises. `strict=False` downgrades them to log messages and continues with a
 partial build — useful when iterating, risky in production, since a missing kernel then
-surfaces much later as a `KeyError`.
+raises only when it is first used.
 
 ## Writing a .tlang file
 
@@ -153,15 +147,11 @@ A raster stage function that no `[program(...)]` references is compiled and disc
 with a warning — usually a typo or a stale entry point.
 
 ```python
-shader   = sm.get_shader('demo')       # -> Shader | None
-kernel   = shader.get_kernel('cs_go')  # -> Kernel        (KeyError if absent)
-program  = shader.get_program('default')   # -> moderngl.Program
-pipeline = shader.get_pipeline('default')  # -> Pipeline (name-keyed binding helpers)
+kernel = shaders.demo.cs_go        # the kernel cs_go in shaders/demo.tlang
+pipeline = shaders.demo.default    # the pipeline of [program('default', ...)]
 ```
 
-`Pipeline` wraps a program with the same ergonomics as `Kernel` — `bind_ssbo`,
-`bind_ssbos`, `set_uniform`, `set_uniforms`, `bindings` — so graphics code never needs
-a hardcoded binding number either.
+A kernel is dispatched and a pipeline is drawn with `pipeline.render(vao, vertices=3)`. Both bind by name.
 
 ## Buffers and bindings
 
@@ -176,18 +166,17 @@ Bindings are allocated **per compiled artifact** — each compute kernel, and ea
 `[program(...)]` as a unit across its stages — from only the blocks that artifact
 actually references. Explicit pins are reserved first and never moved.
 
-Always bind **by block name**:
+Bind by name, buffers and everything else:
 
 ```python
-kernel.bind_ssbo('Particles', buf)
-kernel.bind_ssbos(Particles=buf, Fixed=(buf2, 0, 1024))   # (buffer, offset, size)
-print(dict(kernel.bindings))   # the name -> binding map, for debugging
-print(kernel.bound.buffers)    # what is bound, by name
+kernel.bind(Particles=buf, Fixed=(buf2, 0, 1024), _scene=texture, time=t)   # (buffer, offset, size)
+kernel.bound                                                                # what is bound, by name
 ```
 
-Binding numbers are an implementation detail that can change between builds. Code that
-calls `buffer.bind_to_storage_buffer(3)` with a literal will break; `bind_ssbo('Name', ...)`
-will not.
+Names that only other shaders use are ignored, so one dict can serve many kernels. One that no shader
+mentions is an error. So is running a kernel without something it needs.
+
+Binding numbers can change between builds, so don't use them.
 
 **Unused blocks are removed.** tlang strips buffer blocks an entry point does not
 reference. This is not an optimisation but a necessity: the per-stage block limit is far
@@ -196,10 +185,7 @@ lower than the binding-index limit. On a typical card
 `GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS` is **16**, and exceeding the latter is a hard link
 failure. Include-heavy projects depend on this stripping to fit.
 
-If `bind_ssbo('Foo', ...)` raises `TlangBindingError: 'Foo' is not a valid buffer block`,
-the usual cause is that no reachable code in that entry point reads or writes `Foo`, so
-it was stripped. Exceeding the per-stage limit raises a `TlangBindingError` naming the
-artifact and its blocks.
+Exceeding the per-stage limit raises a `TlangBindingError` naming the artifact and its blocks.
 
 ## Declaring resources as structs
 
@@ -282,11 +268,11 @@ struct Shifted { mat4 xform; vec3 color; };   // mat4 -> 4 locations
 ```
 
 ```
->>> member_locations(shader.interfaces['Shifted'])
+>>> member_locations(shaders['demo'].interfaces['Shifted'])
 {'xform': 0, 'color': 4}
 ```
 
-`shader.interfaces['Shifted']` returns the `InterfaceDecl`; `member_locations(decl)`
+`shaders['demo'].interfaces['Shifted']` returns the `InterfaceDecl`; `member_locations(decl)`
 (also importable from `tlang`) reports the assignment tlang actually used, rather than
 requiring you to work it out by hand. It returns `{}` when the interface can't be
 located (see next).
@@ -371,21 +357,17 @@ distinct from the SSBO limits described above. tlang allocates and strips dead U
 blocks the same way it does SSBOs. Bind them by name, like buffers:
 
 ```python
-kernel.bind_ubo('Params', ubo_buffer)
-kernel.bind_ubos(Params=ubo_buffer, Lights=(lights_buf, 0, 256))   # (buffer, offset, size)
-print(dict(kernel.uniform_blocks))   # block name -> binding, for debugging
+kernel.bind(Params=ubo_buffer, Lights=(lights_buf, 0, 256))   # (buffer, offset, size)
 ```
 
-`kernel.bindings` reports SSBO blocks only, unchanged; `kernel.uniform_blocks` is the
-uniform-block equivalent. Both `Kernel` and `Pipeline` carry the same four methods.
-
 A `std140` block needs its contents laid out to the std140 rules, which is why loose
-`[uniforms]` (settable with `set_uniforms(...)`) is the default and the block form is
+`[uniforms]` is the default and the block form is
 opt-in.
 
-**Reflection.** Every module's declared interfaces are on the `Shader`:
+**Reflection.** A module has its declared interfaces:
 
 ```python
+shader = shaders['demo']
 shader.interfaces               # Mapping[str, InterfaceDecl] -- this module + its includes
 shader.interfaces['VertexOut']  # -> InterfaceDecl(name='VertexOut', kind=VARYINGS, members=(...), ...)
 ```
@@ -402,31 +384,19 @@ check beyond that.
 ## Dispatching compute
 
 ```python
-kernel.dispatch(groups_x, groups_y, groups_z)   # issues a memory barrier by default
-kernel.dispatch(n, barrier=False)               # skip when chaining dependent passes
-kernel.dispatch_indirect(indirect_buffer, offset=0)
-elapsed_ms = kernel.dispatch_timed(n)           # blocks on finish(); profiling only
+kernel.dispatch_for(width, height)         # enough work groups for so many threads
+kernel.dispatch(groups_x, groups_y)        # so many work groups
+kernel.dispatch_indirect(buffer, offset)   # as many as the buffer says
 
-kernel['threshold'] = 0.5
-kernel.set_uniforms(threshold=0.5, count=n)
-
-kernel.bind(**resources)   # buffers, textures, images, counters, uniforms by name;
-                           # names this kernel doesn't use are ignored
+kernel.dispatch_for(n, Particles=buf, time=t)   # binds these first
+kernel.dispatch(8, barrier=False)               # no barrier after it
 ```
 
-A bare `dispatch` issues `kernel.default_barrier_bits`: shader-storage always, plus the
-atomic-counter bit when the kernel uses a counter and the image-access/texture-fetch/
-texture-update/framebuffer bits when it uses an image.
+Use `dispatch_for` unless you are counting work groups: with `[numthreads(256, 1, 1)]`, `dispatch(n)` runs
+256 × `n` threads.
 
-`dispatch` takes **workgroup counts, not thread counts**. With `[numthreads(256,1,1)]`,
-covering `n` elements is:
-
-```python
-kernel.dispatch((n + 255) // 256)
-```
-
-Passing `n` directly launches 256× too many threads. Nothing errors — you just get
-wrong results or an out-of-bounds write, so it is worth double-checking.
+A dispatch is followed by a barrier for what the kernel uses, `kernel.default_barrier_bits`: shader
+storage, and images and atomic counters if it has them. `barrier=` takes other bits.
 
 ## Laying out a frame
 
@@ -505,8 +475,7 @@ from tlang import BufferPool
 pool = BufferPool(ctx)
 
 with pool.temp(size_bytes, zero=True) as scratch:
-    kernel.bind_ssbo('Scratch', scratch)
-    kernel.dispatch(groups)
+    kernel.dispatch(groups, Scratch=scratch)
 
 with pool.frame():                  # everything allocated inside is reclaimed at exit
     a = pool.alloc_temp(1024)
@@ -546,17 +515,17 @@ The generated GLSL is always reachable:
 from tlang import TlangCompileError
 
 try:
-    sm = ShaderManager(ctx=ctx, version='460 core', dir='shaders')
+    shaders = ShaderManager('shaders', keep_sources=True)
 except TlangCompileError as e:
     print(e)          # demo:26: Failed to compile comp shader 'cs_go': ...
     print(e.source)   # the exact GLSL handed to the driver
 
-print(shader.get_source('cs_go'))   # any successfully generated stage
+print(shaders['demo'].sources['cs_go'])   # any stage, as it was built with keep_sources=True
 ```
 
 Because tlang emits `#line` directives, driver messages reference your `.tlang` file and
 line rather than generated output. When something is genuinely puzzling, dumping
-`get_source(...)` is the fastest way through — it shows exactly what the driver saw,
+`sources` is the fastest way through — it shows exactly what the driver saw,
 including injected bindings and layout qualifiers.
 
 tlang logs through the standard `logging` module under the `tlang.*` hierarchy:
@@ -583,10 +552,6 @@ valid GLSL character — is on the roadmap.
 toward keeping blocks (a wrongly-kept block costs one binding slot; a wrongly-removed one
 is a confusing compile error), but an unrelated identifier of the same name elsewhere in
 the file will keep a block alive.
-
-**One `constants` set per `ShaderManager`.** Building the same shaders with different
-constants means constructing a second manager, which rebuilds everything. Shader variants
-are on the roadmap.
 
 **A stage references one `[varyings]` interface per direction.** A vertex stage can
 `[uses(..., dir='in')]` one interface and `[uses(..., dir='out')]` one interface, no

@@ -81,7 +81,7 @@ def _pbd_build(tree: Path, monkeypatch, mask_impl) -> tuple[list, list]:
         constants = ConfigBase.dict.__func__(ShaderConstants)
     finally:
         sys.path.remove(str(tree))
-    ShaderManager(_FakeCtx(), '460 core', str(tree / 'shaders'), constants, strict=False, cache=False)
+    ShaderManager(ctx=_FakeCtx(), version='460 core', dir=str(tree / 'shaders'), constants=constants, strict=False, cache=False)
     return masked, artifacts
 
 

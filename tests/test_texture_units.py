@@ -1,15 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_texture_units.py
-# @description   Sampler/image binding allocation: discovery, per-pool allocation (mirroring
-#                the buffer/uniform pools), reflection-based unit assignment (NOT
-#                textual patching -- samplers/images reflect as a plain `Uniform` with a
-#                writable `.value`), and the Kernel/Pipeline `bind_texture`/`bind_image`
-#                ergonomics this all exists to support.
-#
-#                Split like `test_uniform_block_bindings.py`/`test_gl_uniform_blocks.py`: a
-#                GL-free tier allocating directly against a fake context, and a
-#                GL-marked tier building real kernels/pipelines and proving the right texture/
-#                image data actually arrives via readback -- not a mock.
+# @description   Samplers and images get units of their own, and what is bound to them.
 # -------------------------------------------------------------
 
 import struct
@@ -164,7 +155,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
 
     d = make_shader_dir({f'{name}.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    return sm.get_shader(name)
+    return sm[name]
 
 
 TWO_SAMPLER_SRC = '''\
@@ -184,10 +175,10 @@ void cs_sample() {
 @pytest.mark.gl
 def test_two_samplers_in_one_artifact_get_distinct_units_and_dispatch_correctly(gl_ctx, make_shader_dir):
     """End to end: two sampler uniforms with no explicit binding get distinct units, and
-    `bind_texture` routes each by NAME to the driver-verified correct texture -- proven by real
+    `bind` routes each by NAME to the driver-verified correct texture -- proven by real
     texel readback, not just reflection."""
     shader = _build(gl_ctx, make_shader_dir, 'two_samplers', TWO_SAMPLER_SRC)
-    kernel = shader.get_kernel('cs_sample')
+    kernel = shader.kernels['cs_sample']
 
     assert set(kernel.texture_units) == {'texA', 'texB'}
     assert kernel.texture_units['texA'] != kernel.texture_units['texB']
@@ -196,9 +187,9 @@ def test_two_samplers_in_one_artifact_get_distinct_units_and_dispatch_correctly(
     tex_b = gl_ctx.texture((1, 1), 1, data=bytes([200]))
     result = gl_ctx.buffer(reserve=8)
 
-    kernel.bind_texture('texA', tex_a)
-    kernel.bind_texture('texB', tex_b)
-    kernel.bind_ssbo('Result', result)
+    kernel.bind(texA=tex_a)
+    kernel.bind(texB=tex_b)
+    kernel.bind(Result=result)
     kernel.dispatch(1, 1, 1)
 
     out_a, out_b = struct.unpack('II', result.read())
@@ -207,8 +198,8 @@ def test_two_samplers_in_one_artifact_get_distinct_units_and_dispatch_correctly(
 
     # swap which texture is bound to which name -- the readback must swap too, proving this is
     # genuinely routed by name and not by declaration order or GL's own default (unit 0 for both).
-    kernel.bind_texture('texA', tex_b)
-    kernel.bind_texture('texB', tex_a)
+    kernel.bind(texA=tex_b)
+    kernel.bind(texB=tex_a)
     kernel.dispatch(1, 1, 1)
     out_a, out_b = struct.unpack('II', result.read())
     assert out_a == 200
@@ -235,7 +226,7 @@ void cs_pinned() {
 @pytest.mark.gl
 def test_explicit_layout_binding_pin_is_honoured_in_real_build(gl_ctx, make_shader_dir):
     shader = _build(gl_ctx, make_shader_dir, 'pinned', PINNED_SRC)
-    kernel = shader.get_kernel('cs_pinned')
+    kernel = shader.kernels['cs_pinned']
 
     assert kernel.texture_units['pinned'] == 3
     assert kernel.texture_units['other'] != 3
@@ -288,7 +279,7 @@ def test_image_and_sampler_do_not_contend_for_same_pool(gl_ctx, make_shader_dir)
     were merged, one of the two units would be stolen by the other and this would read back
     zeros instead of the source texture's data."""
     shader = _build(gl_ctx, make_shader_dir, 'mixed', MIXED_SRC)
-    kernel = shader.get_kernel('cs_mixed')
+    kernel = shader.kernels['cs_mixed']
 
     assert kernel.texture_units == {'tex': 0}
     assert kernel.image_units == {'img': 0}
@@ -297,9 +288,9 @@ def test_image_and_sampler_do_not_contend_for_same_pool(gl_ctx, make_shader_dir)
     dst_tex = gl_ctx.texture((1, 1), 4, dtype='f1')
     out = gl_ctx.buffer(reserve=4)
 
-    kernel.bind_texture('tex', src_tex)
-    kernel.bind_image('img', dst_tex, read=False, write=True)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(tex=src_tex)
+    kernel.bind(img=(dst_tex, False, True))
+    kernel.bind(Out=out)
     kernel.dispatch(1, 1, 1)
 
     assert list(dst_tex.read()) == [10, 20, 30, 255]
@@ -330,22 +321,8 @@ def test_declared_but_unused_sampler_does_not_break_build(gl_ctx, make_shader_di
     `Uniform` -- assignment (and the build as a whole) must not raise over that."""
     shader = _build(gl_ctx, make_shader_dir, 'unused_sampler', UNUSED_SAMPLER_SRC)
     assert shader.ok
-    kernel = shader.get_kernel('cs_unused')
+    kernel = shader.kernels['cs_unused']
     assert 'used' in kernel.texture_units
-
-
-@pytest.mark.gl
-def test_set_uniform_still_works_on_sampler_name(gl_ctx, make_shader_dir):
-    """The escape hatch `set_uniform`/`set_uniforms` must keep working on a sampler name --
-    tlang's own unit assignment must not have claimed exclusive ownership of `.value`."""
-    shader = _build(gl_ctx, make_shader_dir, 'set_uniform_sampler', TWO_SAMPLER_SRC)
-    kernel = shader.get_kernel('cs_sample')
-
-    kernel.set_uniform('texA', 7)
-    assert kernel.mglo['texA'].value == 7
-
-    kernel.set_uniforms(texB=6)
-    assert kernel.mglo['texB'].value == 6
 
 
 RASTER_SRC = '''\
@@ -375,17 +352,12 @@ void fs_main() {
 
 @pytest.mark.gl
 def test_pipeline_bind_texture_routes_correct_texture_via_render(gl_ctx, make_shader_dir):
-    """The raster path matters at least as much as compute here -- samplers are overwhelmingly
-    a fragment-stage thing (see the radiance-cascade reference this feature was scoped from).
-    `Pipeline.bind_texture` binds immediately (no dispatch hook to defer to, same asymmetry as
-    `Pipeline.bind_ssbo`); prove it actually wires the right texture with a real render +
-    framebuffer readback."""
     from tlang import ShaderManager
 
     d = make_shader_dir({'draw.tlang': RASTER_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('draw')
-    pipeline = shader.get_pipeline('draw')
+    shader = sm['draw']
+    pipeline = shader.pipelines['draw']
 
     assert set(pipeline.texture_units) == {'tex'}
 
@@ -396,8 +368,7 @@ def test_pipeline_bind_texture_routes_correct_texture_via_render(gl_ctx, make_sh
     fbo = gl_ctx.framebuffer(color_attachments=[gl_ctx.texture((1, 1), 4)])
     fbo.use()
 
-    pipeline.bind_texture('tex', tex)
-    vao.render(moderngl.TRIANGLE_STRIP)
+    pipeline.render(vao, moderngl.TRIANGLE_STRIP, tex=tex)
 
     assert list(fbo.color_attachments[0].read()) == [50, 60, 70, 255]
 
@@ -429,16 +400,16 @@ def test_integer_images_get_their_own_units_and_are_written(gl_ctx, make_shader_
     and two integer images in one kernel would all sit at unit 0 and none would be written. tlang
     sets units with glProgramUniform1i: each lands on its own unit with its own data."""
     shader = _build(gl_ctx, make_shader_dir, 'intimg', INTEGER_IMAGES_SRC)
-    kernel = shader.get_kernel('cs_int_images')
+    kernel = shader.kernels['cs_int_images']
     assert sorted(kernel.image_units.values()) == [0, 1, 2]
 
     f = gl_ctx.texture((1, 1), 4, dtype='f4')
     u = gl_ctx.texture((1, 1), 4, dtype='u4')
     i = gl_ctx.texture((1, 1), 4, dtype='i4')
     for t in (f, u, i): t.filter = (moderngl.NEAREST, moderngl.NEAREST)
-    kernel.bind_image('outF', f, read=False, write=True)
-    kernel.bind_image('outU', u, read=False, write=True)
-    kernel.bind_image('outI', i, read=False, write=True)
+    kernel.bind(outF=(f, False, True))
+    kernel.bind(outU=(u, False, True))
+    kernel.bind(outI=(i, False, True))
     kernel.dispatch(1, 1, 1)
 
     assert struct.unpack('4f', f.read()) == (1.0, 2.0, 3.0, 4.0)
@@ -464,10 +435,10 @@ void cs_image_arrays() {
 @pytest.mark.gl
 def test_image_arrays_get_their_own_units(gl_ctx, make_shader_dir):
     """moderngl's Uniform.value ignores image2DArray as well."""
-    kernel = _build(gl_ctx, make_shader_dir, 'arrimg', IMAGE_ARRAYS_SRC).get_kernel('cs_image_arrays')
+    kernel = _build(gl_ctx, make_shader_dir, 'arrimg', IMAGE_ARRAYS_SRC).kernels['cs_image_arrays']
     a, b = (gl_ctx.texture_array((1, 1, 2), 4, dtype='f4') for _ in range(2))
-    kernel.bind_image('outA', a)
-    kernel.bind_image('outB', b)
+    kernel.bind(outA=a)
+    kernel.bind(outB=b)
     kernel.dispatch(1, 1, 2)
 
     assert struct.unpack('8f', a.read()) == (1.0,) * 8
@@ -498,7 +469,7 @@ void cs_array() {
 @pytest.mark.gl
 def test_sampler_array_takes_a_texture_per_element(gl_ctx, make_shader_dir):
     """The array sits between two samplers by name, so its elements must not land on theirs."""
-    kernel = _build(gl_ctx, make_shader_dir, 'arrtex', SAMPLER_ARRAY_SRC).get_kernel('cs_array')
+    kernel = _build(gl_ctx, make_shader_dir, 'arrtex', SAMPLER_ARRAY_SRC).kernels['cs_array']
     textures = [gl_ctx.texture((1, 1), 4, data=bytes([10 * (i + 1), 0, 0, 255])) for i in range(6)]
     first, a, b, c, other, spare = textures
     result = gl_ctx.buffer(reserve=20)
@@ -520,7 +491,7 @@ def test_sampler_array_takes_a_texture_per_element(gl_ctx, make_shader_dir):
 
 @pytest.mark.gl
 def test_sampler_array_of_the_wrong_length_raises(gl_ctx, make_shader_dir):
-    kernel = _build(gl_ctx, make_shader_dir, 'arrtex', SAMPLER_ARRAY_SRC).get_kernel('cs_array')
+    kernel = _build(gl_ctx, make_shader_dir, 'arrtex', SAMPLER_ARRAY_SRC).kernels['cs_array']
     tex = gl_ctx.texture((1, 1), 4)
     for value in (tex, (tex, tex), (tex,) * 4, (tex, tex, 1)):
         with pytest.raises(TlangBindingError, match='maps'):
@@ -531,7 +502,7 @@ def test_sampler_array_of_the_wrong_length_raises(gl_ctx, make_shader_dir):
 @pytest.mark.gl
 def test_pipeline_sampler_array(gl_ctx, make_shader_dir):
     src = RASTER_SRC.replace('sampler2D tex;', 'sampler2D tex[2];').replace('texture(tex, uv)', 'texture(tex[1], uv)')
-    pipeline = _build(gl_ctx, make_shader_dir, 'draw', src).get_pipeline('draw')
+    pipeline = _build(gl_ctx, make_shader_dir, 'draw', src).pipelines['draw']
     vbo = gl_ctx.buffer(struct.pack('8f', -1, -1, 1, -1, -1, 1, 1, 1))
     vao = gl_ctx.vertex_array(pipeline.mglo, [(vbo, '2f', 'vert')])
     a, b = (gl_ctx.texture((1, 1), 4, data=bytes([v, 0, 0, 255])) for v in (50, 60))

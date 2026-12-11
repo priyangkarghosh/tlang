@@ -78,7 +78,7 @@ def test_exported_helper_does_not_raise(gl_ctx, make_shader_dir):
     d = make_shader_dir({'dynamics.tlang': EXPORTED_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
 
-    shader = sm.get_shader('dynamics')
+    shader = sm['dynamics']
     assert shader is not None and shader.ok
     assert 'cs_dynamics' in shader.kernels
 
@@ -113,7 +113,7 @@ def test_cross_file_exported_helper_does_not_raise(gl_ctx, make_shader_dir):
     })
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
 
-    shader = sm.get_shader('main')
+    shader = sm['main']
     assert shader is not None and shader.ok
     assert 'cs_main' in shader.kernels
 
@@ -143,4 +143,4 @@ layout(std430) buffer Out { float o[]; };
 void cs() { o[0] = mix(1.0, 3.0, 0.5); }
 """,
     })
-    assert ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))['demo'].get_kernel('cs')
+    assert ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))['demo'].kernels['cs']

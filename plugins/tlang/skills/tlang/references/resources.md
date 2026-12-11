@@ -61,7 +61,7 @@ is the natural way to write it.
 
 **The name you write is the name you bind by — nothing else.** Every declaration form has
 exactly one name that is both the Python-side handle (what `kernel.bindings`/`bind()`/
-`bind_ssbo()`/`BufferPool` tags key by) and the emitted GLSL identifier, *except* this one
+`bind()`/`BufferPool` tags key by) and the emitted GLSL identifier, *except* this one
 shorthand, where the member's name can't also be the block's:
 
 | form | handle (what Python binds by) | emitted block name |
@@ -211,7 +211,7 @@ shared vec3 leaving[optics.probe_dirs];   // a member sizes an array like any co
 ```
 
 ```python
-ShaderManager(ctx, '430 core', dir, constants={'optics': cfg.optics.model_dump()})
+ShaderManager('shaders', {'optics': cfg.optics.model_dump()})
 ```
 
 It becomes `const OpticsCfg optics = OpticsCfg(512u, TraceCfg(256, 1.6));`. NVIDIA doesn't take
@@ -237,16 +237,15 @@ is no first-use compile hitch to warm away.
 
 **There is no default artifact.** Unlike a plain `[extern]`, a precompile axis is not a uniform
 you can optionally specialise — it is *only* the listed compile-time values. `constants={...}`
-never resolves it, and `get_kernel` with no value for it is an error, not a fallback:
+never resolves it, and a kernel with no value for it is an error, not a fallback:
 
 ```python
-kernel = shader.get_kernel('solve')  # ERROR: 'mode' needs a value -- module 'demo' has no
-                                      # default artifact once it declares [extern(precompile=[...])]
-kernel = shader.get_kernel('solve', mode=1)  # OK -- tlang emitted 'const int mode = 1;'
+kernel = shaders.demo.solve     # an error: it needs a value
+kernel = shaders.demo[1].solve  # tlang emitted 'const int mode = 1;'
 ```
 
 **This is a breaking change for an existing uniform.** Adding `precompile=[...]` to an `[extern]`
-that used to be a plain uniform stops `set_uniform(...)` from working at all, for every kernel in
+that used to be a plain uniform means it can't be bound any more, for every kernel in
 that module — not just the one that reads it — and stops any value outside the declared list from
 being usable. That trade is intentional: once every value is declared, there is nothing left for a
 runtime uniform to do that a compile-time constant doesn't already do better, and no attribute
@@ -260,8 +259,8 @@ there is no partially-resolved text to fall back to for the axis you didn't ment
 [extern(precompile=[false, true])] bool flag;
 ```
 ```python
-kernel = shader.get_kernel('solve', mode=1)             # ERROR: 'flag' needs a value too
-kernel = shader.get_kernel('solve', mode=1, flag=True)  # OK
+kernel = shaders.demo[1].solve        # an error: `flag` needs a value too
+kernel = shaders.demo[1, True].solve  # in the order they are declared
 ```
 `ShaderManager` builds the full cross product of every axis's declared values — a module with a
 2-value axis and a 3-value axis gets `2 * 3 = 6` compiled variants, not `2 + 3`.
@@ -275,7 +274,7 @@ identically across every variant, with no per-variant re-keying needed.
 **A value not in `precompile=[...]` is a build-time-shaped error, not a fallback:**
 
 ```
-demo: 'mode=3' was not precompiled -- module 'demo' only precompiled mode in {1, 2, 4}
+KeyError: 'demo[3]' was not precompiled (mode in [1, 2, 4])
 ```
 
 This is deliberate: a silent recompile-on-demand would be a silent performance cliff the first
@@ -529,5 +528,5 @@ the file only through an `[export()]`ed helper nobody calls does not survive. Se
 exact stripping/limit-exceeded errors.
 
 A `std140` block must be laid out to the std140 rules, which is why loose
-`[uniforms]` (set with `set_uniforms(...)`, no layout rules to get right) is the
+`[uniforms]` (no layout rules to get right) is the
 default and the block form is opt-in.

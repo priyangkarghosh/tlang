@@ -7,7 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- `bind_ssbo`, `bind_texture`, `bind_image`, `bind_ubo`, `bind_counter`, `bind_atomic_counter`, `set_uniform`,
+  their plurals, and setting and getting uniforms with `kernel['name']`. `bind()` takes everything.
+- `get_shader`, `get_kernel`, `get_pipeline`, `get_program` and `get_source`. Kernels and pipelines are attributes,
+  `shaders.fx.blur`. A module is `shaders['fx.blur']`, and its GLSL is in `sources`.
+- `declared_blocks`, `Shader.programs`, `Shader.buffer_source`, `dispatch_timed`, `elems_per_thread`, and
+  `bump_*_table_generation`, whose place `invalidate_bindings()` takes.
+
 ### Changed
+- `ShaderManager(dir, constants)` takes the folder first. The rest go by name, and `ctx` and `version` default to
+  the current context and the GLSL it has.
+- `bind()` may be given some of what a kernel needs. What is missing raises when it runs. A name that no
+  shader mentions raises.
+- A dispatch takes sizes by position only, and `barrier=` takes the bits that `barrier_bits=` did.
+- A pipeline binds its resources when it draws, so draw with `pipeline.render(vao)` and not `vao.render()`.
+- `buffer_source` is looked in each time a kernel runs, with no need for a `bind()`.
 - tlang needs Python 3.13.
 - `bitarray` is no longer a dependency.
 - A cold build compiles every shader at once, on the driver's threads.
@@ -15,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like a GLSL function gives a warning.
 
 ### Added
+- `pipeline.render()` and the like take bindings, as a dispatch does.
 - `Graph`, a frame's compute passes laid out once and launched every frame. It finds which passes
   overlap, places the barriers and replays the GL calls, so a frame of many passes costs far less CPU time.
   `alias()` tells it that one texture is a `glTextureView` of another.
@@ -22,9 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uniform blocks and uniforms, by name.
 - `bind()` and the dispatches take uniform blocks. A kernel or pipeline keeps the ones it was given when
   another binds to the same index.
-- `dispatch_timed()` takes bindings, and waits for earlier work first, so it times only its own.
 - Sampler arrays (`uniform sampler2D maps[4];`) get a texture unit per element, and take a tuple or list of
-  that many textures in `bind()` and `bind_texture()`.
+  that many textures in `bind()`.
 - `ShaderManager(dir=...)` takes a list of folders as well as one. Module names stay relative to their own
   folder, includes reach across folders, and a module name found in two folders raises.
 - `Kernel.dispatch`, `dispatch_for` and `dispatch_indirect` take bindings as keyword arguments and pass
@@ -75,7 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Attributes work on the line their function starts on, above a function that returns an array, and with a
   comment between them; each was silently dropped. A missing `]`, an attribute with no function after it, an
   argument too many and an unknown shader stage are errors at their line.
-- `get_kernel`, `get_program` and `get_pipeline` say which names the module has when they raise `KeyError`.
 - A .tlang file saved with a byte order mark keeps the attribute on its first line, one with a form feed keeps
   its attributes, and one that isn't UTF-8 is named.
 - Two constants whose `repr` is the same but whose values differ, such as long numpy arrays, no longer share a

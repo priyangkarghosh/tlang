@@ -12,11 +12,11 @@
 #                module text to fall back to) -- all of this happens EAGERLY
 #                at ordinary build time; there is no on-demand/lazy compile
 #                step and nothing extra is retained afterward.
-#                `Shader.get_kernel(name, X=value)` returns one of those
+#                `shaders.module[value]` has one of those
 #                precompiled variants; selecting a value for EVERY axis a
 #                module declares is mandatory for every kernel in it, even
 #                one that doesn't reference that particular constant --
-#                `get_kernel(name)` alone, or a value outside the declared
+#                a kernel without a value, or a value outside the declared
 #                list, is a build-time-shaped error naming the constant, the
 #                module, and the permitted values, never a silent fallback.
 #
@@ -196,9 +196,7 @@ def one_axis_shader(gl_ctx, tmp_path_factory):
     d = tmp_path_factory.mktemp('one_axis')
     (d / 'demo.tlang').write_text(ONE_AXIS_SRC, encoding='utf-8')
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('demo')
-    assert shader is not None
-    return shader
+    return sm.demo
 
 
 @pytest.fixture(scope='module')
@@ -208,9 +206,7 @@ def mode_axis_shader(gl_ctx, tmp_path_factory):
     d = tmp_path_factory.mktemp('mode_axis')
     (d / 'demo.tlang').write_text(MODE_AXIS_SRC, encoding='utf-8')
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('demo')
-    assert shader is not None
-    return shader
+    return sm.demo
 
 
 @pytest.fixture(scope='module')
@@ -220,9 +216,7 @@ def two_axis_shader(gl_ctx, tmp_path_factory):
     d = tmp_path_factory.mktemp('two_axis')
     (d / 'demo.tlang').write_text(TWO_AXIS_SRC, encoding='utf-8')
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('demo')
-    assert shader is not None
-    return shader
+    return sm.demo
 
 
 def _make_buffers(gl_ctx):
@@ -234,9 +228,6 @@ def _make_buffers(gl_ctx):
 
 @pytest.mark.gl
 def test_module_with_no_precompile_axis_is_unaffected(gl_ctx, tmp_path_factory):
-    """The stated compatibility guarantee: a module declaring no precompile
-    axis at all works exactly as it always has -- get_kernel(name) with no
-    extra arguments, no errors, no change."""
     from tlang import ShaderManager
 
     src = (
@@ -247,23 +238,20 @@ def test_module_with_no_precompile_axis_is_unaffected(gl_ctx, tmp_path_factory):
     d = tmp_path_factory.mktemp('no_axis')
     (d / 'demo.tlang').write_text(src, encoding='utf-8')
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('demo')
-    assert shader is not None and shader.ok
-
-    kernel = shader.get_kernel('cs_plain')
+    shader = sm['demo']
+    kernel = shader.kernels['cs_plain']
     buf = gl_ctx.buffer(reserve=4)
-    kernel.bind_ssbo('Out', buf)
+    kernel.bind(Out=buf)
     kernel.dispatch(1, 1, 1)
     assert _read_u32(buf) == 7
 
 
 @pytest.mark.gl
-def test_get_kernel_with_no_value_raises_naming_the_constant_and_permitted_values(gl_ctx, one_axis_shader):
+def test_a_kernel_with_no_value_raises_naming_the_constant_and_permitted_values(gl_ctx, one_axis_shader):
     """A module declaring a precompile axis has no default artifact -- every
-    kernel in it (even calling get_kernel with no extra arguments at all)
-    must fail loudly, naming the constant and what it will accept."""
-    with pytest.raises(TlangAttributeError) as exc_info:
-        one_axis_shader.get_kernel('cs_solve')
+    kernel in it must fail loudly, naming the constant and what it will accept."""
+    with pytest.raises(AttributeError) as exc_info:
+        one_axis_shader.cs_solve
     msg = str(exc_info.value)
     assert 'stabilizing' in msg
     assert 'False' in msg and 'True' in msg
@@ -277,28 +265,25 @@ def test_each_precompiled_variant_computes_its_own_baked_in_value(gl_ctx, one_ax
     pos, pred, out_true = _make_buffers(gl_ctx)
     _, _, out_false = _make_buffers(gl_ctx)
 
-    true_kernel = one_axis_shader.get_kernel('cs_solve', stabilizing=True)
-    true_kernel.bind_ssbo('Positions', pos)
-    true_kernel.bind_ssbo('Predicted', pred)
-    true_kernel.bind_ssbo('Out', out_true)
+    true_kernel = one_axis_shader[True].cs_solve
+    true_kernel.bind(Positions=pos)
+    true_kernel.bind(Predicted=pred)
+    true_kernel.bind(Out=out_true)
     true_kernel.dispatch(1, 1, 1)
     assert _read_vec4(out_true) == pytest.approx((1.0, 2.0, 3.0, 4.0))
 
-    false_kernel = one_axis_shader.get_kernel('cs_solve', stabilizing=False)
-    false_kernel.bind_ssbo('Positions', pos)
-    false_kernel.bind_ssbo('Predicted', pred)
-    false_kernel.bind_ssbo('Out', out_false)
+    false_kernel = one_axis_shader[False].cs_solve
+    false_kernel.bind(Positions=pos)
+    false_kernel.bind(Predicted=pred)
+    false_kernel.bind(Out=out_false)
     false_kernel.dispatch(1, 1, 1)
     assert _read_vec4(out_false) == pytest.approx((10.0, 20.0, 30.0, 40.0))
 
 
 @pytest.mark.gl
-def test_get_kernel_returns_the_identical_precompiled_kernel_every_time(gl_ctx, one_axis_shader):
-    """Every precompiled variant already exists by build time (see
-    `ShaderManager._build_precompiled_variants`) -- repeat `get_kernel`
-    calls for the same value are a plain lookup, never a fresh compile."""
-    k1 = one_axis_shader.get_kernel('cs_solve', stabilizing=True)
-    k2 = one_axis_shader.get_kernel('cs_solve', stabilizing=True)
+def test_indexing_returns_the_identical_precompiled_kernel_every_time(gl_ctx, one_axis_shader):
+    k1 = one_axis_shader[True].cs_solve
+    k2 = one_axis_shader[True].cs_solve
     assert k1 is k2
 
 
@@ -306,19 +291,12 @@ def test_get_kernel_returns_the_identical_precompiled_kernel_every_time(gl_ctx, 
 def test_value_not_in_the_precompiled_list_raises_naming_the_set(gl_ctx, mode_axis_shader):
     """No on-demand fallback: `mode=3` was never precompiled (only 1, 2, 4
     were), so this must raise -- not silently compile a new variant."""
-    with pytest.raises(TlangAttributeError) as exc_info:
-        mode_axis_shader.get_kernel('cs_mode', mode=3)
+    with pytest.raises(KeyError) as exc_info:
+        mode_axis_shader[3]
     msg = str(exc_info.value)
     assert 'mode' in msg
     assert '3' in msg
     assert '1' in msg and '2' in msg and '4' in msg  # names the precompiled set
-
-
-@pytest.mark.gl
-def test_undeclared_extern_name_in_get_kernel_raises_naming_it(gl_ctx, mode_axis_shader):
-    with pytest.raises(TlangAttributeError) as exc_info:
-        mode_axis_shader.get_kernel('cs_mode', bogus=1, mode=1)
-    assert 'bogus' in str(exc_info.value)
 
 
 @pytest.mark.gl
@@ -327,8 +305,8 @@ def test_variants_are_binding_compatible(gl_ctx, one_axis_shader):
     of the precompiled value (tlang's DCE is textual, not constant-folding),
     so every variant declares the same buffers -- `bind()` needs no
     per-variant re-keying."""
-    true_kernel = one_axis_shader.get_kernel('cs_solve', stabilizing=True)
-    false_kernel = one_axis_shader.get_kernel('cs_solve', stabilizing=False)
+    true_kernel = one_axis_shader[True].cs_solve
+    false_kernel = one_axis_shader[False].cs_solve
 
     assert set(true_kernel.bindings) == {'Positions', 'Predicted', 'Out'}
     assert true_kernel.bindings == false_kernel.bindings
@@ -340,20 +318,20 @@ def test_two_axis_module_requires_both_values_together(gl_ctx, two_axis_shader):
     one -- every combination of every axis's declared values is what gets
     built (the cross product), so a caller must supply both at once."""
     # missing one of the two axes -> error naming the missing one
-    with pytest.raises(TlangAttributeError) as exc_info:
-        two_axis_shader.get_kernel('cs_two', mode=1)
+    with pytest.raises(KeyError) as exc_info:
+        two_axis_shader[1]
     msg = str(exc_info.value)
     assert 'flag' in msg
 
     # both supplied together -> a real, correct precompiled kernel
-    kernel = two_axis_shader.get_kernel('cs_two', mode=2, flag=True)
+    kernel = two_axis_shader[2, True].cs_two
     buf = gl_ctx.buffer(reserve=4)
-    kernel.bind_ssbo('Out', buf)
+    kernel.bind(Out=buf)
     kernel.dispatch(1, 1, 1)
     assert _read_u32(buf) == 2
 
-    kernel_off = two_axis_shader.get_kernel('cs_two', mode=2, flag=False)
+    kernel_off = two_axis_shader[2, False].cs_two
     buf_off = gl_ctx.buffer(reserve=4)
-    kernel_off.bind_ssbo('Out', buf_off)
+    kernel_off.bind(Out=buf_off)
     kernel_off.dispatch(1, 1, 1)
     assert _read_u32(buf_off) == 0

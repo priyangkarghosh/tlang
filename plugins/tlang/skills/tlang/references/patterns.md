@@ -18,14 +18,11 @@ void cs_add_one() {
 ```
 
 ```python
-sm = ShaderManager(ctx=ctx, version='460 core', dir='shaders', constants={})
-shader = sm.get_shader('kernel')          # module name = filename without .tlang
-k = shader.get_kernel('cs_add_one')
+shaders = ShaderManager('shaders')
 
 n = 64
 buf = ctx.buffer(array.array('I', range(n)).tobytes())
-k.bind_ssbo('Data', buf)
-k.dispatch((n + 255) // 256)              # workgroup counts, not thread counts
+shaders.kernel.cs_add_one.dispatch_for(n, Data=buf)   # shaders/kernel.tlang
 
 out = array.array('I'); out.frombytes(buf.read())
 # out == [1, 2, 3, ..., 64] -- verified
@@ -44,7 +41,7 @@ struct MeshVertex { vec3 position; vec3 normal; };
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-// Loose uniforms -- set with pipeline.set_uniforms(time=...).
+// Loose uniforms -- set with pipeline.bind(time=...).
 [uniforms]
 struct Frame { float time; };
 
@@ -70,9 +67,7 @@ void fs_main() {
 ```
 
 ```python
-shader = sm.get_shader('pipe')
-p = shader.get_pipeline('default')
-p.set_uniforms(time=1.5)                  # verified: p['time'].value == 1.5
+shaders.pipe.default.render(vao, time=1.5)   # shaders/pipe.tlang
 ```
 
 `member_locations(...)` for each interface after this build: `MeshVertex` ->
@@ -106,8 +101,7 @@ void cs_eval() {
 `[include(mathlib)]` in the consumer, `[export]` on each helper in the provider —
 you need both. A function without `[export]` stays private to its file. Global-scope
 declarations (buffers, constants, `#define`s) cross module boundaries with
-`[include]` alone. Built and dispatched: `cs_eval` links and runs, `sm.get_shader
-('user').get_kernel('cs_eval')` exists.
+`[include]` alone. It is `shaders.user.cs_eval`.
 
 ## Geometry stage: automatic input arraying
 
@@ -171,10 +165,8 @@ void cs_sum() {
 ```
 
 ```python
-k = sm.get_shader('ubo').get_kernel('cs_sum')
-k.bind_ubo('Lights', lights_buf)          # UBO pool -- separate from bind_ssbo
-k.bind_ssbo('Out', out_buf)
-k.dispatch(1)
+k = shaders.ubo.cs_sum
+k.dispatch(1, Lights=lights_buf, Out=out_buf)
 # verified: 3 light positions of (1,2,3,4) summed -> [3, 6, 9, 12] read back correctly
 print(dict(k.uniform_blocks))             # {'Lights': 0}
 print(dict(k.bindings))                   # {'Out': 0} -- SSBO pool, unaffected by the UBO

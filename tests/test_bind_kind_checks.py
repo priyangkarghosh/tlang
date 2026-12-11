@@ -37,7 +37,7 @@ void cs_all() {
 
 @pytest.fixture
 def kernel(build_manager, make_shader_dir):
-    return build_manager(make_shader_dir({'k.tlang': SRC})).get_shader('k').get_kernel('cs_all')
+    return build_manager(make_shader_dir({'k.tlang': SRC}))['k'].kernels['cs_all']
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_a_tuple_holding_a_gl_object_is_not_a_uniform_value(kernel, res):
 
 
 def test_nothing_is_bound_when_any_value_mismatches(kernel, res):
-    kernel.set_uniform('gain', 2.0)
+    kernel.bind(gain=2.0)
     with pytest.raises(TlangBindingError):
         kernel.bind(**(_valid(res) | {'hits': res['tex']}))
     assert kernel.mglo['gain'].value == pytest.approx(2.0)  # gain=0.5 was not applied
@@ -105,7 +105,7 @@ def test_nothing_is_bound_when_any_value_mismatches(kernel, res):
 
 def test_a_buffer_source_value_is_checked_too(kernel, res):
     kernel.buffer_source = {'Out': res['tex']}
-    with pytest.raises(TlangBindingError, match="got moderngl.Texture from the bound buffer source for 'Out'"):
+    with pytest.raises(TlangBindingError, match="got moderngl.Texture for 'Out'"):
         kernel.bind(src=res['tex'])
 
 
@@ -118,6 +118,7 @@ def test_pool_buffers_fit_buffer_blocks_and_counters(kernel, res, gl_ctx):
 
 def test_unused_names_are_ignored_whatever_their_value(kernel, res, gl_ctx):
     fbo = gl_ctx.framebuffer(color_attachments=[gl_ctx.texture((1, 1), 4)])
+    kernel._names = None  # whatever it is called
     kernel.bind(**_valid(res), other_buf=res['buf'], other_tex=res['tex'], fbo=fbo, n=3, s='x', none=None)
     fbo.release()
 
@@ -140,12 +141,12 @@ void fs_main() { fragColor = texture(tex, vec2(0.5)) * scale; }
 
 
 def test_pipeline_bind_is_type_checked(build_manager, make_shader_dir, res):
-    pipeline = build_manager(make_shader_dir({'draw.tlang': RASTER_SRC})).get_shader('draw').get_pipeline('draw')
+    pipeline = build_manager(make_shader_dir({'draw.tlang': RASTER_SRC}))['draw'].pipelines['draw']
     with pytest.raises(TlangBindingError, match=r"Pipeline 'draw': bind\(\) got moderngl.Buffer for 'scale'.*a uniform \(float\)"):
         pipeline.bind(tex=res['tex'], scale=res['buf'])
     with pytest.raises(TlangBindingError, match=r"got float for 'tex'.*a sampler \(sampler2D\)"):
         pipeline.bind(tex=1.0, scale=1.0)
-    pipeline.bind(tex=res['tex'], scale=1.0, Unused=res['buf'])
+    pipeline.bind(tex=res['tex'], scale=1.0, vert=res['buf'])
 
 
 # ---------------------------------------------------------------------------

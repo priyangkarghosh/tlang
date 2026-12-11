@@ -1,10 +1,6 @@
 # -------------------------------------------------------------
 # @file          test_compile_isolation.py
-# @description   GL-marked regression tests for module-level build isolation
-#                (T1: one broken module must never abort the rest of the tree)
-#                and for "did this compile?" being answerable without a false
-#                positive (T2: get_shader/.ok/.failures on a partially-failed
-#                module).
+# @description   A module that fails to build leaves the rest usable.
 # -------------------------------------------------------------
 
 import pytest
@@ -45,21 +41,18 @@ def test_one_broken_module_leaves_others_usable_under_strict_false(gl_ctx, make_
     })
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
 
-    good_a = sm.get_shader('good_a')
-    good_b = sm.get_shader('good_b')
+    good_a = sm['good_a']
+    good_b = sm['good_b']
     assert good_a is not None and good_a.ok
     assert good_b is not None and good_b.ok
     assert 'cs_good_a' in good_a.kernels
     assert 'cs_good_b' in good_b.kernels
 
     buf = gl_ctx.buffer(reserve=4)
-    good_a.get_kernel('cs_good_a').bind_ssbo('BufGoodA', buf)
-    good_a.get_kernel('cs_good_a').dispatch(1, 1, 1)  # must not raise -- fully usable
+    good_a.kernels['cs_good_a'].bind(BufGoodA=buf)
+    good_a.kernels['cs_good_a'].dispatch(1, 1, 1)  # must not raise -- fully usable
 
-    assert sm.get_shader('broken') is None
-
-    broken = sm.get_shader('broken', allow_failed=True)
-    assert broken is not None
+    broken = sm['broken']
     assert broken.ok is False
     assert broken.failures
 
@@ -93,12 +86,12 @@ def test_shader_ok_true_for_healthy_false_for_broken_kernel(gl_ctx, make_shader_
     })
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
 
-    good_a = sm.get_shader('good_a')
+    good_a = sm['good_a']
     assert good_a is not None
     assert good_a.ok is True
     assert good_a.failures == []
 
-    broken = sm.get_shader('broken', allow_failed=True)
+    broken = sm['broken']
     assert broken.ok is False
     assert len(broken.failures) >= 1
 
@@ -113,7 +106,7 @@ def test_fully_healthy_tree_unchanged(gl_ctx, make_shader_dir):
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
 
     for name in ('good_a', 'good_b'):
-        shader = sm.get_shader(name)
+        shader = sm[name]
         assert shader is not None
         assert shader.ok is True
         assert shader.failures == []

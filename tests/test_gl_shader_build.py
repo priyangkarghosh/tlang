@@ -109,7 +109,7 @@ def main_shader(gl_ctx, tmp_path_factory):
     (d / 'main.tlang').write_text(MAIN_SRC, encoding='utf-8')
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'BLOCK_SIZE': 4}, keep_sources=True)
-    shader = sm.get_shader('main')
+    shader = sm['main']
     assert shader is not None
     return shader
 
@@ -124,13 +124,13 @@ def test_constants_reach_kernel_bodies_at_runtime(gl_ctx, main_shader):
     the generated source) AND the value must be real at runtime -- proven
     by dispatching the kernel and reading back the result, not just by
     inspecting text."""
-    src = main_shader.get_source('cs_const')
+    src = main_shader.sources['cs_const']
     assert '{{' not in src
     assert '}}' not in src
 
     buf = gl_ctx.buffer(reserve=4)
-    kernel = main_shader.get_kernel('cs_const')
-    kernel.bind_ssbo('BufA', buf)
+    kernel = main_shader.kernels['cs_const']
+    kernel.bind(BufA=buf)
     kernel.dispatch(1, 1, 1)
 
     assert _read_u32(gl_ctx, buf) == 7 * 4  # BLOCK_SIZE == 4
@@ -140,7 +140,7 @@ def test_linked_helper_emits_pragma_and_substituted_constant(gl_ctx, main_shader
     """[link('scaled')] must inline 'scaled's PROCESSED text: the
     [unroll] pragma emitted as '#pragma unroll' (not the literal
     attribute text), and its `{{ }}`-templated body already substituted."""
-    src = main_shader.get_source('cs_const')
+    src = main_shader.sources['cs_const']
     assert '#pragma unroll' in src
     assert '[unroll' not in src
     assert 'uint scaled(uint x)' in src
@@ -151,9 +151,9 @@ def test_include_export_cross_module_call_dispatches_correctly(gl_ctx, main_shad
     another must actually run correctly on the GPU, not just compile."""
     buf_b = gl_ctx.buffer(reserve=4)
     buf_c = gl_ctx.buffer(reserve=4)
-    kernel = main_shader.get_kernel('cs_kernel_b')
-    kernel.bind_ssbo('BufB', buf_b)
-    kernel.bind_ssbo('BufC', buf_c)
+    kernel = main_shader.kernels['cs_kernel_b']
+    kernel.bind(BufB=buf_b)
+    kernel.bind(BufC=buf_c)
     kernel.dispatch(1, 1, 1)
 
     assert _read_u32(gl_ctx, buf_b) == 1 + 2  # helper_add(1, 2), from lib.tlang
@@ -165,12 +165,12 @@ def test_export_and_link_on_same_helper_yields_exactly_one_definition(gl_ctx, ma
     It must appear exactly once in the generated source (a duplicate
     would be a GLSL redefinition error), and the kernel must actually
     compile and run."""
-    src = main_shader.get_source('cs_export_link')
+    src = main_shader.sources['cs_export_link']
     assert src.count('uint doubled(uint x)') == 1
 
     buf_f = gl_ctx.buffer(reserve=4)
-    kernel = main_shader.get_kernel('cs_export_link')
-    kernel.bind_ssbo('BufF', buf_f)
+    kernel = main_shader.kernels['cs_export_link']
+    kernel.bind(BufF=buf_f)
     kernel.dispatch(1, 1, 1)
     assert _read_u32(gl_ctx, buf_f) == 4 * 2
 
@@ -180,25 +180,25 @@ def test_per_artifact_bindings_stay_small_despite_shared_library(gl_ctx, main_sh
     binding budget for every kernel that included it, even though any one
     kernel only ever references a couple of those blocks after DCE. Each
     kernel's `.bindings` must reflect only what THAT kernel actually uses."""
-    assert set(main_shader.get_kernel('cs_const').bindings) == {'BufA'}
-    assert set(main_shader.get_kernel('cs_kernel_b').bindings) == {'BufB', 'BufC'}
-    assert set(main_shader.get_kernel('cs_kernel_c').bindings) == {'BufD', 'BufE'}
-    assert set(main_shader.get_kernel('cs_export_link').bindings) == {'BufF'}
+    assert set(main_shader.kernels['cs_const'].bindings) == {'BufA'}
+    assert set(main_shader.kernels['cs_kernel_b'].bindings) == {'BufB', 'BufC'}
+    assert set(main_shader.kernels['cs_kernel_c'].bindings) == {'BufD', 'BufE'}
+    assert set(main_shader.kernels['cs_export_link'].bindings) == {'BufF'}
 
 
 def test_explicit_binding_pin_is_honoured_and_does_not_collide(gl_ctx, main_shader):
     """An explicit `layout(binding = 5)` pin must be kept exactly at 5,
     and the auto-assigned neighbour block must never be handed the same
     index."""
-    bindings = main_shader.get_kernel('cs_pins').bindings
+    bindings = main_shader.kernels['cs_pins'].bindings
     assert bindings['Pinned'] == 5
     assert bindings['AutoAssigned'] != 5
 
     pinned_buf = gl_ctx.buffer(reserve=4)
     auto_buf = gl_ctx.buffer(reserve=4)
-    kernel = main_shader.get_kernel('cs_pins')
-    kernel.bind_ssbo('Pinned', pinned_buf)
-    kernel.bind_ssbo('AutoAssigned', auto_buf)
+    kernel = main_shader.kernels['cs_pins']
+    kernel.bind(Pinned=pinned_buf)
+    kernel.bind(AutoAssigned=auto_buf)
     kernel.dispatch(1, 1, 1)
 
     assert _read_u32(gl_ctx, pinned_buf) == 1
@@ -206,7 +206,7 @@ def test_explicit_binding_pin_is_honoured_and_does_not_collide(gl_ctx, main_shad
 
 
 # ---------------------------------------------------------------------------
-# Graphics [program(...)] + Pipeline.bind_ssbo
+# Graphics [program(...)]
 # ---------------------------------------------------------------------------
 
 GFX_SRC = '''\
@@ -234,19 +234,9 @@ def test_graphics_program_links_and_binds_ssbo(gl_ctx, make_shader_dir):
 
     d = make_shader_dir({'gfx.tlang': GFX_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('gfx')
+    shader = sm['gfx']
     assert shader is not None
 
-    pipeline = shader.get_pipeline('gfx')
+    pipeline = shader.pipelines['gfx']
     buf = gl_ctx.buffer(reserve=4)
-    pipeline.bind_ssbo('FragData', buf)  # must not raise
-
-
-def test_a_missing_entry_point_is_named_with_those_there_are(build_manager, make_shader_dir):
-    src = "[shader('compute'), numthreads(1)] void a() {}\n[shader('compute'), numthreads(1)] void b() {}\n"
-    shader = build_manager(make_shader_dir({'m.tlang': src})).get_shader('m')
-    assert shader.get_kernel('b').name == 'b'
-    with pytest.raises(KeyError, match="module 'm' has no kernel 'c': it has a, b"):
-        shader.get_kernel('c')
-    with pytest.raises(KeyError, match="module 'm' has no pipeline 'c': it has none"):
-        shader.get_pipeline('c')
+    pipeline.bind(FragData=buf)  # must not raise

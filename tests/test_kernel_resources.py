@@ -46,7 +46,7 @@ def test_gl_image_uniforms_and_shared_memory(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True, keep_sources=True)
-    kernel = sm.get_shader('main').get_kernel('cs_scale')
+    kernel = sm['main'].kernels['cs_scale']
 
     src = gl_ctx.texture((2, 2), 1, struct.pack('4f', 1, 2, 3, 4), dtype='f4')
     out = gl_ctx.texture((2, 2), 1, dtype='f4')
@@ -116,7 +116,7 @@ def test_gl_unused_images_take_no_unit(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-    kernel = sm.get_shader('main').get_kernel('cs_one')
+    kernel = sm['main'].kernels['cs_one']
     assert set(kernel.image_units) == {'_out8'}
 
     out = gl_ctx.texture((1, 1), 1, dtype='f4')

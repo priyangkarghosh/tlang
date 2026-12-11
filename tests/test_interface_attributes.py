@@ -6,6 +6,8 @@
 #                in ShaderProcessor.resolve_interfaces.
 # -------------------------------------------------------------
 
+from types import SimpleNamespace
+
 import pytest
 
 from tlang.compiler.dependency_manager import DependencyManager
@@ -13,6 +15,9 @@ from tlang.errors import TlangAttributeError
 from tlang.frontend.interface_registry import InterfaceKind, InterfaceTable
 from tlang.compiler.shader_manager import ShaderManager
 from tlang.compiler.shader_processor import ShaderProcessor
+
+# for a build that fails before it links
+NO_GL = SimpleNamespace(info={})
 
 
 def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
@@ -319,7 +324,7 @@ def test_cross_module_same_name_different_signature_raises(make_shader_dir):
         ),
     })
     with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderManager(ctx=None, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=True)
     msg = str(exc_info.value)
     assert 'VertexOut' in msg
     assert 'a:2' in msg and 'b:2' in msg
@@ -336,4 +341,4 @@ def test_cross_module_identical_signature_is_not_a_conflict(make_shader_dir):
             "void vs_main() { }\n"
         ),
     })
-    ShaderManager(ctx=None, version='430 core', dir=str(d), strict=True)  # must not raise
+    ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=True)  # must not raise

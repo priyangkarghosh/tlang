@@ -35,6 +35,7 @@ def build_info() -> dict:
 from .compiler.shader_manager import ShaderManager
 from .compiler.shader import Shader
 from .compiler.shader_group import ShaderGroup
+from .runtime.artifact import Bound
 from .runtime.kernel import Kernel, invalidate_bindings
 from .runtime.graph import Graph, alias
 from .runtime.pipeline import Pipeline
@@ -68,6 +69,7 @@ __all__ = [
     "Shader",
     "ShaderGroup",
     "Kernel",
+    "Bound",
     "invalidate_bindings",
     "Graph",
     "alias",

@@ -1,23 +1,20 @@
 # -------------------------------------------------------------
 # @file          test_buffer_shorthand.py
-# @description   Tests for the [buffer] single-declarator shorthand:
-#                `[buffer] Type name[];` desugars to a block whose HANDLE
-#                (what Python binds by -- kernel.bindings, bind(),
-#                bind_ssbo, BufferPool tags) is the member's own name (or
-#                a name='...' override), while the emitted GLSL block name
-#                is synthesised, distinct from the handle, and never binds
-#                to anything -- see interface_registry._synthesize_block_name.
-#                GL-free except the two @pytest.mark.gl tests that prove the
-#                handle is what Python actually binds by.
+# @description   `[buffer] Type name[];`, which is bound by its member's name.
 # -------------------------------------------------------------
 
 import struct
+
+from types import SimpleNamespace
 
 import pytest
 
 from tlang.errors import TlangAttributeError
 from tlang.frontend.interface_registry import InterfaceKind, parse_declarator_at
 from tlang.compiler.shader_processor import ShaderProcessor
+
+# for a build that fails before it links
+NO_GL = SimpleNamespace(info={})
 
 
 def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
@@ -426,7 +423,7 @@ def test_shorthand_handle_colliding_with_an_included_modules_handle_reports_a_us
     from tlang import ShaderManager
 
     with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderManager(ctx=None, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=True)
     msg = str(exc_info.value)
     assert 'ptcPositions' in msg
     assert 'base' in msg
@@ -456,14 +453,14 @@ def test_gl_shorthand_buffer_binds_by_handle_and_dispatches(gl_ctx, make_shader_
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-    sh = sm.get_shader('demo')
-    kernel = sh.get_kernel('cs_go')
+    sh = sm['demo']
+    kernel = sh.kernels['cs_go']
 
     assert 'values' in kernel.bindings
     assert 'Values' not in kernel.bindings
 
     data = gl_ctx.buffer(struct.pack('f', 21.0))
-    kernel.bind_ssbo('values', data)
+    kernel.bind(values=data)
     kernel.dispatch(1, 1, 1)
 
     (result,) = struct.unpack('f', data.read())
@@ -492,14 +489,14 @@ def test_gl_same_line_shorthand_buffer_binds_by_handle_and_dispatches(gl_ctx, ma
     from tlang import ShaderManager
 
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
-    sh = sm.get_shader('demo')
-    kernel = sh.get_kernel('cs_go')
+    sh = sm['demo']
+    kernel = sh.kernels['cs_go']
 
     assert 'values' in kernel.bindings
     assert 'Values' not in kernel.bindings
 
     data = gl_ctx.buffer(struct.pack('f', 21.0))
-    kernel.bind_ssbo('values', data)
+    kernel.bind(values=data)
     kernel.dispatch(1, 1, 1)
 
     (result,) = struct.unpack('f', data.read())

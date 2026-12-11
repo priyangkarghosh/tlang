@@ -17,8 +17,7 @@ import moderngl as mgl
 from tlang import BufferPool, ShaderManager
 
 ctx = mgl.create_context(require=460, standalone=True)
-sm = ShaderManager(ctx=ctx, version='460 core', dir='shaders',
-                   constants={'BLOCK_SIZE': 256, 'BLOCK': 64})
+shaders = ShaderManager('shaders', {'BLOCK_SIZE': 256, 'BLOCK': 64})
 
 checks = []
 
@@ -29,23 +28,21 @@ def check(name, condition, detail=''):
 
 # --- module resolution, [include]/[export] ---------------------------------
 
-demo = sm.get_shader('demo')
-compute = sm.get_shader('compute')
-check('every module built', demo is not None and compute is not None)
-check('failed modules report as None', sm.get_shader('nope') is None)
-check('no build failures', sm.failures == {}, str(sm.failures))
+demo, compute = shaders['demo'], shaders['compute']
+check('every module built', demo.ok and compute.ok)
+check('a module that is not there is not in it', 'nope' not in shaders)
+check('no build failures', shaders.failures == {}, str(shaders.failures))
 
 # --- raster: [program], [varyings], [uses], [uniforms] ---------------------
 
-check('program linked', 'default' in demo.programs)
+check('program linked', 'default' in demo.pipelines)
 check('varyings interface registered', 'VertexOut' in demo.interfaces)
 check('uniforms interface registered', 'Frame' in demo.interfaces)
 
 # --- compute: declaration forms all bind by the name written ---------------
 
-tally = compute.get_kernel('tally')
-accumulate = compute.get_kernel('accumulate')
-summarise = compute.get_kernel('summarise')
+tally, accumulate = shaders.compute.tally, shaders.compute.accumulate
+summarise = shaders.compute.summarise
 
 check('shorthand binds by member name', 'counts' in tally.bindings)
 check('struct form binds by struct name', 'Totals' in summarise.bindings)
@@ -67,24 +64,17 @@ check('[extern] default applied without being supplied',
       'GAIN' in compute.externs, sorted(getattr(compute, 'externs', [])))
 check('local_size differs per kernel', summarise.local_size == (1, 1, 1))
 
-# --- the pool is the name -> buffer map; bind() takes no arguments ---------
+# --- the pool has the buffers the kernels aren't given ----------------------
 
 N = 128
 pool = BufferPool(ctx)
 pool.persistent_buffer('counts', size=N * 4)
 pool.persistent_buffer('Scratch', size=N * 4)
 pool.persistent_buffer('Totals', size=8)
-sm.buffer_source = pool
+shaders.buffer_source = pool
 
-tally.set_uniforms(elementCount=N)
-tally.bind()
-tally.dispatch_for(N)
-
-accumulate.set_uniforms(elementCount=N)
-accumulate.bind()
-accumulate.dispatch_for(N)
-
-summarise.bind()
+tally.dispatch_for(N, elementCount=N)
+accumulate.dispatch_for(N, elementCount=N)
 summarise.dispatch_for(1)
 ctx.finish()
 
@@ -93,7 +83,7 @@ scratch = struct.unpack(f'{N}I', pool['Scratch'].read(N * 4))
 hits, misses = struct.unpack('2I', pool['Totals'].read(8))
 
 # tally adds 1 twice per element; accumulate doubles it via math.mul
-check('argument-free bind + dispatch_for produced the right values',
+check('dispatch_for with a buffer source produced the right values',
       all(c == 2 for c in counts) and all(s == 4 for s in scratch),
       f'counts[0]={counts[0]} scratch[0]={scratch[0]}')
 check('dispatch_for covered every element, none beyond',
@@ -107,11 +97,9 @@ check('struct-form block written through its members', (hits, misses) == (1, 2),
 
 from tlang.errors import TlangBindingError
 
-lone = ShaderManager(ctx=ctx, version='460 core', dir='shaders',
-                     constants={'BLOCK_SIZE': 256, 'BLOCK': 64}).get_shader('compute').get_kernel('tally')
+lone = ShaderManager('shaders', {'BLOCK_SIZE': 256, 'BLOCK': 64}).compute.tally
 try:
-    lone.set_uniforms(elementCount=1)
-    lone.dispatch_for(1)
+    lone.dispatch_for(1, elementCount=1)
     check('unbound required block raises', False, 'no error raised')
 except TlangBindingError as exc:
     check('unbound required block raises', 'counts' in str(exc), str(exc)[:60])
@@ -122,9 +110,8 @@ check('generated GLSL dropped by default',
       sum(len(v) for v in compute.sources.values()) == 0,
       f'{sum(len(v) for v in compute.sources.values())} bytes retained')
 
-kept = ShaderManager(ctx=ctx, version='460 core', dir='shaders',
-                     constants={'BLOCK_SIZE': 256, 'BLOCK': 64}, keep_sources=True).get_shader('compute')
-check('keep_sources=True retains it', len(kept.get_source('tally')) > 0)
+kept = ShaderManager('shaders', {'BLOCK_SIZE': 256, 'BLOCK': 64}, keep_sources=True)
+check('keep_sources=True retains it', len(kept['compute'].sources['tally']) > 0)
 
 # --- report ----------------------------------------------------------------
 

@@ -21,19 +21,12 @@ from tlang.errors import (
 | `TlangCompileError` | a stage failed to compile — carries `.stage`, `.entry_point`, `.source` |
 | `TlangLinkError` | a `[program(...)]` failed to link |
 | `TlangBuildError` | more than one module in the tree failed — `.failures` maps module -> its errors |
-| `TlangError` (base) | `BufferPool`/`TempHandle` misuse (use-after-free, double-free, bad size), `Shader.get_source(...)` on a source that was dropped (`keep_sources=False`), a non-positive `debug_log_capacity`, polling the printf ring with `use_mapping=True` when it has no real pinned mapping |
+| `TlangError` (base) | `BufferPool`/`TempHandle` misuse (use-after-free, double-free, bad size), a non-positive `debug_log_capacity`, polling the printf ring with `use_mapping=True` when it has no real pinned mapping |
 
 `e.source` (on `TlangCompileError`) always has the exact GLSL handed to the driver, with
 tlang's `#line` directives intact, so a driver message's line number points back at your
-`.tlang` file. `Shader.get_source(...)` has it too for a *failed* entry point, always --
-but for a *successfully* compiled one only when the `ShaderManager`/`Shader` was built
-with `keep_sources=True` (default `False`: a successful entry point's source is dropped
-once nothing needs it anymore). Calling `get_source(...)` on a dropped entry point raises
-`TlangError` naming it, not `KeyError` and not `None`:
-
-```
-demo: 'cs_go': source was not retained (built with keep_sources=False) -- rebuild the ShaderManager/Shader with keep_sources=True to inspect it.
-```
+`.tlang` file. `shaders['module'].sources` has it too, by entry point. For those that didn't fail, it
+has it only if built with `ShaderManager(..., keep_sources=True)`.
 
 ## Attribute and syntax errors
 
@@ -216,27 +209,15 @@ demo:1: [extern(precompile=...)] int X: 'precompile=[...]' is empty -- list at l
 demo:1: [extern(precompile=...)] bool flag: '2' is not a valid bool default (use true/false)
 ```
 
-**`Shader.get_kernel(name, X=value)` for a value never precompiled** — no on-demand fallback;
-names the constant, the value asked for, and the precompiled set:
+**A value that wasn't precompiled**, or not one for each constant:
 ```
-demo: 'mode=3' was not precompiled -- module 'demo' only precompiled mode in {1, 2, 4}
-```
-
-**`get_kernel(name)` with no value at all** — a precompile axis has no default artifact, so
-selecting a value is mandatory for every kernel in the module, not just ones that reference it:
-```
-demo: 'mode' needs a value -- module 'demo' has no default artifact once it declares [extern(precompile=[...])]; call get_kernel('cs_solve', mode=<one of {1, 2, 4}>)
+KeyError: 'demo[3]' was not precompiled (mode in [1, 2, 4])
+KeyError: 'demo' takes 2 variant value(s), for mode, flag in that order
 ```
 
-**A module with more than one axis, given only some of them** — every axis needs a value
-together; there's no partially-resolved text to fall back to for the one you didn't mention:
+**A kernel of such a module without a value:**
 ```
-demo: 'flag' needs a value -- module 'demo' has no default artifact once it declares [extern(precompile=[...])]; call get_kernel('cs_two', flag=<one of {False, True}>, ...)
-```
-
-**`get_kernel(name, X=value)` naming something that isn't a `precompile=[...]` axis at all:**
-```
-demo: 'bogus' is not declared with [extern(precompile=[...])] in module 'demo' (precompiled axes: mode).
+AttributeError: 'demo' is precompiled for each value of its constants (mode in [1, 2, 4]): pick one, as in demo[1].cs_solve
 ```
 
 ## Duplicate top-level declaration errors
@@ -286,11 +267,9 @@ demo:7: function 'vs_main' has stage 'vert' but is not referenced by any [progra
 
 ## Binding errors
 
-**`bind_ssbo`/`bind_ubo` on a name that was stripped as unreferenced, or never
-existed:**
+**`bind()` or a dispatch given a name that no shader has**, so probably misspelt:
 ```
-cs_noop: 'Unused' is not a valid buffer block (Missing binding)
-cs_x: 'Data' is not a valid uniform block (Missing binding)
+blur: 'blur' was given '_scnee', which no shader mentions. Did you mean '_scene'?
 ```
 
 **Dispatching with a required storage block never bound on this kernel.** The block is
@@ -299,7 +278,7 @@ it — the kernel would otherwise read whatever another kernel left at that inde
 ```
 cs_go: Kernel 'cs_go' dispatched with required buffer(s) never bound: B (bind them first, or pass allow_unbound={...})
 ```
-Fix by binding it — usually `kernel.bind(**buffers)`, which derives the set for you.
+Fix by binding it, with `kernel.bind(B=buffer)`.
 `dispatch(..., allow_unbound={'Name'})` opts out deliberately.
 
 **A `TempHandle` recorded on a kernel was freed back to the `BufferPool`** before the
@@ -309,33 +288,16 @@ otherwise dispatch against memory someone else now owns:
 cs_go: Kernel 'cs_go': buffer bound to 'A' has been freed (recycled temp buffer) -- re-bind before dispatching
 ```
 
-**`kernel.bind(...)` missing a block the kernel requires** (extras are ignored; a
-required name is not):
-```
-cs_go: Kernel 'cs_go' requires buffer 'B' but it was not in the provided buffers
-```
-
 **`bind(...)` given a value that doesn't fit what the artifact declares the name as** —
 raised before anything is bound. Usually one bind dict serving artifacts that use a name
 differently (see the build-time warning below); rename one declaration:
 ```
 cs_blur: Kernel 'cs_blur': bind() got moderngl.Buffer for 'gain', which this artifact declares as a uniform (float). A bind dict shared between artifacts needs one meaning per name -- rename one of the declarations.
 ```
-The same check covers values drawn from `buffer_source`:
-```
-cs_blur: Kernel 'cs_blur': bind() got moderngl.Texture from the bound buffer source for 'Out', which this artifact declares as a buffer block (buffer). A bind dict shared between artifacts needs one meaning per name -- rename one of the declarations.
-```
-
 **Build-time warning: one name, different meanings across artifacts** (a warning, since
-artifacts that never share a bind dict may reuse a name; also in `sm.name_conflicts`):
+artifacts that never share a bind dict may reuse a name; also in `shaders.name_conflicts`):
 ```
 WARNING tlang.compiler.shader_manager: Resource name 'gain' means different things across artifacts: blur:cs_blur as uniform (float); fade:cs_fade as uniform (vec2). One bind(**resources) dict cannot serve these artifacts together -- rename one if they share one.
-```
-
-**`set_uniform` on a name that isn't a uniform** (e.g. it's actually a buffer block
-member, or misspelled):
-```
-cs_x: 'Data' is not a uniform
 ```
 
 **A stage over its per-kind block limit** (`GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS`
@@ -387,29 +349,17 @@ Limits missing only from moderngl's `ctx.info` table (`GL_MAX_IMAGE_UNITS`,
 `GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS`, several per-stage counts) are read from GL itself
 and never warn.
 
-**`bind_counter`/`bind_counters` on a name that was never declared, or was pruned as
-declared-but-genuinely-unused** (see `kernel.atomic_counters` -- pruning is scoped to the raw
-`GL_ATOMIC_COUNTER_BUFFER` bindings the linked program's own program-interface query reports
-active, since reflection can't see individual counter names at all):
-```
-cs_typo: 'cc' is not a declared atomic counter uniform
-```
-
-**Two counters sharing one binding were bound (via `bind_counter`) to different buffers or
+**Two counters sharing one binding were bound to different buffers or
 different range offsets** -- GL has exactly one bound range per binding, so every name sharing a
 binding must agree on where that range starts:
 ```
 cs_share: Kernel 'cs_share': atomic counters sharing binding 0 were bound to different buffers/offsets -- bind every counter that shares one binding to the same buffer and the same range offset
 ```
 
-**Unlike every other binding pool, dispatching with a declared-and-required counter never bound
-through `bind_counter` does NOT raise.** This is a deliberate divergence from `bind_ssbo`/
-`bind_texture`/`bind_image`'s "never bound" error: a real, driver-verified consumer of this
-feature binds its one global atomic counter buffer exactly once, via a raw `glBindBufferRange`
-call made entirely outside any `Kernel`, and never rebinds it again for the life of the process --
-correct, idiomatic usage for a resource that (unlike an SSBO) is not swapped to a different buffer
-between kernels or frames. `bind_counter` and its re-assert-at-dispatch discipline still exist and
-still protect a caller who opts in by calling it at all.
+**A counter that nothing was bound to.** Binding it with raw GL counts too:
+```
+cs_go: Kernel 'cs_go' dispatched with atomic counter 'hits' unbound: nothing is bound at atomic-counter binding 0 (bind it with bind(hits=...), or pass allow_unbound={...})
+```
 
 ## `printf(...)` errors
 
@@ -509,7 +459,7 @@ demo: [include(lib)] failed to build, so 'demo' cannot either (see 'lib' for the
 
 Every error in this section, and every attribute error raised while a module is parsed,
 fails only its own module (and the modules that include it): `strict=False` logs it and
-collects it in `sm.failures` while the rest of the tree builds; `strict=True` builds the
+collects it in `shaders.failures` while the rest of the tree builds; `strict=True` builds the
 rest and raises once at the end.
 
 **Duplicate module name** (two files map to the same dotted name):
@@ -577,7 +527,7 @@ error: Type mismatch between variables of same name "vcolor"
 
 Under `strict=False`, every one of the above becomes a logged warning instead of a
 raised exception, and the build continues with that kernel/program simply absent —
-which then surfaces later as a `KeyError` on `get_kernel`/`get_program`/`get_pipeline`.
+and getting it raises `AttributeError: no 'cs_go', as module 'demo' failed to build`.
 
 ## A GL error left pending by code outside tlang
 

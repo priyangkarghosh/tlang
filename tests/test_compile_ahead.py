@@ -41,7 +41,7 @@ def made(gl_ctx, monkeypatch):
 
 
 def build(gl_ctx, d, **kwargs) -> ShaderManager:
-    return ShaderManager(gl_ctx, '430 core', str(d), cache=False, **kwargs)
+    return ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), cache=False, **kwargs)
 
 
 def test_kernels_and_programs_are_compiled_ahead_and_freed(gl_ctx, make_shader_dir, made):
@@ -50,7 +50,7 @@ def test_kernels_and_programs_are_compiled_ahead_and_freed(gl_ctx, make_shader_d
 
     assert len(made) == 3
     assert not any(GL.glIsProgram(program) for program in made)
-    assert all(GL.glIsProgram(glo) for glo in (sm['a'].get_kernel('a').glo, sm['c'].get_pipeline('draw').glo))
+    assert all(GL.glIsProgram(glo) for glo in (sm['a'].kernels['a'].glo, sm['c'].pipelines['draw'].glo))
     assert gl_ctx.error == 'GL_NO_ERROR'
 
 
@@ -62,7 +62,7 @@ def test_an_error_is_the_one_moderngl_finds(gl_ctx, make_shader_dir, made):
     assert failed.value.entry_point == 'bad'
 
     sm = build(gl_ctx, d, strict=False)
-    assert sm['good'].ok and sm['bad'] is None
+    assert sm['good'].ok and not sm['bad'].ok
     assert len(made) == 4 and not any(GL.glIsProgram(program) for program in made)
     assert gl_ctx.error == 'GL_NO_ERROR'
 

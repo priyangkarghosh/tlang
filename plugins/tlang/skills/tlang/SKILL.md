@@ -22,39 +22,19 @@ from tlang import ShaderManager
 
 ctx = mgl.create_context(require=460, standalone=True)   # a GL context must exist first
 
-sm = ShaderManager(
-    ctx=ctx,                  # NOTE: param is `ctx`, not `context`
-    version='460 core',
-    dir='shaders',            # resolves against the CALLING FILE's dir, not cwd
-    constants={'BLOCK_SIZE': 256},
-    strict=True,              # default: build everything, then raise once naming
-                              # every module that failed
-)
+shaders = ShaderManager('shaders', {'BLOCK_SIZE': 256})  # the folder (relative to THIS file, not the
+                                                         # cwd), and the values of [extern]s
 
-shader   = sm.get_shader('demo')           # -> Shader | None (None if it didn't compile)
-kernel   = shader.get_kernel('cs_go')      # -> Kernel        (KeyError if absent)
-pipeline = shader.get_pipeline('default')  # -> Pipeline      (prefer over get_program)
+kernel = shaders.demo.cs_go        # the kernel cs_go in shaders/demo.tlang
+pipeline = shaders.demo.default    # the pipeline of [program('default', ...)]
+
+kernel.dispatch_for(width, height, Particles=buf, _scene=texture, time=t)   # binds by name, and runs
+pipeline.render(vao, vertices=3, _scene=texture)
 ```
 
-**Bind by name, dispatch by element count.** Point the tree at a buffer source once, and
-every kernel resolves what it declared:
-
-```python
-pool = BufferPool(ctx)
-pool.persistent_buffer('Particles', size=n * 16)
-sm.buffer_source = pool                    # or any Mapping[str, Buffer]
-
-kernel.bind()                              # binds exactly what this kernel declares
-kernel.dispatch_for(n)                     # work-group count derived from numthreads
-```
-
-`bind(**extra)` overrides or supplements the source for one call; a required block the
-source can't answer raises, naming it.
-
-Module names are the file's path relative to `dir`, dotted, no extension:
-`shaders/fx/blur.tlang` -> `'fx.blur'`. That's what `[include(...)]` and `get_shader()` take.
-`dir` may also be a list of folders. Names stay relative to each one's own folder, and a
-name found in two folders raises.
+A module's name is its path under the folder: `shaders/fx/blur.tlang` is `fx.blur` in `[include(fx.blur)]`,
+and its kernels are `shaders.fx.blur.name`. If anything fails to build, `ShaderManager` raises with the
+file and line.
 
 ## Complete example (vertex + fragment, structured interfaces)
 
@@ -72,7 +52,7 @@ struct MeshVertex { vec3 position; vec3 normal; };
 [varyings]
 struct VertexOut { vec3 color; vec2 uv; };
 
-// Loose uniforms (default form). Set with pipeline.set_uniforms(time=...).
+// Loose uniforms (default form). Set with pipeline.bind(time=...).
 [uniforms]
 struct Frame { float time; };
 
@@ -110,11 +90,7 @@ void cs_go() {
 ```
 
 ```python
-kernel = shader.get_kernel('cs_go')
-kernel.bind(Data=buf, Unused=other)           # bind BY NAME; extras are ignored
-kernel.dispatch_for(n)                        # covers n invocations -- derives group count
-                                               # from the LINKED kernel's local_size, not a
-                                               # Python-side redeclaration of [numthreads(...)]
+shaders.demo.cs_go.dispatch_for(n, Data=buf)   # n threads. tlang works out the work groups
 ```
 
 ## Rules that prevent the frequent mistakes
@@ -153,32 +129,16 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   entry point can't reach are removed first, then blocks nothing surviving references.
   So `kernel.bindings` is "what this kernel's code actually touches" — an `[export()]`ed
   helper's buffers don't leak into kernels that never call it.
-- **Prefer `kernel.bind(**resources)` over the per-kind methods.** Pass the whole superset
-  you own — buffers, textures, images, atomic counters and uniform values in one dict; the
-  kernel (or pipeline) takes what its artifact uses and ignores the rest (another kernel's
-  texture, a uniform the compiler optimized out), so no per-kernel name list has to be
-  kept in sync with the GLSL. A *required* block missing from what you pass raises at
-  `bind()`; a required texture/image never bound raises at dispatch. `bind_ssbo(s)`,
-  `bind_texture(s)`, `bind_image(s)`, `set_uniform(s)` stay the explicit form and still
-  raise on a name the artifact doesn't use (that's a typo). `bind()` type-checks every value
-  it routes (a buffer for a block, a texture for a sampler, no GL object for a uniform) and
-  raises on a mismatch; `sm.name_conflicts` (also a build warning) lists names that
-  different artifacts use with different kinds or GLSL types.
-- **Don't pass `barrier_bits` just for images.** A bare `dispatch()` already adds the
-  image-access/texture-fetch/texture-update/framebuffer barrier bits when the kernel uses
-  an image (and the atomic-counter bit when it uses a counter); see
-  `kernel.default_barrier_bits`.
-- **Binds are recorded on the kernel and applied at dispatch, not immediately.**
-  `dispatch`/`dispatch_for`/`dispatch_indirect`/`dispatch_timed` re-assert that kernel's
-  whole set first, so binding through one kernel and dispatching another can no longer
-  cross-wire them. Dispatching with a required block never bound raises
-  `TlangBindingError`; pass `allow_unbound={'Name'}` to opt out.
-- **Prefer `kernel.dispatch_for(n)` over hand-rolled ceiling division.** It reads the
-  linked kernel's actual work-group size off the driver (`kernel.local_size`) and derives
-  the group count itself — `[numthreads(...)]`'s argument can be a GLSL macro name, not a
-  Python integer, so a Python-side redeclaration of the block size can silently drift
-  from the shader's. `dispatch(groups)` (raw group counts) is still there as the explicit
-  form.
+- **Bind everything by name**, with `kernel.bind(**resources)` or in the dispatch. What is bound stays
+  bound to that kernel. Names that only other shaders use are ignored, so pass one dict to many kernels. A
+  name that no shader mentions is an error, and so is running a kernel without something it needs.
+- **A dispatch already has the right barrier** for buffers, images and atomic counters. Pass `barrier=` only
+  for another (indirect dispatches need `COMMAND_BARRIER_BIT`), or `False` for none.
+- **Prefer `kernel.dispatch_for(n)`** to `dispatch(groups)`. It counts threads, so nothing has to know the
+  kernel's `[numthreads]`.
+- **Draw with `pipeline.render(vao)`**, not `vao.render()`, which draws with whatever is bound.
+- **For a frame of many passes, use a `Graph`**: no barriers to place, and little CPU time. See
+  `references/runtime.md`.
 - **A helper needs `[export()]` only if other files, exported functions or module-scope code call
   it.** Entry points get the private functions they call by themselves, so don't write `[link]`.
 - **`[glsl(...)]` text is raw GLSL**, never parsed as attribute arguments, so
@@ -195,10 +155,10 @@ kernel.dispatch_for(n)                        # covers n invocations -- derives 
   (`[extern] int WARP = 32;`) makes it optional. `{{ }}` still works and is still the
   only option when substituting into arbitrary text rather than a value.
 - **`[extern(precompile=[false, true])] bool stabilizing;` compiles one artifact per
-  value**, picked with `shader.get_kernel('solve', stabilizing=True)`. Specialising a
+  value**, picked with `shaders.solver[True].solve`. Specialising a
   uniform branch measured 1.57x on a real dispatch, because the compiler can fold the
   select and drop a buffer load. A module declaring an axis has NO generic build — every
-  `get_kernel` in it must supply a value, and a value outside the list raises. Cost is
+  kernel of it needs a value, and a value outside the list raises. Cost is
   artifacts: one 2-value axis doubles that module's builds, and multiple axes build the
   **cross product** of every kernel in the module, so keep specialised constants in small
   modules.
@@ -222,12 +182,10 @@ void solve() {
 }
 ```
 ```python
-sm = ShaderManager(ctx=ctx, version='460 core', dir='shaders', debug=True)
-sm.stdout.stream(sink=print)      # live, from a thread that makes no GL calls
+shaders = ShaderManager('shaders', debug=True)
 ...
-sm.stdout.stop()
-lines = sm.stdout.drain()         # or pull on demand instead of streaming
-sm.stdout.dropped                 # records lost to a full ring — always check this
+for line in shaders.stdout.drain(): print(line)
+shaders.stdout.dropped            # lines lost: only ~125 a dispatch get through. always check this
 ```
 
 - Supports `%d`, `%u`, `%f`, `%x`, `%%`. The format string never reaches GLSL — tlang
@@ -236,10 +194,7 @@ sm.stdout.dropped                 # records lost to a full ring — always check
 - Output leads with the call site: `physics/dynamics.tlang:42  ptc 3 depth 0.5`.
 - **`debug=False` (the default) is completely inert** — no buffer, no binding slot, no
   cost. Leave `printf` calls in permanently.
-- **Guard your calls.** One unguarded `printf` in a 1M-invocation dispatch is 1M records.
-  The host decodes ~10k records per frame before it blows a frame budget, so treat this
-  as closer to an assert than a log: `if (gid == 0u)`, or a condition that should never
-  fire. Drops are counted, never silent.
+- **Guard your calls**: `if (gid == 0u)`, or a condition that should never be true.
 
 ## References
 
@@ -247,11 +202,11 @@ sm.stdout.dropped                 # records lost to a full ring — always check
 |---|---|
 | Every attribute, its args, valid stages | `references/attributes.md` (generated — do not hand-edit) |
 | Declaring varyings/uniforms/buffers as structs, locations, `[uses]`, `[glsl]`, reflection | `references/resources.md` |
-| `ShaderManager`, `Shader`, `Kernel`, `Pipeline`, `Graph`, `BufferPool`, dispatch, binding by name | `references/runtime.md` |
+| `ShaderManager`, `Kernel`, `Pipeline`, `Graph`, `BufferPool`, `printf`: building, binding, running | `references/runtime.md` |
 | An exact error message and what to do about it | `references/errors.md` |
 | Full working shaders to copy: compute kernel, vert+frag with structured varyings, cross-module include/export, geometry stage | `references/patterns.md` |
 
 Requires Python 3.13+ and `moderngl>=5.12`. A GL context must exist before any tlang call. There is no
-CLI — verify a change by building it: `sm = ShaderManager(...)`; a successful
+CLI — verify a change by building it: `ShaderManager(...)`; a successful
 construction with `strict=True` (the default) means the whole pipeline compiled and
 linked. Prefer this over reading GLSL and reasoning about whether it should work.

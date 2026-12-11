@@ -97,10 +97,10 @@ def test_int64_atomic_compswap_compiles(gl_ctx, make_shader_dir):
 
     d = make_shader_dir({'atomic64.tlang': ATOMIC_INT64_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    shader = sm.get_shader('atomic64')
+    shader = sm['atomic64']
     assert shader is not None
 
-    kernel = shader.get_kernel('cs_atomic_swap')
+    kernel = shader.kernels['cs_atomic_swap']
     buf = gl_ctx.buffer(reserve=8)
-    kernel.bind_ssbo('CounterBuf', buf)
+    kernel.bind(CounterBuf=buf)
     kernel.dispatch(1, 1, 1)  # must not raise -- proves it actually compiled and ran

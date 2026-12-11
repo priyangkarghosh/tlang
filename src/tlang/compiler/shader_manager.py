@@ -6,15 +6,16 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import difflib
 import logging
 import os
 import sys
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterator, Mapping, Sequence
 
-from moderngl import Buffer, Context
+from moderngl import Buffer, Context, get_context
 
 from tlang.compiler.binding_registry import context_limits
 from tlang.compiler.build_cache import BuildCache, LogCapture, TreeRecord, cache_enabled, tree_key
@@ -26,19 +27,44 @@ from tlang.compiler.tree import TreePlanner
 from tlang.errors import SourceLocation, TlangBuildError, TlangDependencyError, TlangError, TlangSyntaxError
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
 from tlang.runtime.resource_kinds import Declaration, describe
+from tlang.runtime.tree_names import TreeNames
 
 logger = logging.getLogger(__name__)
 
 FILE_EXT = '.tlang'
 
 
-class ShaderManager:
+class ShaderManager(ShaderGroup):
+    """Builds every shader in a folder, and has their kernels and pipelines as attributes.
+
+    Example:
+        shaders = ShaderManager('shaders', {'TILE': 16})
+        shaders.fx.blur.dispatch_for(w, h, _input=texture)  # `blur`, somewhere under shaders/fx
+
+    Several folders may be given. A relative one is relative to the file that calls this.
+    """
+
     def __init__(
-        self, ctx: Context, version: str, dir: str | os.PathLike | Sequence[str | os.PathLike],
-        constants: dict | None = None, strict: bool = True,
-        keep_sources: bool = False, debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
+        self, dir: str | os.PathLike | Sequence[str | os.PathLike],
+        constants: Mapping[str, Any] | None = None, *, ctx: Context | None = None,
+        version: str | None = None, strict: bool = True, keep_sources: bool = False,
+        debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
         cache: bool | None = None, cache_dir: str | os.PathLike | None = None,
     ) -> None:
+        """Builds the shaders.
+
+        Args:
+            constants: the values of the shaders' `[extern]`s and `{{ }}`s
+            ctx: the current context by default
+            version: of GLSL. The newest that `ctx` has by default
+            strict: whether a shader that fails raises, once the rest are built. Otherwise see
+                `failures`
+            keep_sources: keeps the GLSL of each stage, for `shaders['fx.blur'].sources`
+            debug: has `printf` print, to `stdout`
+            cache: whether a later run may reuse this build
+        """
+        if ctx is None: ctx = get_context()
+        if version is None: version = f'{ctx.version_code} core'
         self._ctx = ctx
         self._strict = strict
         # without debug too, as it checks each call's arguments
@@ -46,7 +72,7 @@ class ShaderManager:
         log = PrintfLog(ctx, table, debug_log_capacity) if debug else None
         self._stdout: PrintfStream | None = PrintfStream(log) if log is not None else None
         self._options = BuildOptions(version, strict, keep_sources, debug, table, log)
-        constants = constants if constants is not None else {}
+        constants = dict(constants or {})
 
         t0 = time.perf_counter()
 
@@ -62,7 +88,7 @@ class ShaderManager:
         self.cache_status = 'off'
         store: BuildCache | None = None
         key = ''
-        if ctx is not None and cache_enabled(cache):
+        if cache_enabled(cache):
             try:
                 key = tree_key(
                     sources, constants, version,
@@ -75,6 +101,7 @@ class ShaderManager:
         if key:
             store = BuildCache(cache_dir)
             record, self.cache_status = store.get(key)
+            if record is not None: plans = record.shaders
             if record is not None and not self._load(record):
                 first = next(iter(self._failures.values()))[0]
                 logger.warning("Cached shader build %s failed to link (%s); discarding it and rebuilding", key[:12], first)
@@ -95,7 +122,12 @@ class ShaderManager:
                 formats, callsites = table.snapshot()
                 store.put(key, TreeRecord(plans, formats, callsites, capture.lines))
 
-        self._name_conflicts = self._find_name_conflicts()
+        super().__init__('', self._shaders, self._failures)
+        uses = self._uses()
+        self._name_conflicts = self._find_name_conflicts(uses)
+        texts = [src for plan in plans.values() for a in plan.all_artifacts() for src in a.sources.values()]
+        names = TreeNames(uses, [*texts, *sources.values()])
+        for artifact in self._all(): artifact._names = names
 
         if self._strict and self._failures:
             named = [(name, err) for name, errs in self._failures.items() for err in errs]
@@ -170,22 +202,17 @@ class ShaderManager:
     @property
     def ctx(self) -> Context: return self._ctx
 
-    def __getitem__(self, name: str) -> Shader | None:
-        return self.get_shader(name)
+    def __getitem__(self, module: str) -> Shader:
+        """A module, such as `shaders['fx.blur']`."""
+        if module in self._shaders: return self._shaders[module]
+        if module in self._failures: raise self._failures[module][0]
+        near = difflib.get_close_matches(module, self._shaders, n=1)
+        raise KeyError(f"no module '{module}'" + (f". Did you mean '{near[0]}'?" if near else ''))
 
-    def __contains__(self, value: str) -> bool:
-        return value in self._shaders
+    def __iter__(self) -> Iterator[str]: return iter(self._shaders)
 
-    def __getattr__(self, name: str) -> Any:
-        """The modules under `name`, so that `shaders.optics.probe_find` is one."""
-        if name.startswith('_'): raise AttributeError(name)
-        groups = self.__dict__.setdefault('_groups', {})
-        group = groups.get(name)
-        if group is None:
-            if not any(m == name or m.startswith(name + '.') for m in self._shaders):
-                raise AttributeError(f"'ShaderManager' has no attribute or module '{name}'")
-            group = groups[name] = ShaderGroup(name, self._shaders)
-        return group
+    def __contains__(self, module: str) -> bool:
+        return module in self._shaders
 
     @property
     def failures(self) -> dict[str, list[Exception]]:
@@ -200,18 +227,21 @@ class ShaderManager:
         """
         return self._name_conflicts
 
-    def _find_name_conflicts(self) -> dict[str, dict[str, str]]:
-        """Finds those names, and warns of each once."""
+    def _uses(self) -> dict[str, dict[str, Declaration]]:
+        """What each kernel and pipeline declares each name as."""
         uses: dict[str, dict[str, Declaration]] = {}
         for module, shader in sorted(self._shaders.items()):
-            variants = sorted(shader._variants.items(), key=lambda kv: repr(kv[0])) or [((), shader)]
+            variants = sorted(shader.variants.items(), key=lambda kv: repr(kv[0])) or [((), shader)]
             for key, built in variants:
                 suffix = f"[{', '.join(f'{k}={v!r}' for k, v in key)}]" if key else ''
-                for name, artifact in (*built.kernels.items(), *built.pipelines.items()):
-                    label = f'{module}:{name}{suffix}'
+                for name, artifact in built.artifacts.items():
                     for res, decl in artifact.resource_declarations.items():
-                        uses.setdefault(res, {})[label] = decl
+                        uses.setdefault(res, {})[f'{module}:{name}{suffix}'] = decl
+        return uses
 
+    @staticmethod
+    def _find_name_conflicts(uses: Mapping[str, dict[str, Declaration]]) -> dict[str, dict[str, str]]:
+        """Finds those names, and warns of each once."""
         conflicts: dict[str, dict[str, str]] = {}
         for res, by_artifact in sorted(uses.items()):
             if len(set(by_artifact.values())) < 2: continue
@@ -225,21 +255,14 @@ class ShaderManager:
         return conflicts
 
     @property
-    def declared_blocks(self) -> frozenset[str]:
-        """The name of every buffer that some shader of the tree has."""
-        names: set[str] = set()
-        for shader in self._shaders.values(): names.update(shader.declared_blocks)
-        return frozenset(names)
-
-    @property
     def buffer_source(self) -> Mapping[str, Buffer] | None:
-        """Where every kernel and pipeline of the tree finds the buffers it isn't given."""
+        """Where the kernels and pipelines find the buffers they aren't given, such as a `BufferPool`."""
         return self._buffer_source
 
     @buffer_source.setter
     def buffer_source(self, value: Mapping[str, Buffer] | None) -> None:
         self._buffer_source = value
-        for shader in self._shaders.values(): shader.buffer_source = value
+        for artifact in self._all(): artifact.buffer_source = value
 
     @property
     def stdout(self) -> PrintfStream | None:
@@ -250,11 +273,3 @@ class ShaderManager:
             sm.stdout.drain()  # the lines so far
         """
         return self._stdout
-
-    def get_shader(self, name: str, *, allow_failed: bool = False) -> Shader | None:
-        """The shader `name`, or None if there is none. One that failed counts if `allow_failed`."""
-        shader = self._shaders.get(name)
-        if shader is None: return None
-        if not allow_failed and not shader.ok: return None
-        return shader
-

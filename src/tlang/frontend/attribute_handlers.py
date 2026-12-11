@@ -614,7 +614,7 @@ SPECS: list[AttrSpec] = [
                 "'= default'. Replaces the '#define X {{ X }}' idiom where a typed, reflectable, "
                 "checked-before-the-driver constant is wanted. [extern(precompile=[...])] instead "
                 "declares a variant axis with no default artifact at all: one fully compiled "
-                "'const'-specialised Shader per listed value (Shader.get_kernel(name, X=value)), "
+                "'const'-specialised Shader per listed value (`shaders.module[value]`), "
                 "all at ordinary build time -- selecting a value is mandatory, and one outside "
                 "the list is a build-time-shaped error, not an on-demand compile.",
         example="[extern] int BLOCK_SIZE;\n[extern] float WARP_SCALE = 1.0;\n"

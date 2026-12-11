@@ -375,7 +375,7 @@ def debug_shader(gl_ctx, make_shader_dir):
 
     d = make_shader_dir({'dbg.tlang': PRINTF_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
-    shader = sm.get_shader('dbg')
+    shader = sm['dbg']
     assert shader is not None
     return sm, shader
 
@@ -385,9 +385,9 @@ def test_printf_dispatch_produces_exact_formatted_string(gl_ctx, debug_shader):
     """End-to-end: a real dispatch, a real readback, asserting the EXACT formatted line --
     including the correct call-site module and line number."""
     sm, shader = debug_shader
-    kernel = shader.get_kernel('cs_printf_mixed')
+    kernel = shader.kernels['cs_printf_mixed']
     out = gl_ctx.buffer(reserve=1 * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
     kernel.dispatch(1, 1, 1)
     gl_ctx.finish()
 
@@ -436,7 +436,7 @@ def test_clear_waits_for_the_gpu(gl_ctx, slow):
 @pytest.mark.gl
 def test_two_threads_polling_get_each_record_once(gl_ctx, debug_shader, monkeypatch):
     sm, shader = debug_shader
-    shader.get_kernel('cs_printf_single').dispatch(8, OutB=gl_ctx.buffer(reserve=32))
+    shader.kernels['cs_printf_single'].dispatch(8, OutB=gl_ctx.buffer(reserve=32))
     gl_ctx.finish()
 
     fetch, log, polled = PrintfLog._fetch, sm._options.printf_log, []
@@ -451,9 +451,9 @@ def test_two_threads_polling_get_each_record_once(gl_ctx, debug_shader, monkeypa
 def test_printf_single_uint_arg_multiple_invocations(gl_ctx, debug_shader):
     sm, shader = debug_shader
     n = 4
-    kernel = shader.get_kernel('cs_printf_single')
+    kernel = shader.kernels['cs_printf_single']
     out_b = gl_ctx.buffer(reserve=n * 4)
-    kernel.bind_ssbo('OutB', out_b)
+    kernel.bind(OutB=out_b)
     kernel.dispatch(n, 1, 1)
     gl_ctx.finish()
 
@@ -472,7 +472,7 @@ def test_printf_single_uint_arg_multiple_invocations(gl_ctx, debug_shader):
 def test_bind_kwargs_do_not_need_the_printf_log(gl_ctx, debug_shader):
     """The log block is attached by tlang itself, so bind(**buffers) must not demand it."""
     sm, shader = debug_shader
-    kernel = shader.get_kernel('cs_printf_single')
+    kernel = shader.kernels['cs_printf_single']
     assert BUFFER_HANDLE in kernel.bindings
     out_b = gl_ctx.buffer(reserve=4)
     kernel.bind(OutB=out_b)
@@ -484,7 +484,7 @@ def test_bind_kwargs_do_not_need_the_printf_log(gl_ctx, debug_shader):
 @pytest.mark.gl
 def test_bind_from_buffer_source_does_not_need_the_printf_log(gl_ctx, debug_shader):
     sm, shader = debug_shader
-    kernel = shader.get_kernel('cs_printf_single')
+    kernel = shader.kernels['cs_printf_single']
     kernel.buffer_source = {'OutB': gl_ctx.buffer(reserve=4)}
     kernel.bind()
     kernel.dispatch(1, 1, 1)
@@ -495,12 +495,12 @@ def test_bind_from_buffer_source_does_not_need_the_printf_log(gl_ctx, debug_shad
 @pytest.mark.gl
 def test_kernel_with_no_printf_call_gets_no_log_buffer_even_in_debug_mode(gl_ctx, debug_shader):
     _sm, shader = debug_shader
-    kernel = shader.get_kernel('cs_no_printf')
+    kernel = shader.kernels['cs_no_printf']
     assert BUFFER_HANDLE not in kernel.bindings
 
     # the kernel must still run correctly -- printf support being absent is not a build failure
     out = gl_ctx.buffer(reserve=4 * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
     kernel.dispatch(4, 1, 1)
     gl_ctx.finish()
     assert list(struct.unpack('<4I', out.read())) == [99, 99, 99, 99]
@@ -516,22 +516,22 @@ def test_release_mode_has_no_log_block_and_kernel_still_runs(gl_ctx, make_shader
 
     d = make_shader_dir({'dbg_release.tlang': PRINTF_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), keep_sources=True)
-    shader = sm.get_shader('dbg_release')
+    shader = sm['dbg_release']
     assert shader is not None
     assert sm.stdout is None
 
-    kernel = shader.get_kernel('cs_no_printf')
+    kernel = shader.kernels['cs_no_printf']
     assert dict(kernel.bindings) == {'Out': 0}
 
-    mixed_kernel = shader.get_kernel('cs_printf_mixed')
+    mixed_kernel = shader.kernels['cs_printf_mixed']
     assert BUFFER_HANDLE not in mixed_kernel.bindings
-    assert BUFFER_HANDLE not in shader.get_source('cs_printf_mixed')
+    assert BUFFER_HANDLE not in shader.sources['cs_printf_mixed']
     # the call itself is never stripped -- only its body differs by mode
-    assert 'printf(' in shader.get_source('cs_printf_mixed')
+    assert 'printf(' in shader.sources['cs_printf_mixed']
 
     n = 4
     out = gl_ctx.buffer(reserve=n * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
     kernel.dispatch(n, 1, 1)
     gl_ctx.finish()
     assert list(struct.unpack(f'<{n}I', out.read())) == [99, 99, 99, 99]
@@ -549,12 +549,12 @@ def test_overflow_is_reported_and_arrived_records_are_intact(gl_ctx, make_shader
     n = 100
     d = make_shader_dir({'dbg_overflow.tlang': PRINTF_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=capacity)
-    shader = sm.get_shader('dbg_overflow')
+    shader = sm['dbg_overflow']
     assert shader is not None
 
-    kernel = shader.get_kernel('cs_printf_single')
+    kernel = shader.kernels['cs_printf_single']
     out_b = gl_ctx.buffer(reserve=n * 4)
-    kernel.bind_ssbo('OutB', out_b)
+    kernel.bind(OutB=out_b)
     kernel.dispatch(n, 1, 1)
     gl_ctx.finish()
 
@@ -585,13 +585,13 @@ def test_torn_record_never_decoded_under_live_streaming(gl_ctx, make_shader_dir)
 
     d = make_shader_dir({'dbg_torn.tlang': PRINTF_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=256)
-    shader = sm.get_shader('dbg_torn')
+    shader = sm['dbg_torn']
     assert shader is not None
     assert sm.stdout.capacity == 256
 
-    kernel = shader.get_kernel('cs_printf_mixed')
+    kernel = shader.kernels['cs_printf_mixed']
     out = gl_ctx.buffer(reserve=64 * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
 
     collected: list[str] = []
     sm.stdout.stream(sink=collected.append, poll_interval=0.001, rate_limit=None)
@@ -628,10 +628,10 @@ void cs_same() {
 '''
     d = make_shader_dir({'dbg_dedup.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
-    shader = sm.get_shader('dbg_dedup')
-    kernel = shader.get_kernel('cs_same')
+    shader = sm['dbg_dedup']
+    kernel = shader.kernels['cs_same']
     out = gl_ctx.buffer(reserve=8 * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
     kernel.dispatch(8, 1, 1)
     gl_ctx.finish()
 
@@ -648,10 +648,10 @@ def test_streaming_to_a_custom_sink_and_stopping_cleanly(gl_ctx, make_shader_dir
 
     d = make_shader_dir({'dbg_stream.tlang': PRINTF_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
-    shader = sm.get_shader('dbg_stream')
-    kernel = shader.get_kernel('cs_printf_single')
+    shader = sm['dbg_stream']
+    kernel = shader.kernels['cs_printf_single']
     out_b = gl_ctx.buffer(reserve=8 * 4)
-    kernel.bind_ssbo('OutB', out_b)
+    kernel.bind(OutB=out_b)
 
     collected: list[str] = []
     sm.stdout.stream(sink=collected.append, poll_interval=0.01, rate_limit=None)
@@ -690,11 +690,11 @@ void cs_flood() {
 '''
     d = make_shader_dir({'dbg_rate.tlang': src})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=256)
-    shader = sm.get_shader('dbg_rate')
-    kernel = shader.get_kernel('cs_flood')
+    shader = sm['dbg_rate']
+    kernel = shader.kernels['cs_flood']
     n = 200
     out = gl_ctx.buffer(reserve=n * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
 
     collected: list[str] = []
     sm.stdout.stream(sink=collected.append, poll_interval=0.01, rate_limit=5.0)
@@ -763,12 +763,12 @@ def test_mixed_type_calls_produce_correct_values_at_every_arity(gl_ctx, make_sha
 
     d = make_shader_dir({'dbg_mixed.tlang': MIXED_ARITY_SRC})
     sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
-    shader = sm.get_shader('dbg_mixed')
+    shader = sm['dbg_mixed']
     assert shader is not None
 
-    kernel = shader.get_kernel('cs_mixed_arities')
+    kernel = shader.kernels['cs_mixed_arities']
     out = gl_ctx.buffer(reserve=1 * 4)
-    kernel.bind_ssbo('Out', out)
+    kernel.bind(Out=out)
     kernel.dispatch(1, 1, 1)
     gl_ctx.finish()
 
@@ -796,10 +796,10 @@ def test_an_exported_helper_may_print(gl_ctx, make_shader_dir, debug):
     from tlang import ShaderManager
 
     directory = str(make_shader_dir(_PRINTING_TREE))
-    sm = ShaderManager(gl_ctx, '430 core', directory, debug=debug, debug_log_capacity=64, keep_sources=True)
-    shader = sm.get_shader('use')
-    shader.get_kernel('prints').dispatch(1)
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=directory, debug=debug, debug_log_capacity=64, keep_sources=True)
+    shader = sm['use']
+    shader.kernels['prints'].dispatch(1)
     gl_ctx.finish()
     if debug: assert sm.stdout.drain() == ['lib:3  x 2.000000', 'use:5  done']
-    assert 'printf' not in shader.get_source('silent')
-    assert BUFFER_HANDLE not in shader.get_kernel('silent').bindings
+    assert 'printf' not in shader.sources['silent']
+    assert BUFFER_HANDLE not in shader.kernels['silent'].bindings

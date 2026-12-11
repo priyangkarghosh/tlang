@@ -11,15 +11,20 @@
 
 import logging
 
+from types import SimpleNamespace
+
 import pytest
 
 from tlang.errors import TlangAttributeError
 from tlang.compiler.shader_manager import ShaderManager
 
+# for a build that fails before it links
+NO_GL = SimpleNamespace(info={})
+
 
 def _build(make_shader_dir, files: dict, strict: bool = True):
     d = make_shader_dir(files)
-    return ShaderManager(ctx=None, version='430 core', dir=str(d), strict=strict)
+    return ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=strict)
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +171,6 @@ def test_strict_false_warns_and_still_builds(make_shader_dir, caplog):
     with caplog.at_level(logging.WARNING):
         sm = _build(make_shader_dir, files, strict=False)  # must not raise
 
-    assert sm.get_shader('demo') is not None
-    assert sm.get_shader('a') is not None
+    assert sm['demo'] is not None
+    assert sm['a'] is not None
     assert any('scale' in rec.message for rec in caplog.records)

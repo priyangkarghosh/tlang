@@ -18,9 +18,9 @@ import numpy as np
 from OpenGL import GL, platform
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
-from tlang.runtime import kernel as kernels
+from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
-from tlang.runtime.kernel import Kernel
+from tlang.runtime.kernel import Kernel, invalidate_bindings
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
     BUFFER, IMAGE, SAMPLER, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
@@ -28,12 +28,8 @@ from tlang.runtime.resource_kinds import (
 
 END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # after a launch, and around a call
 # what a kernel's dispatch takes by name and a graph's doesn't
-KERNEL_OPTIONS = {
-    'barrier', 'barrier_bits', 'allow_unbound', 'elems_per_thread', 'group_x', 'group_y', 'group_z',
-    'x', 'y', 'z', 'buffer', 'offset',
-}
+KERNEL_OPTIONS = {'barrier', 'allow_unbound'}
 INDIRECT_BYTES = 12  # three uints
-IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
 _IMAGE_ACCESS = {
     (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
 }
@@ -107,7 +103,7 @@ def _resources_of(value: Any) -> list[Resource]:
 def _is_set(held: Any, value: Any) -> bool:
     # a list that changed in place is still equal to itself
     fixed = all(isinstance(v, (int, float)) for v in (value if type(value) is tuple else (value,)))
-    return fixed and Kernel._values_equal(held, value)
+    return fixed and values_equal(held, value)
 
 
 def _kept(value: Any) -> Any:
@@ -117,7 +113,7 @@ def _kept(value: Any) -> Any:
 
 def _same(a: Any, b: Any) -> bool:
     if isinstance(a, np.ndarray): return isinstance(b, np.ndarray) and np.array_equal(a, b)
-    return a is b or (type(a) is type(b) and Kernel._values_equal(a, b))
+    return a is b or (type(a) is type(b) and values_equal(a, b))
 
 
 @dataclass(frozen=True)
@@ -287,8 +283,7 @@ class Graph:
     def dispatch_for(self, kernel: Kernel, x: int, y: int = 1, z: int = 1, /,
                      **bindings: Any) -> None:
         """Adds a `kernel.dispatch_for()`."""
-        groups = tuple(-(-n // size) for n, size in zip((x, y, z), kernel.local_size))
-        self._add(kernel, bindings, groups=groups)
+        self._add(kernel, bindings, groups=kernel.groups_for(x, y, z))
 
     def dispatch_indirect(self, kernel: Kernel, buffer: mgl.Buffer, offset: int = 0, /,
                           **bindings: Any) -> None:
@@ -300,8 +295,8 @@ class Graph:
         options = KERNEL_OPTIONS & bindings.keys()
         if options := options - kernel.resource_declarations.keys():
             raise TlangError(
-                f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='. Sizes, buffers "
-                f"and offsets are given by position")
+                f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='")
+        kernel._check_names(bindings)
         if kernel.atomic_counters or kernel.uniform_blocks:
             raise TlangError(
                 f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
@@ -383,7 +378,7 @@ class Graph:
                     f"which will be another's by the next launch", SourceLocation(module=k.name))
             if kind == BUFFER:
                 offset, size = (*rest, *(0, -1)[len(rest):])
-                p.buffers[name] = first, offset, size, k._resolve_ssbo_binding(name)
+                p.buffers[name] = first, offset, size, k.bindings[name]
             elif kind == SAMPLER:
                 units = k.texture_units[name]
                 if isinstance(units, tuple): p.textures |= zip(units, value, strict=True)
@@ -461,7 +456,8 @@ class Graph:
         used = {id(p.kernel): p.kernel for p in dispatches}.values()
         for name in names:
             kinds = {k._plan[name][0] for k in used if name in k._plan}
-            kinds |= {BUFFER for k in used if name in k._bindings}
+            if not kinds:
+                for k in used: k._check_names({name: None})
             if others := kinds - {UNIFORM}:
                 raise TlangBindingError(
                     f"launch() takes uniforms, and '{name}' is a {others.pop()}: bind() another, "
@@ -483,7 +479,7 @@ class Graph:
         order = [p for passes in self._epochs for p in passes if isinstance(p, _Dispatch)]
         last = {(id(p.kernel), name): value for p in order for name, value in p.uniforms.items()}
         changing = {(id(p.kernel), name) for p in order for name, value in p.uniforms.items()
-                    if not Kernel._values_equal(value, last[id(p.kernel), name])}
+                    if not values_equal(value, last[id(p.kernel), name])}
         kernel_of = {id(k): k for k in used}
         self._settled = [(kernel_of[k], name, value) for (k, name), value in last.items()
                          if name not in names]
@@ -514,7 +510,7 @@ class Graph:
         def behind() -> list[tuple[Kernel, str, Any]]:
             # what the kernels' caches have missed
             missed = [(kernel_of[k], n, values[k, n]) for k, n in changing
-                      if not Kernel._values_equal(values[k, n], cached[k, n])]
+                      if not values_equal(values[k, n], cached[k, n])]
             cached.update(values)
             return missed
 
@@ -551,7 +547,7 @@ class Graph:
                     textures = (_U * len(run))(*run.values())
                     ops.append((_gl('glBindTextures'), (min(run), len(run), textures)))
                 for n, (tex, read, write, level, form) in p.images.items():
-                    tex, unit = take(tex), k._image_units[n]
+                    tex, unit = take(tex), k.image_units[n]
                     form = form or made.image_format(tex, level)
                     args = (tex.glo, level, 1, 0, _IMAGE_ACCESS[read, write], form)
                     put(('image', unit), args, 'glBindImageTexture', unit, *args)
@@ -563,7 +559,7 @@ class Graph:
                 for n, value in p.uniforms.items():
                     key = id(k), n
                     if key not in changing or n in self._names: continue
-                    if k._values_equal(values[key], value): continue
+                    if values_equal(values[key], value): continue
                     values[key] = value
                     ops.append(made.uniform_op(p, n, value))
                 put('program', k.glo, 'glUseProgram', k.glo)
@@ -585,17 +581,17 @@ class Graph:
         # a call may use the graph's kernels, so each gets the state it expects
         self._cache(missed)
         self._done()
-        writes = kernels.uniform_writes[0]
+        writes = uniform_writes[0]
         run()
 
-        if kernels.uniform_writes[0] == writes: return
-        for k, name, value in held: k.set_uniform(name, value)
+        if uniform_writes[0] == writes: return
+        for k, name, value in held: k._set_uniform(name, value)
         self._set_launched()
-        self._writes = kernels.uniform_writes[0]
+        self._writes = uniform_writes[0]
 
     def _set_launched(self) -> None:
         for name, targets in self._uniforms.items():
-            for k, _ in targets: k.set_uniform(name, self._values[name])
+            for k, _ in targets: k._set_uniform(name, self._values[name])
 
     def _ready(self, values: Mapping[str, Any]) -> int:
         # rebuilds if needed, sets the uniforms, returns the plan to run
@@ -612,12 +608,12 @@ class Graph:
         if [b.size for b in self._sized] != self._sizes: self._build(self._names)
 
         # something else set uniforms since the last launch
-        if self._writes != kernels.uniform_writes[0]:
-            for k, name, value in self._settled: k.set_uniform(name, value)
+        if self._writes != uniform_writes[0]:
+            for k, name, value in self._settled: k._set_uniform(name, value)
             self._values = dict(values)
             self._set_launched()
-            kernels.uniform_writes[0] += 1
-            self._writes = kernels.uniform_writes[0]
+            uniform_writes[0] += 1
+            self._writes = uniform_writes[0]
         for name, value in values.items():
             if _is_set(self._values.get(name), value): continue
             self._values[name] = value
@@ -639,7 +635,7 @@ class Graph:
         finally: self._done()
 
     def _done(self) -> None:
-        kernels.invalidate_bindings(self.ctx)
+        invalidate_bindings(self.ctx)
 
     def launch(self, **values: Any) -> None:
         """Runs the passes with these uniforms."""
