@@ -8,99 +8,34 @@ import ctypes
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from copy import copy
-from dataclasses import dataclass, field
-from functools import cache
 from math import inf
 from typing import Any
 
 import moderngl as mgl
 import numpy as np
-from OpenGL import GL, platform
+from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.double import Double
+from tlang.runtime.graph_ops import Op, SharedOps, gl_function, texture_runs
+from tlang.runtime.graph_passes import (
+    Access, Call, Dispatch, Pass, Resource, forget_views, resources_of,
+)
 from tlang.runtime.kernel import Kernel, invalidate_bindings
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
-from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import (
-    BUFFER, IMAGE, SAMPLER, TARGET, TEXTURE_TYPES, UNIFORM, fits_declared, mismatch_error,
+    BUFFER, IMAGE, SAMPLER, TARGET, UNIFORM, fits_declared, mismatch_error,
     read_and_written,
 )
 
 END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # after a launch, and around a call
 # what a kernel's dispatch takes by name and a graph's doesn't
 KERNEL_OPTIONS = {'barrier', 'allow_unbound'}
-INDIRECT_BYTES = 12  # three uints
 _IMAGE_ACCESS = {
     (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
 }
-
-_U, _I, _P = ctypes.c_uint, ctypes.c_int, ctypes.c_ssize_t
-_SIGNATURES = {
-    'glUseProgram': (_U,), 'glDispatchCompute': (_U, _U, _U), 'glDispatchComputeIndirect': (_P,),
-    'glMemoryBarrier': (_U,), 'glBindBuffer': (_U, _U), 'glBindBufferRange': (_U, _U, _U, _P, _P),
-    'glBindTextureUnit': (_U, _U), 'glBindTextures': (_U, _I, ctypes.c_void_p),
-    'glBindImageTexture': (_U, _U, _I, ctypes.c_ubyte, _I, _U, _U),
-}
-
-Op = tuple[Callable[..., Any], tuple[Any, ...]]
-Resource = tuple[str, int]  # 'texture' or 'buffer', then its GL name
-
-
-@cache
-def _gl(name: str) -> Callable[..., None]:
-    # PyOpenGL's wrapper costs more than most of these calls
-    address = platform.PLATFORM.getExtensionProcedure(name.encode())
-    return ctypes.CFUNCTYPE(None, *_SIGNATURES[name])(address)
-
-
-# GL name of a view -> that of the texture it shows
-_viewed: dict[int, int] = {}
-
-
-def alias(texture: Any, view: Any) -> None:
-    """Tells graphs that `view` is a `glTextureView` of `texture`."""
-    _asked.cache_clear()
-    _viewed[view.glo] = _shown(texture.glo)
-
-
-def _shown(glo: int) -> int:
-    # GL gives a deleted view's name to the next texture, though only a view surely has fixed levels
-    if glo not in _viewed or not _asked(glo, GL.GL_TEXTURE_IMMUTABLE_FORMAT): return glo
-    return _viewed[glo]
-
-
-def _first_level(texture: Any) -> int:
-    # a view's level 0 can be any level of the texture
-    glo = texture.glo
-    return 0 if _shown(glo) == glo else _asked(glo, GL.GL_TEXTURE_VIEW_MIN_LEVEL)
-
-
-@cache
-def _asked(texture: int, what: int) -> int:
-    # the cache is cleared whenever a name may be another texture's
-    value = _I()
-    if GL.glIsTexture(texture): GL.glGetTextureParameteriv(texture, what, value)
-    return value.value
-
-
-def _resource(value: Any) -> Resource:
-    if isinstance(value, TEXTURE_TYPES): return 'texture', _shown(value.glo)
-    if isinstance(value, mgl.Renderbuffer): return 'renderbuffer', value.glo
-    if isinstance(value, mgl.Framebuffer): return 'framebuffer', value.glo
-    return 'buffer', value.glo
-
-
-def _resources_of(value: Any) -> list[Resource]:
-    # a framebuffer is what it draws into
-    if isinstance(value, mgl.Framebuffer):
-        drawn = [*(value.color_attachments or ()), value.depth_attachment]
-        return [_resource(r) for r in drawn if r is not None] or [_resource(value)]
-    is_buffer = hasattr(value, 'bind_to_storage_buffer')
-    if is_buffer or isinstance(value, (*TEXTURE_TYPES, mgl.Renderbuffer)): return [_resource(value)]
-    raise TlangError(f'graph.call() uses textures, buffers and framebuffers, not {value!r}')
 
 
 def _is_set(held: Any, value: Any) -> bool:
@@ -137,93 +72,6 @@ def _same(a: Any, b: Any) -> bool:
     return a is b or (type(a) is type(b) and values_equal(a, b))
 
 
-@dataclass(frozen=True)
-class _Access:
-    resource: Resource
-    lo: float  # bytes of a buffer, or levels of a texture
-    hi: float
-    write: bool
-    bits: int  # the barrier it needs
-
-
-@dataclass(eq=False)
-class _Pass:
-    name: str
-    accesses: list[_Access] = field(default_factory=list)
-    part: int = 0  # which disjoint() it's in
-    epoch: int = 0  # no barriers within an epoch
-    resources: list[Any] = field(default_factory=list)  # all it uses
-
-    @property
-    def width(self) -> tuple[int, float]:
-        # issue order within an epoch
-        return 0, 0.0
-
-
-@dataclass(eq=False)
-class _Call(_Pass):
-    run: Callable[[], None] = lambda: None
-    everything: bool = False  # it may touch anything
-
-
-@dataclass(eq=False)
-class _Dispatch(_Pass):
-    kernel: Kernel = None  # type: ignore[assignment]
-    groups: tuple[int, int, int] | None = None
-    indirect: tuple[Any, int] | None = None
-    bindings: dict[str, Any] = field(default_factory=dict)  # its own
-    # everything its kernel uses
-    buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
-    textures: dict[int, Any] = field(default_factory=dict)  # per unit
-    images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
-    uniforms: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def width(self) -> tuple[int, float]:
-        # narrow passes first: a wide one fills the GPU and holds up the next
-        if self.groups is None: return 1, 0
-        threads = 1
-        for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
-        return 2, threads
-
-
-class _Usage:
-    """What a kernel reads and writes."""
-
-    def __init__(self, kernel: Kernel) -> None:
-        writes, images = kernel._scan_writes()
-        self.images = {kernel._image_names.get(name, name) for name in images}
-        # per block, the byte ranges used and whether each may be written
-        self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
-        handles = {binding: handle for handle, binding in kernel.bindings.items()}
-
-        blocks = {b.index: b for b in map(kernel.mglo.__getitem__, kernel.mglo)
-                  if isinstance(b, mgl.StorageBlock)}
-        # per block, each member's first byte and whether it is used
-        members: dict[int, dict[str, list[int]]] = {index: {} for index in blocks}
-        variables = program_resources(
-            kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
-            GL.GL_REFERENCED_BY_COMPUTE_SHADER)
-        for name, index, offset, used in variables:
-            member = name.removeprefix(blocks[index].name + '.').split('.')[0].split('[')[0]
-            held = members[index].setdefault(member, [offset, 0])
-            held[0], held[1] = min(held[0], offset), held[1] | used
-        for index, held in members.items():
-            if (handle := handles.get(blocks[index].binding)) is None: continue
-            starts = sorted(lo for lo, _ in held.values())
-            self.blocks[handle] = [
-                # a member the scan didn't find counts as written
-                (lo, next((s for s in starts if s > lo), inf),
-                 writes.get(blocks[index].name, {}).get(member, True))
-                for member, (lo, used) in held.items() if used
-            ]
-
-
-def _usage(kernel: Kernel) -> _Usage:
-    if kernel._usage is None: kernel._usage = _Usage(kernel)
-    return kernel._usage
-
-
 class Graph:
     """A frame's passes, added once and launched every frame.
 
@@ -245,7 +93,7 @@ class Graph:
 
     def clear(self) -> None:
         """Removes all passes and bindings."""
-        self._passes: list[_Pass] = []
+        self._passes: list[Pass] = []
         self._bindings: dict[str, Any] = {}
         self._part = self._parts = 0
         # each with its `now` and `last` when it was added
@@ -265,8 +113,8 @@ class Graph:
 
     def _changed(self) -> None:
         # the next launch rebuilds
-        self._epochs: list[list[_Pass]] = []
-        self._plans: list[list[tuple[_Pass, list[Op]]]] = []
+        self._epochs: list[list[Pass]] = []
+        self._plans: list[list[tuple[Pass, list[Op]]]] = []
         self._ops: list[list[Op]] = []
         self._writes = -1
 
@@ -314,7 +162,7 @@ class Graph:
                 f"kernel '{kernel.name}' has an atomic counter or a uniform block, which graphs "
                 f"don't support: dispatch it in graph.call()")
         bindings = {n: _kept(v) for n, v in bindings.items()}
-        node = _Dispatch(kernel.name, part=self._part, kernel=kernel, bindings=bindings, **size)
+        node = Dispatch(kernel.name, part=self._part, kernel=kernel, bindings=bindings, **size)
         self._passes.append(node)
         self._changed()
 
@@ -359,16 +207,16 @@ class Graph:
         `reads` and `writes` are the resources it uses. Without `reads`, nothing overlaps it.
         """
         name = getattr(run, '__name__', 'call')
-        node = _Call(name, part=self._part, run=run, everything=reads is None)
+        node = Call(name, part=self._part, run=run, everything=reads is None)
         for values, write in ((reads or (), False), (writes, True)):
             for value in values:
                 node.resources.append(value)
-                node.accesses += [_Access(r, 0, inf, write, END_BARRIER_BITS)
-                                  for r in _resources_of(value)]
+                node.accesses += [Access(r, 0, inf, write, END_BARRIER_BITS)
+                                  for r in resources_of(value)]
         self._passes.append(node)
         self._changed()
 
-    def _resolve(self, p: _Dispatch) -> None:
+    def _resolve(self, p: Dispatch) -> None:
         # looks up everything the pass's kernel uses
         k, source = p.kernel, p.kernel.buffer_source or {}
         p.buffers, p.textures, p.images, p.uniforms = {}, {}, {}, {}
@@ -407,34 +255,15 @@ class Graph:
         p.resources += p.textures.values()
         if p.indirect is not None: p.resources.append(p.indirect[0])
 
-    def _find_accesses(self, p: _Dispatch) -> list[_Access]:
-        usage, out = _usage(p.kernel), []
-        for name, (buffer, offset, size, _) in p.buffers.items():
-            end = offset + size if size >= 0 else inf
-            for lo, hi, write in usage.blocks.get(name, ()):
-                out.append(_Access(_resource(buffer), offset + lo, min(offset + hi, end), write,
-                                   mgl.SHADER_STORAGE_BARRIER_BIT))
-        for tex in p.textures.values():
-            out.append(_Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
-        for name, (tex, _, _, level, _) in p.images.items():
-            level += _first_level(tex)
-            out.append(_Access(_resource(tex), level, level + 1, name in usage.images,
-                               mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT))
-        if p.indirect is not None:
-            buffer, offset = p.indirect
-            out.append(_Access(_resource(buffer), offset, offset + INDIRECT_BYTES, False,
-                               mgl.COMMAND_BARRIER_BIT))
-        return out
-
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
-        _asked.cache_clear()
+        forget_views()
         for p in self._passes:
-            if isinstance(p, _Dispatch):
+            if isinstance(p, Dispatch):
                 self._resolve(p)
-                p.accesses = self._find_accesses(p)
+                p.accesses = p.find_accesses()
 
-        seen: dict[Resource, list[tuple[_Access, _Pass]]] = {}
+        seen: dict[Resource, list[tuple[Access, Pass]]] = {}
         floor, last, merged = 0, -1, self._merged()
         for p in self._passes:
             p.epoch = floor
@@ -443,7 +272,7 @@ class Graph:
                     if p.part and p.part == q.part: continue
                     if (a.write or b.write) and a.lo < b.hi and b.lo < a.hi:
                         p.epoch = max(p.epoch, q.epoch + 1)
-            if isinstance(p, _Call) and p.everything:
+            if isinstance(p, Call) and p.everything:
                 p.epoch = last + 1
                 floor = p.epoch + 1
             last = max(last, p.epoch)
@@ -460,17 +289,17 @@ class Graph:
         used = {id(r): r for p in self._passes for r in p.resources} if swapped else {}
         for value in used.values():
             other = swapped.get(id(value), value)
-            for r, to in zip(_resources_of(value), _resources_of(other)):
+            for r, to in zip(resources_of(value), resources_of(other)):
                 place.setdefault(r, set()).add(to)
         taken = [to for places in place.values() for to in places]
         if len(taken) == len(place) == len(set(taken)): return {}
-        return {r: ('swapped', 0) for pair in self._swaps for v in pair for r in _resources_of(v)}
+        return {r: ('swapped', 0) for pair in self._swaps for v in pair for r in resources_of(v)}
 
     def _build(self, names: frozenset[str]) -> None:
         self._plans = []  # one that fails is tried again
         self._order()
         self._names = names
-        dispatches = [p for p in self._passes if isinstance(p, _Dispatch)]
+        dispatches = [p for p in self._passes if isinstance(p, Dispatch)]
         used = {id(p.kernel): p.kernel for p in dispatches}.values()
         for name in names:
             kinds = {k._plan[name][0] for k in used if name in k._plan}
@@ -503,7 +332,7 @@ class Graph:
                     f"uniform '{min(partly)}'", SourceLocation(module=k.name))
 
         # only uniforms that change within a launch are set in it
-        order = [p for passes in self._epochs for p in passes if isinstance(p, _Dispatch)]
+        order = [p for passes in self._epochs for p in passes if isinstance(p, Dispatch)]
         last = {(id(p.kernel), name): value for p in order for name, value in p.uniforms.items()}
         changing = {(id(p.kernel), name) for p in order for name, value in p.uniforms.items()
                     if not values_equal(value, last[id(p.kernel), name])}
@@ -511,7 +340,7 @@ class Graph:
         self._settled = [(kernel_of[k], name, value) for (k, name), value in last.items()
                          if name not in names]
         swaps = ({}, self._swapped()) if self._swaps else ({},)
-        made = _Made()
+        made = SharedOps()
         self._plans = [self._emit(swapped, changing, last, kernel_of, made) for swapped in swaps]
         self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
         self._writes = -1
@@ -524,15 +353,15 @@ class Graph:
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
-              made: '_Made') -> list[tuple[_Pass, list[Op]]]:
+              made: 'SharedOps') -> list[tuple[Pass, list[Op]]]:
         bound: dict[Any, Any] = {}  # what is bound so far
         values, cached = dict(last), dict(last)  # per uniform: in the program, in the kernel's cache
-        plan: list[tuple[_Pass, list[Op]]] = []
+        plan: list[tuple[Pass, list[Op]]] = []
 
         def put(slot: Any, value: Any, fn: str, *args: Any) -> None:
             if bound.get(slot) == value: return
             bound[slot] = value
-            ops.append((_gl(fn), args))
+            ops.append((gl_function(fn), args))
 
         def behind() -> list[tuple[Kernel, str, Any]]:
             # what the kernels' caches have missed
@@ -545,16 +374,16 @@ class Graph:
             bits = 0
             if epoch:
                 for p in passes:
-                    bits |= END_BARRIER_BITS if isinstance(p, _Call) and p.everything else 0
+                    bits |= END_BARRIER_BITS if isinstance(p, Call) and p.everything else 0
                     for a in p.accesses: bits |= a.bits
-                if any(isinstance(p, _Call) for p in self._epochs[epoch - 1]):
+                if any(isinstance(p, Call) for p in self._epochs[epoch - 1]):
                     bits |= END_BARRIER_BITS
             for p in passes:
                 ops: list[Op] = []
-                if bits: ops.append((_gl('glMemoryBarrier'), (bits,)))
+                if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
                 bits = 0
                 plan.append((p, ops))
-                if isinstance(p, _Call):
+                if isinstance(p, Call):
                     held = [(kernel_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
                     ops.append((self._run, (p.run, behind(), held)))
@@ -565,14 +394,14 @@ class Graph:
                 take = lambda value: swapped.get(id(value), value)
                 units = {u: take(t).glo for u, t in p.textures.items()}
                 known = {u: bound.get(('texture', u)) for u in range(max(units, default=-1) + 1)}
-                for run in _runs(known | units, [u for u in units if known[u] != units[u]]):
+                for run in texture_runs(known | units, [u for u in units if known[u] != units[u]]):
                     if len(run) < 3:
                         for u, glo in run.items():
                             put(('texture', u), glo, 'glBindTextureUnit', u, glo)
                         continue
                     bound.update({('texture', u): glo for u, glo in run.items()})
-                    textures = (_U * len(run))(*run.values())
-                    ops.append((_gl('glBindTextures'), (min(run), len(run), textures)))
+                    textures = (ctypes.c_uint * len(run))(*run.values())
+                    ops.append((gl_function('glBindTextures'), (min(run), len(run), textures)))
                 for n, (tex, read, write, level, form) in p.images.items():
                     tex, unit = take(tex), k.image_units[n]
                     form = form or made.image_format(tex, level)
@@ -590,13 +419,13 @@ class Graph:
                     values[key] = value
                     ops.append(made.uniform_op(p, n, value))
                 put('program', k.glo, 'glUseProgram', k.glo)
-                if p.groups is not None: ops.append((_gl('glDispatchCompute'), p.groups))
+                if p.groups is not None: ops.append((gl_function('glDispatchCompute'), p.groups))
                 else:
                     buffer, offset = take(p.indirect[0]), p.indirect[1]
                     target = GL.GL_DISPATCH_INDIRECT_BUFFER
                     put('indirect', buffer.glo, 'glBindBuffer', target, buffer.glo)
-                    ops.append((_gl('glDispatchComputeIndirect'), (offset,)))
-        plan[-1][1].append((_gl('glMemoryBarrier'), (END_BARRIER_BITS,)))
+                    ops.append((gl_function('glDispatchComputeIndirect'), (offset,)))
+        plan[-1][1].append((gl_function('glMemoryBarrier'), (END_BARRIER_BITS,)))
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
 
@@ -687,53 +516,3 @@ class Graph:
         if not self._epochs and self._passes: self._order()
         rows = ('  '.join(p.name for p in passes) for passes in self._epochs)
         return '\n'.join(f'{i:3d}  {row}' for i, row in enumerate(rows))
-
-
-def _runs(units: Mapping[int, int | None], stale: Iterable[int]) -> list[dict[int, int]]:
-    # the stale units in runs to bind at once. a run may take in other units, but not ones whose
-    # texture isn't known
-    runs: list[dict[int, int]] = []
-    for u in sorted(stale):
-        since = max(runs[-1]) + 1 if runs else 0
-        between = {v: units[v] for v in range(since, u + 1)}
-        if runs and None not in between.values(): runs[-1] |= between
-        else: runs.append({u: units[u]})
-    return runs
-
-
-class _Packed:
-    """Captures the bytes that setting a moderngl `Uniform` sends."""
-
-    def __init__(self, uniform: Any) -> None:
-        self.__dict__.update(uniform.__dict__)
-        self.data = b''
-
-    def write(self, data: bytes) -> None:
-        self.data = data
-
-
-class _Made:
-    """Values both plans of a graph share."""
-
-    def __init__(self) -> None:
-        self._formats: dict[tuple[int, int], int] = {}
-        self._uniforms: dict[tuple[int, str], Op] = {}
-
-    def image_format(self, tex: Any, level: int) -> int:
-        key = tex.glo, level
-        if key not in self._formats:
-            value = _I()
-            GL.glGetTextureLevelParameteriv(*key, GL.GL_TEXTURE_INTERNAL_FORMAT, value)
-            self._formats[key] = value.value
-        return self._formats[key]
-
-    def uniform_op(self, p: _Dispatch, name: str, value: Any) -> Op:
-        key = id(p), name
-        if key not in self._uniforms:
-            uniform = p.kernel._plan[name][1]
-            packed = _Packed(uniform)
-            type(uniform).value.fset(packed, value)
-            self._uniforms[key] = uniform.ctx._write_uniform, (
-                uniform.program_obj, uniform.location, uniform.gl_type, uniform.array_length,
-                uniform.element_size, packed.data)
-        return self._uniforms[key]

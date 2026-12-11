@@ -1,0 +1,186 @@
+# -------------------------------------------------------------
+# @file          graph_passes.py
+# @description   A graph's passes, and what each one reads and writes.
+# @license       MIT
+# -------------------------------------------------------------
+
+import ctypes
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import cache
+from math import inf
+from typing import Any
+
+import moderngl as mgl
+from OpenGL import GL
+
+from tlang.errors import TlangError
+from tlang.runtime.kernel import Kernel
+from tlang.runtime.reflection import program_resources
+from tlang.runtime.resource_kinds import TEXTURE_TYPES
+
+INDIRECT_BYTES = 12  # three uints
+
+Resource = tuple[str, int]  # 'texture' or 'buffer', then its GL name
+
+# GL name of a view -> that of the texture it shows
+_viewed: dict[int, int] = {}
+
+
+def alias(texture: Any, view: Any) -> None:
+    """Tells graphs that `view` is a `glTextureView` of `texture`."""
+    _asked.cache_clear()
+    _viewed[view.glo] = _shown(texture.glo)
+
+
+def _shown(glo: int) -> int:
+    # GL gives a deleted view's name to the next texture, though only a view surely has fixed levels
+    if glo not in _viewed or not _asked(glo, GL.GL_TEXTURE_IMMUTABLE_FORMAT): return glo
+    return _viewed[glo]
+
+
+def _first_level(texture: Any) -> int:
+    # a view's level 0 can be any level of the texture
+    glo = texture.glo
+    return 0 if _shown(glo) == glo else _asked(glo, GL.GL_TEXTURE_VIEW_MIN_LEVEL)
+
+
+@cache
+def _asked(texture: int, what: int) -> int:
+    # the cache is cleared whenever a name may be another texture's
+    value = ctypes.c_int()
+    if GL.glIsTexture(texture): GL.glGetTextureParameteriv(texture, what, value)
+    return value.value
+
+
+def _resource(value: Any) -> Resource:
+    if isinstance(value, TEXTURE_TYPES): return 'texture', _shown(value.glo)
+    if isinstance(value, mgl.Renderbuffer): return 'renderbuffer', value.glo
+    if isinstance(value, mgl.Framebuffer): return 'framebuffer', value.glo
+    return 'buffer', value.glo
+
+
+def resources_of(value: Any) -> list[Resource]:
+    """The resources in a texture, buffer or framebuffer, which is those it draws into."""
+    if isinstance(value, mgl.Framebuffer):
+        drawn = [*(value.color_attachments or ()), value.depth_attachment]
+        return [_resource(r) for r in drawn if r is not None] or [_resource(value)]
+    is_buffer = hasattr(value, 'bind_to_storage_buffer')
+    if is_buffer or isinstance(value, (*TEXTURE_TYPES, mgl.Renderbuffer)): return [_resource(value)]
+    raise TlangError(f'graph.call() uses textures, buffers and framebuffers, not {value!r}')
+
+
+def forget_views() -> None:
+    """Asks GL about each texture again, as a deleted one's name goes to another."""
+    _asked.cache_clear()
+
+
+@dataclass(frozen=True)
+class Access:
+    """A part of a resource that a pass reads or writes."""
+    resource: Resource
+    lo: float  # bytes of a buffer, or levels of a texture
+    hi: float
+    write: bool
+    bits: int  # the barrier it needs
+
+
+@dataclass(eq=False)
+class Pass:
+    """A step of a graph."""
+    name: str
+    accesses: list[Access] = field(default_factory=list)
+    part: int = 0  # which disjoint() it's in
+    epoch: int = 0  # no barriers within an epoch
+    resources: list[Any] = field(default_factory=list)  # all it uses
+
+    @property
+    def width(self) -> tuple[int, float]:
+        # issue order within an epoch
+        return 0, 0.0
+
+
+@dataclass(eq=False)
+class Call(Pass):
+    """A function of the caller's."""
+    run: Callable[[], None] = lambda: None
+    everything: bool = False  # it may touch anything
+
+
+@dataclass(eq=False)
+class Dispatch(Pass):
+    """A kernel's run."""
+    kernel: Kernel = None  # type: ignore[assignment]
+    groups: tuple[int, int, int] | None = None
+    indirect: tuple[Any, int] | None = None
+    bindings: dict[str, Any] = field(default_factory=dict)  # its own
+    # everything its kernel uses
+    buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
+    textures: dict[int, Any] = field(default_factory=dict)  # per unit
+    images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
+    uniforms: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def width(self) -> tuple[int, float]:
+        # narrow passes first: a wide one fills the GPU and holds up the next
+        if self.groups is None: return 1, 0
+        threads = 1
+        for count, size in zip(self.groups, self.kernel.local_size): threads *= count * size
+        return 2, threads
+
+    def find_accesses(self) -> list[Access]:
+        """What it reads and writes, once it has its resources."""
+        usage, out = _usage(self.kernel), []
+        for name, (buffer, offset, size, _) in self.buffers.items():
+            end = offset + size if size >= 0 else inf
+            for lo, hi, write in usage.blocks.get(name, ()):
+                out.append(Access(_resource(buffer), offset + lo, min(offset + hi, end), write,
+                                  mgl.SHADER_STORAGE_BARRIER_BIT))
+        for tex in self.textures.values():
+            out.append(Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
+        for name, (tex, _, _, level, _) in self.images.items():
+            level += _first_level(tex)
+            out.append(Access(_resource(tex), level, level + 1, name in usage.images,
+                              mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT))
+        if self.indirect is not None:
+            buffer, offset = self.indirect
+            out.append(Access(_resource(buffer), offset, offset + INDIRECT_BYTES, False,
+                              mgl.COMMAND_BARRIER_BIT))
+        return out
+
+
+class _Usage:
+    """What a kernel reads and writes."""
+
+    def __init__(self, kernel: Kernel) -> None:
+        writes, images = kernel._scan_writes()
+        self.images = {kernel._image_names.get(name, name) for name in images}
+        # per block, the byte ranges used and whether each may be written
+        self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
+        handles = {binding: handle for handle, binding in kernel.bindings.items()}
+
+        blocks = {b.index: b for b in map(kernel.mglo.__getitem__, kernel.mglo)
+                  if isinstance(b, mgl.StorageBlock)}
+        # per block, each member's first byte and whether it is used
+        members: dict[int, dict[str, list[int]]] = {index: {} for index in blocks}
+        variables = program_resources(
+            kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
+            GL.GL_REFERENCED_BY_COMPUTE_SHADER)
+        for name, index, offset, used in variables:
+            member = name.removeprefix(blocks[index].name + '.').split('.')[0].split('[')[0]
+            held = members[index].setdefault(member, [offset, 0])
+            held[0], held[1] = min(held[0], offset), held[1] | used
+        for index, held in members.items():
+            if (handle := handles.get(blocks[index].binding)) is None: continue
+            starts = sorted(lo for lo, _ in held.values())
+            self.blocks[handle] = [
+                # a member the scan didn't find counts as written
+                (lo, next((s for s in starts if s > lo), inf),
+                 writes.get(blocks[index].name, {}).get(member, True))
+                for member, (lo, used) in held.items() if used
+            ]
+
+
+def _usage(kernel: Kernel) -> _Usage:
+    if kernel._usage is None: kernel._usage = _Usage(kernel)
+    return kernel._usage

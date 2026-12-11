@@ -249,7 +249,8 @@ what would have been correct.
 - `binding_shadow.py`: GL has one binding table of each kind for every program, so binding one
   replaces another's. Each table has a `generation`, which moves whenever something binds to it. An
   artifact that finds it moved binds its resources again before it runs.
-- `graph.py`: `Graph`, a frame's passes laid out once.
+- `graph.py`: `Graph`, a frame's passes laid out once. `graph_passes.py` has the passes and what they
+  read and write, and `graph_ops.py` the GL calls it replays.
 - `buffer_pool.py`: `BufferPool`, which recycles buffers in power-of-two size classes, with scope
   guards and use-after-free detection.
 

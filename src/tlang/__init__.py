@@ -38,7 +38,8 @@ from .compiler.shader_group import ShaderGroup
 from .runtime.artifact import Bound
 from .runtime.kernel import Kernel, invalidate_bindings
 from .runtime.double import Double
-from .runtime.graph import Graph, alias
+from .runtime.graph import Graph
+from .runtime.graph_passes import alias
 from .runtime.pipeline import Pipeline
 from .runtime.buffer_layout import BufferLayout
 from .runtime.buffer_pool import BufferPool, BufferPoolMetrics, TempHandle, clear_buffer

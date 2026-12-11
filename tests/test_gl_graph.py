@@ -11,7 +11,8 @@ from OpenGL import GL
 
 from tlang import BufferPool, Double, Graph, ShaderManager, alias
 from tlang.errors import TlangBindingError, TlangError
-from tlang.runtime.graph import _gl, _swapped_in
+from tlang.runtime.graph import _swapped_in
+from tlang.runtime.graph_ops import gl_function
 
 pytestmark = pytest.mark.gl
 
@@ -286,7 +287,7 @@ void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, 
     g.launch()
     GL.glActiveTexture(GL.GL_TEXTURE2)
     assert GL.glGetIntegerv(GL.GL_TEXTURE_BINDING_2D) == mine.glo
-    textures = [args for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glBindTextures')]
+    textures = [args for _, ops in g._plans[0] for fn, args in ops if fn is gl_function('glBindTextures')]
     assert [args[:2] for args in textures] == [(3, 3)]  # the rest in one go
 
 
@@ -776,7 +777,7 @@ def test_a_draw_sees_the_vertices_and_uniforms_a_pass_wrote(gl_ctx, k, buf):
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.call(lambda: None, reads=[b])
     g.launch()
-    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is _gl('glMemoryBarrier')]
+    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is gl_function('glMemoryBarrier')]
     reads = GL.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL.GL_ELEMENT_ARRAY_BARRIER_BIT | GL.GL_UNIFORM_BARRIER_BIT
     assert len(bits) == 2 and all(b & reads == reads for b in bits)
 
