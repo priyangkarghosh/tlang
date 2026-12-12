@@ -1,6 +1,6 @@
 [project]
 name = "tlang"
-version = "1.3.26"
+version = "12.12.26"
 description = "GLSL Shader Preprocessor with modern language features."
 authors = [{ name = "Priyangkar Ghosh", email = "priyangkar.ghosh@gmail.com" }]
 readme = "README.md"
