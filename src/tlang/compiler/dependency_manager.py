@@ -52,6 +52,10 @@ class DependencyManager:
         self.dps_graph[sp.name] = sp.dps.copy()
         self._include_lines[sp.name] = sp.include_lines
 
+    def refresh(self, sp: ShaderProcessor) -> None:
+        """Copies the text of a registered module again, after a pass that changed it."""
+        self.modules[sp.name] = source_text(sp.src_map)
+
     def build(self, name: str, own: str | None = None) -> str:
         """A module's text after that of its includes. `own` goes in place of its own."""
         *included, _ = self.resolve_dependencies(name)

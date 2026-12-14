@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kernel.bound` and `pipeline.bound`: what is bound to them, by name.
 - `bind()` and the dispatches take uniform blocks.
 - `pipeline.render()`, `render_indirect()` and `transform()` take bindings, as a dispatch does.
+- `enum Profile { AIR, RADIAL = 4 };` and `enum Tile : uint { ... };`. A value is named `Profile.AIR`, so two enums
+  may share a value's name, and `Profile` is a type: an `int`, or a `uint`, in a struct, a buffer or a function. A
+  module sees the enums of those it includes.
+- A struct's constructor takes arguments by name, as Python's calls do: `CellHeader(interior, shapeCount=n,
+  shapeStart=s)`. A member may have a default, `uint _pad0 = 0u;`, which a call may leave out. Each call becomes
+  GLSL's, with every member in order, and the default doesn't change the struct's layout. In such a constructor,
+  `S(x = y)` names the member `x`, where GLSL would assign to a variable `x`.
 
 ### Changed
 - tlang needs Python 3.13, and no longer needs `bitarray`.

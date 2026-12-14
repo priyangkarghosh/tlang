@@ -6,6 +6,7 @@
 | `[buffer] struct Counts { uint a; uint b; };` | a buffer of several members, that Python binds as `Counts` |
 | `[varyings] struct VertexOut { vec3 color; };` | what one stage hands the next |
 | `[extern] int SIZE;` | a constant that Python gives |
+| `enum Profile { AIR, RADIAL = 4 };` | named values, `Profile.AIR`, and a type, `Profile` |
 | `uniform float time;`, `shared uint total;` | plain GLSL, at module scope |
 | `layout(std140) uniform Lights { vec4 positions[16]; };` | a uniform block, plain GLSL too. Python binds it as a buffer |
 
@@ -103,6 +104,44 @@ Two of them build every pair of values, so keep them in small files.
 
 **`{{ SIZE }}`** is replaced by the value anywhere in a file. It's for what a constant can't do, such as a type's name.
 As it is Jinja, GLSL's `{{1.0, 0.0}, ...}` needs a space between the braces.
+
+## Enums
+
+```glsl
+enum Profile { AIR, UNIFORM, RADIAL, LINEAR };       // 0, 1, 2, 3
+enum Tile : uint { EMPTY, EDGELESS = 4, EDGES, };    // 0u, 4u, 5u
+
+struct Shape { Profile kind; float ior; };
+[buffer] Shape shapes[];
+
+Profile next(Profile p) { return p == Profile.LINEAR ? Profile.AIR : Profile(p + 1); }
+```
+
+- A value is always `Profile.AIR`, so two enums may each have a `NONE`. Inside its own declaration an earlier value
+  may be named alone: `B = A + 1`.
+- `Profile` is an `int`, or a `uint` after `: uint`, wherever a type goes. A buffer lays it out as one, and Python reads
+  it as one.
+- A file sees the enums of those it `[include]`s. Each value is a GLSL `const int tlang_Profile_AIR`, which is the name
+  a driver's message gives.
+- An `#if` can't see a value, and an attribute takes none but `[compute(...)]` and `[glsl(...)]`. An `[extern]` can't
+  be an enum: make it an `int`.
+
+## Constructing structs
+
+```glsl
+struct CellHeader { int interiorShape; uint shapeStart; uint shapeCount; uint _pad0 = 0u; uint _pad1 = 0u; };
+
+CellHeader a = CellHeader(interior, start, written);                        // the pads take their defaults
+CellHeader b = CellHeader(interior, shapeCount=written, shapeStart=start);  // positional first, then by name
+```
+
+- As Python's calls: those by position first, then `member=value` in any order. Each member is given once, and each
+  without a default is given. A default may come before a member without one: then it's left out by naming the rest.
+- The call becomes GLSL's, with every member in order. A complete call with no names is left as it is.
+- A default is GLSL written into the call, so make it a constant: a number, an enum's value, or for an array member a
+  constructor of the array. It can't name another member, and doesn't change the layout or fill a buffer.
+- Inside such a call `S(x = y)` names the member `x`, never assigns to a variable `x`.
+- A `[buffer]` or `[varyings]` struct's members have no defaults, nor does a struct that ends in `T items[];`.
 
 ## Raw GLSL above a stage
 

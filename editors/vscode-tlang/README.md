@@ -4,6 +4,8 @@ Syntax highlighting for `.tlang` files: GLSL, attributes such as `[compute(64)]`
 
 GLSL's patterns are in the grammar, as VS Code highlights nothing where one that it includes isn't installed.
 An `[...]` is an attribute only at the start of a line, so `data[gid]` isn't one.
+An enum's value is highlighted where it is written as `Profile.RADIAL`, a capital then capitals: the grammar can't know
+which names are enums.
 
 ## Install
 

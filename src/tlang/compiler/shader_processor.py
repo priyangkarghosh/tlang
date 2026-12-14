@@ -10,11 +10,14 @@ import bisect
 import difflib
 import logging
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import Any
 
+from tlang.compiler.enums import EnumScope, declare_enums, declared_names
 from tlang.compiler.extern_structs import module_structs, struct_literal
+from tlang.compiler.struct_args import StructScope, check_function_structs, declare_structs
 from tlang.frontend.attribute import Attribute
 from tlang.frontend.attribute_handlers import REGISTRY
 from tlang.frontend.attribute_manager import AttributeManager
@@ -96,6 +99,9 @@ class ShaderProcessor:
 
         self.funcs = FunctionManager.extract_funcs(self.name, self.src, self.src_map)
         self.glob_attrs = AttributeManager.process_attrs(self.name, self.src_map, self.funcs, strict=strict)
+        self.enums = self._keeping_externs(lambda: declare_enums(self.src_map))
+        self.structs = self._keeping_externs(lambda: declare_structs(self.src_map))
+        for func in self.funcs.items: check_function_structs(func)
 
         self._process_function_attrs()
         self._process_global_attrs()
@@ -109,6 +115,37 @@ class ShaderProcessor:
     def externs(self) -> dict[str, ExternConst]:
         """The module's `[extern]` constants by name, with values once `resolve_externs` has run."""
         return {e.name: e for e in self.funcs.externs}
+
+    def _keeping_externs[T](self, rewrite: Callable[[], T]) -> T:
+        """Runs a pass that writes the module's text again.
+
+        An [extern] that has no value yet is written from what follows it on its line, which the
+        pass may change.
+        """
+        externs = [e for e in self.funcs.externs if not e.resolved]
+        before = {e.line: self.src_map[e.line].data for e in externs}
+        result = rewrite()
+        for extern in externs:
+            if (now := self.src_map[extern.line].data) != before[extern.line]: extern.trailing = now
+        return result
+
+    def declared_names(self) -> dict[str, tuple[str, SourceLocation]]:
+        """What the module declares but its enums, by name: what it is, and where."""
+        return declared_names(self.name, self.src_map, self.funcs, self.interfaces)
+
+    def lower_enums(self, scope: EnumScope) -> None:
+        """Writes the enums the module sees as GLSL: in its text, functions, interfaces and defaults."""
+        self._keeping_externs(lambda: scope.lower_lines(self.src_map))
+        for func in self.funcs.items: scope.lower_function(func)
+        for decl in list(self.interfaces):
+            members = tuple(replace(m, type_name=scope.type_of(m.type_name)) for m in decl.members)
+            if members != decl.members: self.interfaces.replace(replace(decl, members=members))
+        self.structs = tuple(struct.lowered(scope.lower) for struct in self.structs)
+
+    def lower_constructors(self, scope: StructScope) -> None:
+        """Writes the calls of the structs the module sees as GLSL's, in its text and functions."""
+        self._keeping_externs(lambda: scope.lower_lines(self.src_map))
+        for func in self.funcs.items: scope.lower_function(func)
 
     def _report(self, problems: list[str]) -> None:
         problems = list(dict.fromkeys(problems))  # stages may share a struct

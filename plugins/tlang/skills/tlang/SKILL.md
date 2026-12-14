@@ -97,6 +97,11 @@ shaders.glow.glow.rasterize(4, instances=n, to=texture, clear=True, sparks=buf, 
   `[buffer] struct Counts { uint a; uint b; };`, bound as `Counts`, whose members the shader names alone: `a`.
 - **`[extern] int SIZE;`** is a constant that Python gives, usable anywhere, as in `[compute(SIZE)]`. Prefer it to
   `#define SIZE {{ SIZE }}`.
+- **`enum Profile { AIR, RADIAL };`** at module scope gives `Profile.AIR`, always with the enum's name, and the type
+  `Profile`, an `int` (or a `uint`, as `enum Tile : uint { ... }`) in structs, buffers and functions.
+- **A struct's constructor takes names**, as Python's calls do: `CellHeader(interior, shapeCount=n, shapeStart=s)`.
+  A member may have a default, `uint _pad0 = 0u;`, which a call leaves out. It's a constructor's only: it fills no
+  buffer and no `CellHeader h;`.
 - **`SUBGROUP_SIZE`** is a constant in every shader, the card's, so it may be an array's size or a work group's, as in
   `[compute(SUBGROUP_SIZE)]`.
 - **`[varyings]`** is for `[in(Name)]` and `[out(Name)]`, of which a stage takes one each. A fragment stage's output is

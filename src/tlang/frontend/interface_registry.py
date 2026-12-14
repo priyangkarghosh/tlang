@@ -226,7 +226,14 @@ def _parse_member_statement(
         part_offset = decl_list_offset + pos
         pos += len(part) + 1  # the comma
 
-        if not (dm := _DECLARATOR_RE.match(part)) or (dm.group(3) and not allow_default):
+        dm = _DECLARATOR_RE.match(part)
+        if dm and dm.group(3) and not allow_default and struct_name:
+            raise TlangSyntaxError(
+                f"struct '{struct_name}': '{' '.join(part.split())}': a [{kind.value}] struct's "
+                f"members can't have defaults, as no constructor makes them",
+                SourceLocation(module, _line_at(src, part_offset)),
+            )
+        if not dm or (dm.group(3) and not allow_default):
             line = _line_at(src, part_offset)
             raise TlangSyntaxError(
                 f"struct '{struct_name}': malformed member declarator '{part.strip()}'",
@@ -488,6 +495,10 @@ class InterfaceTable:
                 f"(first at {existing.location}{hint(existing)}, again at {decl.location}{hint(decl)})",
                 decl.location,
             )
+        self._decls[decl.name] = decl
+
+    def replace(self, decl: InterfaceDecl) -> None:
+        """Puts `decl` in place of the declaration of its name."""
         self._decls[decl.name] = decl
 
     def merged_with(self, other: 'InterfaceTable') -> 'InterfaceTable':

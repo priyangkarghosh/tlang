@@ -27,6 +27,12 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `'mix' is used instead of GLSL's own function` | a warning. Rename yours unless that's meant |
 | `[extern] int SIZE is required but 'SIZE' was not supplied` | `ShaderManager('shaders', {'SIZE': 64})` |
 | `[include(lib)] failed to build, so 'demo' cannot either` | fix `lib` |
+| `'Profile.RADAIL': enum 'Profile' has no value 'RADAIL'. Its values are ...` | use one of them |
+| `enum 'Profile' has the name of a struct at lib:1, so rename one` | an enum shares a name with what its file sees |
+| `an #if can't see 'Profile.AIR', as an enum's values aren't macros` | use an `if`, or a `#define` of the number |
+| `'S(q=...)': struct 'S' has no member 'q'. Its members are ...` | name one of them. `S(x = y)` names a member |
+| `S(...): 'c' isn't given, and has no default` | give it, or a default in the struct: `int c = 0;` |
+| `S(...): a positional argument can't follow a named one` | put those by position first |
 | `Template syntax error while rendering 'demo'` | put a space in `{{` if it is GLSL's, as in `mat2({ {1, 0}, {0, 1} })` |
 | `tlang didn't find block 'X'` | write the block out: a macro can't declare one |
 | `compute stage references 17 SSBO blocks [...] but the driver allows only 16` | use fewer in one kernel: split it, or join buffers |

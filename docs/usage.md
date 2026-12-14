@@ -14,6 +14,8 @@ How to write, build and run shaders with tlang. Every attribute is in
 - [Varyings](#varyings)
 - [Uniforms and shared memory](#uniforms-and-shared-memory)
 - [Constants](#constants)
+- [Enums](#enums)
+- [Constructing structs](#constructing-structs)
 - [Dispatching compute](#dispatching-compute)
 - [Textures and buffers](#textures-and-buffers)
 - [Rasterizing](#rasterizing)
@@ -279,6 +281,60 @@ shaders.demo[True].cs_go.dispatch()
 `{{ TILE }}` is replaced by the constant's value anywhere in a file, attributes included. It's Jinja, so GLSL with two
 braces in a row, such as `mat2({{1.0, 0.0}, {0.0, 1.0}})`, needs a space between them.
 
+## Enums
+
+```glsl
+enum Profile { AIR, UNIFORM, RADIAL, LINEAR };
+enum Tile : uint { EMPTY, EDGELESS = 4, EDGES };     // EDGES is 5
+
+struct Shape { Profile kind; float ior; };
+[buffer] Shape shapes[];
+
+[compute(64)]
+void cs_trace() {
+    Profile kind = shapes[gl_GlobalInvocationID.x].kind;
+    if (kind == Profile.AIR) return;
+    switch (kind) { case Profile.RADIAL: break; default: break; }
+}
+```
+
+- A value is named through its enum, as `Profile.RADIAL`, so two enums may each have a `NONE`. `RADIAL` alone isn't
+  one.
+- The values count up from 0, each one more than the last. `= ` gives one a value: a number, or any constant that GLSL
+  can work out, such as an `[extern]`, a `{{ N }}`, another enum's value or an earlier one of its own, as `B = A + 1`.
+- The enum's name is a type, which is `int`, or `uint` after `: uint`. It goes wherever a type does: in a struct, a
+  buffer, a function's parameters, an array and a cast, as `Profile(i)`. A buffer lays it out as that type, so Python
+  reads it as one: its field of `shaders.layout('shapes').dtype` is an `int32`.
+- An enum is declared at module scope. A module sees the enums of those it includes, as it sees their structs, and two
+  that it sees can't have one name, nor the name of a struct, a function or a macro. That, and a value that isn't
+  there, raise `TlangAttributeError` at the line.
+- In the GLSL, each value is a constant, as `const int tlang_Profile_RADIAL = 2;`. A driver's message names that.
+- `[glsl(...)]` and `[compute(...)]` are GLSL, and may name a value. Other attributes take none, and nor does an `#if`.
+
+## Constructing structs
+
+```glsl
+struct CellHeader { int interiorShape; uint shapeStart; uint shapeCount; uint _pad0 = 0u; uint _pad1 = 0u; };
+
+CellHeader a = CellHeader(interior, start, written);                        // _pad0 and _pad1 are 0u
+CellHeader b = CellHeader(interior, shapeCount=written, shapeStart=start);  // the rest by name, in any order
+```
+
+- A struct's constructor takes its arguments as Python's calls do: those by position first, in the members' order,
+  then those by name, `member=value`, in any. A member is given once, and each that has no default is given.
+- A member's default is written in the struct, `uint _pad0 = 0u;`. One with a default may come before one without, as
+  the members' order is the layout's: then it's left out only by naming those after it.
+- Each call becomes GLSL's, with every member in order: `CellHeader(interior, start, written, 0u, 0u)`. A call that
+  names no member and leaves none out is left as it is written.
+- A default is GLSL written into each call that leaves its member out, so it's worked out there: make it a constant, a
+  number or an enum's value. It can't name another member. It's only the constructor's: it doesn't fill a buffer, and
+  `CellHeader h;` is as GLSL leaves it.
+- A default doesn't change the struct's layout. `shaders.layout(...)` is the same as without it.
+- A member that is an array is given whole, by position or by name, and its default is a constructor of an array of
+  its type. tlang makes no zero of its own.
+- A module may construct the structs of those it includes. A struct that ends in a runtime-sized array has no
+  constructor, and the members of a `[buffer]` or `[varyings]` struct, or of a struct in a function, have no defaults.
+
 ## Dispatching compute
 
 ```python
@@ -404,7 +460,7 @@ Every exception derives from `TlangError` and carries a `module:line` location:
 
 | Exception | Raised when |
 |---|---|
-| `TlangSyntaxError` | a malformed attribute or struct, unbalanced brackets, a function with no end |
+| `TlangSyntaxError` | a malformed attribute, struct or enum, unbalanced brackets, a function with no end |
 | `TlangAttributeError` | an unknown or misplaced attribute, bad arguments, varyings that don't match, a missing constant |
 | `TlangDependencyError` | missing module, circular `[include]`, duplicate module name, missing `{{ CONSTANT }}` |
 | `TlangBindingError` | a resource or uniform that is missing, unknown or of the wrong kind, or too many of them |
@@ -438,5 +494,11 @@ logging.getLogger('tlang').setLevel(logging.INFO)   # build timings, per-stage p
 ## Known limitations
 
 - `{{ }}` collides with GLSL's nested brace initializers: see [Constants](#constants).
+- An enum is its type in the GLSL, so `f(Profile)` and `f(int)` are one function, and GLSL doesn't check that a value
+  is of the right enum. A variable can't have the name of an enum that its module sees, though a struct's member can.
+  An `[extern]` can't be an enum: make it an `int`, and compare it with the values.
+- In a struct's constructor, `S(x = y)` names the member `x`, though GLSL reads it as an assignment to a variable `x`.
+  If `S` has no member `x`, it's an error.
+- An `[extern]` of a struct is given each member by Python, those with defaults too.
 - What a shader uses is found by name, not by parsing the GLSL. So a buffer stays in a stage that has something else of
   its name, and counts towards the driver's limit.

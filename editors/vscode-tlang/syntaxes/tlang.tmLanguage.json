@@ -18,6 +18,8 @@
         { "include": "#template-expression" },
         { "include": "#strings" },
         { "include": "#numbers" },
+        { "include": "#enum-declaration" },
+        { "include": "#enum-value" },
         { "include": "#storage-qualifiers" },
         { "include": "#control-keywords" },
         { "include": "#types" },
@@ -86,6 +88,40 @@
     "control-keywords": {
       "match": "\\b(if|else|for|while|do|switch|case|default|break|continue|return|discard)\\b",
       "name": "keyword.control.tlang"
+    },
+
+    "enum-declaration": {
+      "comment": "enum Name : uint { A, B = 4 }: its name, its type and its values",
+      "begin": "\\b(enum)\\s+([A-Za-z_]\\w*)\\s*(:\\s*(int|uint)\\s*)?(\\{)",
+      "beginCaptures": {
+        "1": { "name": "storage.type.enum.tlang" },
+        "2": { "name": "entity.name.type.enum.tlang" },
+        "4": { "name": "storage.type.tlang" },
+        "5": { "name": "punctuation.definition.block.begin.tlang" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.block.end.tlang" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#template-expression" },
+        { "include": "#enum-value" },
+        { "include": "#numbers" },
+        { "match": "\\b[A-Za-z_]\\w*", "name": "variable.other.enummember.tlang" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+
+    "enum-value": {
+      "comment": "Name.VALUE. A grammar can't know which names are enums, so this takes a name that starts with a capital and a value in capitals",
+      "match": "\\b([A-Z]\\w*)\\s*(\\.)\\s*([A-Z][A-Z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "entity.name.type.enum.tlang" },
+        "2": { "name": "punctuation.accessor.tlang" },
+        "3": { "name": "variable.other.enummember.tlang" }
+      }
     },
 
     "storage-qualifiers": {

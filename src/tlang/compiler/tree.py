@@ -17,6 +17,8 @@ from moderngl import Context
 from tlang.compiler.binding_registry import rank_buffers
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dependency_manager import DependencyManager
+from tlang.compiler.enums import EnumScope
+from tlang.compiler.struct_args import StructScope
 from tlang.compiler.plan import BuildOptions, Planner, ShaderPlan, VariantKey, describe_module
 from tlang.compiler.shader_processor import ShaderProcessor, first_difference
 from tlang.errors import SourceLocation, TlangAttributeError, TlangDependencyError, TlangError
@@ -42,6 +44,12 @@ class TreePlanner:
     def plan(self, sources: Mapping[str, str]) -> dict[str, ShaderPlan]:
         """The plans of the modules that didn't fail."""
         self._parse(sources)
+        self._drop_failed()
+        # before the interfaces, as a member of one may be an enum
+        self._resolve_enums()
+        self._drop_failed()
+        # after the enums, which a default may name
+        self._resolve_constructors()
         self._drop_failed()
         # before the constants are filled in, as the sizes of an interface's arrays may be some
         self._resolve_interfaces()
@@ -103,6 +111,36 @@ class TreePlanner:
                 continue
             self._modules[name] = process
             self._includes.register(process)
+
+    def _resolve_enums(self) -> None:
+        # what each module declares, once a module that sees an enum needs it
+        declared: dict[str, dict[str, tuple[str, SourceLocation]]] = {}
+        for name, process in self._modules.items():
+            try:
+                included = [self._modules[d] for d in self._includes.resolve_dependencies(name)]
+                scope = EnumScope(enum for dep in included for enum in dep.enums)
+                if scope:
+                    seen: dict[str, tuple[str, SourceLocation]] = {}
+                    for dep in included:
+                        if dep.name not in declared: declared[dep.name] = dep.declared_names()
+                        seen = declared[dep.name] | seen
+                    scope.check_names(seen)
+                process.lower_enums(scope)
+            except Exception as e:
+                self._fail(name, e, 'resolving its enums')
+                continue
+            if scope: self._includes.refresh(process)
+
+    def _resolve_constructors(self) -> None:
+        for name, process in self._modules.items():
+            try:
+                included = [self._modules[d] for d in self._includes.resolve_dependencies(name)]
+                scope = StructScope(struct for dep in included for struct in dep.structs)
+                process.lower_constructors(scope)
+            except Exception as e:
+                self._fail(name, e, 'resolving its constructors')
+                continue
+            if scope: self._includes.refresh(process)
 
     def _resolve_interfaces(self) -> None:
         for name, process in self._modules.items():

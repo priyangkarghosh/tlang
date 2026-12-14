@@ -27,9 +27,15 @@ are in `tlang/__init__.py`.
      │      ├─ AttributeManager    parse [attrs], dispatch through the registry
      │      ├─ InterfaceRegistry   parse [varyings]/[buffer] structs,
      │      │                      desugar them to GLSL, record the declarations
+     │      ├─ declare_enums       write each enum's values as constants
+     │      ├─ declare_structs     take the structs' defaults out of them
      │      └─ (module text)       everything but the functions
      │
      ├─ DependencyManager      resolve [include] graph, render {{ constants }}
+     │
+     ├─ resolve_enums          per module: the enums it sees, as GLSL in its text and functions
+     │
+     ├─ resolve_constructors   per module: its struct calls with named or default arguments, as GLSL's
      │
      ├─ resolve_interfaces     per module: merge own + dependency interfaces,
      │                         resolve [in(...)] and [out(...)], emit per-stage GLSL, validate
@@ -148,6 +154,37 @@ Resolution is a second pass (`ShaderProcessor.resolve_interfaces`), driven by
 `TreePlanner` after every module is registered — an interface may be declared in a
 dependency, so the include graph must be known first — and before constant substitution,
 so a `{{ N }}` in an emitted array suffix is rendered rather than passed to the driver.
+
+## Enums
+
+`compiler/enums.py`. `enum Profile { AIR, RADIAL = 4 };` is lowered in two passes, by text, as `[buffer]` is.
+
+`declare_enums` runs in `ShaderProcessor`, after the attributes. It reads each declaration from the masked text (so a
+comment or a string can't start one) and writes each value as `const int tlang_Profile_AIR = 0;` in the slot of the
+value, and blanks the rest, so every line keeps its number. A value given as a number is worked out in Python. Any other
+is left as GLSL for the driver, with the earlier values of its enum named as their constants.
+
+`TreePlanner._resolve_enums` runs once the include graph is known, before the interfaces, whose members may be enums.
+An `EnumScope` holds the enums that a module sees: its own and those of its includes. It checks that no two have one
+name and that none has the name of a struct, a function, a macro or a const that the module sees, then rewrites the
+module's text, its functions and its interfaces' member types: `Profile.AIR` becomes the constant and `Profile` alone
+becomes the enum's type. Only those two forms are rewritten, outside comments and strings, so `shape.Profile` is left
+alone. An include sees none of the enums of the modules that include it. The constants are module text, as any other
+const: the dead-code passes keep them, and the build cache's key, which hashes the files, changes with them.
+
+## Struct constructors
+
+`compiler/struct_args.py`, in the same two passes as the enums, after them, so a default may be an enum's value.
+
+`declare_structs` runs in `ShaderProcessor`. It reads each struct at module scope, records its members and their
+defaults, and takes the defaults out of the text, so the struct is GLSL and lays out as without them.
+
+`TreePlanner._resolve_constructors` gives each module a `StructScope` of the structs it sees: its own and those of its
+includes. In its text and functions, `S(` is a call where `S` is such a struct and what comes before it starts an
+expression. A call is written again only when an argument is `name = value` or a struct with defaults is given fewer
+or more than its members: then it becomes GLSL's positional call, with the defaults in it. Others are left byte for
+byte. The arguments are split with `split_top_level`, and each keeps its line breaks, so the lines after a call keep
+their numbers.
 
 ## Bindings
 
