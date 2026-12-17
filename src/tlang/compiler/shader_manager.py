@@ -54,13 +54,15 @@ class ShaderManager(ShaderGroup):
 
     def __init__(
         self, dir: Folders | Mapping[str, Folders],
-        constants: Mapping[str, Any] | None = None, *, ctx: Context | None = None,
+        constants: Mapping[str, Any] | None = None, *,
+        modules: Mapping[str, str] | None = None, ctx: Context | None = None,
         version: str | None = None, strict: bool = True, keep_sources: bool = False,
         debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
         cache: bool | None = None, cache_dir: str | os.PathLike | None = None,
     ) -> None:
         """Builds them, with `constants` for their `[extern]`s and `{{ }}`s.
 
+        `modules` are more of them, each one's text by its name, for shaders that Python writes.
         A shader that fails raises once the rest are built, or if not `strict` is in `failures`.
         `version` is GLSL's, such as '460 core'. `keep_sources` keeps each stage's GLSL, for
         `shaders['fx.blur'].sources`, and `debug` has `printf` print, to `stdout`. `cache` lets a
@@ -83,6 +85,11 @@ class ShaderManager(ShaderGroup):
         # a relative folder is relative to the file of the immediate caller
         caller = Path(sys._getframe(1).f_code.co_filename).resolve().parent
         sources = self._read(dir if isinstance(dir, Mapping) else {'': dir}, caller)
+        for name, text in (modules or {}).items():
+            if name in sources:
+                raise TlangDependencyError(f"Duplicate module name '{name}': a file has it too",
+                                           SourceLocation(module=name))
+            sources[name] = text
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}

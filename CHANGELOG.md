@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   module sees the enums of those it includes.
 - A folder of shaders may have a namespace, `ShaderManager({'engine': engine_folder, '': 'shaders'})`. Its modules are
   then `[include(engine.blur)]` and `shaders.engine.blur`, so they can't clash with those of another folder.
+- `ShaderManager(..., modules={'fx.made': text})` builds shaders that Python writes along with those of the folders.
 - A struct's constructor takes arguments by name, as Python's calls do: `CellHeader(interior, shapeCount=n,
   shapeStart=s)`. A member may have a default, `uint _pad0 = 0u;`, which a call may leave out. Each call becomes
   GLSL's, with every member in order, and the default doesn't change the struct's layout. In such a constructor,

@@ -91,3 +91,21 @@ def test_a_namespace_that_no_include_could_name_raises(tmp_path, space):
     engine = write(tmp_path / 'engine', {'lib/math.tlang': LIB})
     with pytest.raises(TlangDependencyError, match='namespace'):
         ShaderManager({space: engine}, ctx=NO_GL, version='430 core')
+
+
+@pytest.mark.gl
+def test_modules_given_as_text_are_built_with_the_files(gl_ctx, tmp_path):
+    from tlang import ShaderManager
+    folder = write(tmp_path / 'shaders', {'lib/math.tlang': LIB})
+    sm = ShaderManager(folder, ctx=gl_ctx, version='430 core', modules={'made.kernel': KERNEL})
+
+    buf = gl_ctx.buffer(data=bytes(4))
+    sm.made.kernel.run.dispatch(Data=buf)
+    assert struct.unpack('I', buf.read())[0] == 7
+
+
+def test_a_module_given_as_text_cannot_replace_a_file(tmp_path):
+    from tlang import ShaderManager
+    folder = write(tmp_path / 'shaders', {'lib/math.tlang': LIB})
+    with pytest.raises(TlangDependencyError, match='lib.math'):
+        ShaderManager(folder, ctx=NO_GL, version='430 core', modules={'lib.math': LIB})
