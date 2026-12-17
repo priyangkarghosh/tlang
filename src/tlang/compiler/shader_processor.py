@@ -10,7 +10,7 @@ import bisect
 import difflib
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import Any
@@ -94,6 +94,7 @@ class ShaderProcessor:
         self.include_lines: dict[str, int | None] = {}
         self.ext: set[str] = set()
         self.programs: dict[str, PipelineDef] = {}
+        self._program_attrs: list[Attribute] = []
         self.resolved_interfaces = InterfaceTable()
         self.diagnostics = Diagnostics(strict=strict)
 
@@ -215,15 +216,12 @@ class ShaderProcessor:
     def _process_global_attrs(self) -> None:
         # all are checked before any raises
         problems: list[str] = []
-        program_locs: dict[str, SourceLocation | None] = {}
-        referenced: set[str] = set()
-
         for attr in self.glob_attrs:
             if attr.name != 'program' and (attr.kwargs or not attr.args):
                 problems.append(f"{attr.location}: [{attr.name}] takes names, as in {REGISTRY.get(attr.name).example}")
             match attr.name:
                 case 'program':
-                    self._process_program_attr(attr, program_locs, referenced, problems)
+                    self._program_attrs.append(attr)
 
                 case 'include':
                     self.dps.update(attr.args)
@@ -236,13 +234,25 @@ class ShaderProcessor:
                                             f"of {', '.join(EXTENSION_GROUPS)}.{_did_you_mean(name, list(EXTENSION_GROUPS))}")
                         self.ext.update(f'{ext} : enable' for ext in EXTENSION_GROUPS.get(name, [name]))
 
-        self._warn_orphan_stage_functions(referenced)
+        self._report(problems)
+        if not self.dps: self.link_programs()  # others wait for their includes
 
+    def link_programs(self, included: Iterable['ShaderProcessor'] = ()) -> None:
+        """Finds each program's stages, here or in the included modules."""
+        problems: list[str] = []
+        program_locs: dict[str, SourceLocation | None] = {}
+        theirs: dict[str, list[FunctionDef]] = {}
+        for module in included:
+            for func in module.funcs.items:
+                if func.stage is not None: theirs.setdefault(func.name, []).append(func)
+
+        for attr in self._program_attrs: self._process_program_attr(attr, program_locs, theirs, problems)
+        self._program_attrs = []
         self._report(problems)
 
     def _process_program_attr(
         self, attr: Attribute, program_locs: dict[str, SourceLocation | None],
-        referenced: set[str], problems: list[str],
+        theirs: dict[str, list[FunctionDef]], problems: list[str],
     ) -> None:
         """Checks a `[program(...)]`, recording it or adding what is wrong to `problems`."""
         loc = attr.location
@@ -278,14 +288,15 @@ class ShaderProcessor:
                             f"{_did_you_mean(value, choices)}")
                 continue
 
-            overloads = self.funcs.keyed_items.get(value, [])
+            # one of its own hides an include's
+            overloads = self.funcs.keyed_items.get(value) or theirs.get(value, [])
             stage = overloads[0].stage if overloads else None
             if not overloads:
                 problem(f": {token}='{value}' -- no such function."
-                        f"{_did_you_mean(value, sorted(self.funcs.keyed_items))}")
+                        f"{_did_you_mean(value, sorted([*self.funcs.keyed_items, *theirs]))}")
             elif len(overloads) > 1:
-                problem(f": {token}='{value}' is ambiguous ({len(overloads)} overloads of "
-                        f"'{value}' exist)")
+                where = ' and '.join(str(SourceLocation(f.module, f.line_start)) for f in overloads)
+                problem(f": {token}='{value}' is ambiguous, as there is one at {where}")
             elif stage is None: problem(f": {token}='{value}' has no stage, such as [vertex]")
             elif stage != token:
                 problem(f": {token}='{value}' is in the {token} slot, but '{value}' is "
@@ -299,13 +310,12 @@ class ShaderProcessor:
             problem(' has a tess_control stage but no tess_eval stage, which it needs')
 
         if len(problems) > wrong: return
-        referenced.update(fn.name for fn in stages.values())
         self.programs[name] = PipelineDef(name, stages, loc, DrawState(**state))
 
-    def _warn_orphan_stage_functions(self, referenced: set[str]) -> None:
-        """Warns of a raster stage that no program uses."""
+    def warn_unused_stages(self, used: set[FunctionDef]) -> None:
+        """Warns of each raster stage that no program uses."""
         for func in self.funcs.items:
-            if func.stage is None or func.stage not in _RASTER_STAGES or func.name in referenced: continue
+            if func.stage not in _RASTER_STAGES or func in used: continue
             logger.warning(
                 "%s: function '%s' has stage '%s' but is not referenced by any [program(...)] -- likely a typo or a stale entry point",
                 SourceLocation(self.name, func.line_start), func.name, func.stage.value,

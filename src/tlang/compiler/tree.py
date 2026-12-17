@@ -45,6 +45,8 @@ class TreePlanner:
         """The plans of the modules that didn't fail."""
         self._parse(sources)
         self._drop_failed()
+        self._link_programs()
+        self._drop_failed()
         # before the interfaces, as a member of one may be an enum
         self._resolve_enums()
         self._drop_failed()
@@ -111,6 +113,18 @@ class TreePlanner:
                 continue
             self._modules[name] = process
             self._includes.register(process)
+
+    def _link_programs(self) -> None:
+        # a stage may be an include's
+        for name, process in self._modules.items():
+            *included, _ = self._includes.resolve_dependencies(name)
+            if not included: continue
+            try: process.link_programs(self._modules[d] for d in included)
+            except Exception as e: self._fail(name, e, 'linking its programs')
+
+        used = {f for process in self._modules.values() for program in process.programs.values()
+                for f in program.stages.values()}
+        for process in self._modules.values(): process.warn_unused_stages(used)
 
     def _resolve_enums(self) -> None:
         # what each module declares, once a module that sees an enum needs it

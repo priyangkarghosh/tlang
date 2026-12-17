@@ -120,7 +120,9 @@ class Planner:
         # every stage's source first, without what it doesn't use
         sources: dict[str, str] = {}
         stages = [f for f in self._process.funcs.items if f.stage is not None]
-        for func in stages:
+        theirs = {f: None for program in self._process.programs.values() for f in program.stages.values()
+                  if f.module != self._process.name}
+        for func in (*stages, *theirs):
             try: sources[func.name] = self._source(func)
             except TlangError as e: failed(f"'{func.name}' failed to build", e)
 

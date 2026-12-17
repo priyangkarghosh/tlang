@@ -242,7 +242,8 @@ SPECS: list[AttrSpec] = [
     AttrSpec(
         name='program', params=(Param('name', str, positional=0),), variadic=True,
         summary="Declares a program of the functions given: vertex, fragment, geometry, "
-                "tess_control, tess_eval. shape, blend and depth are how it draws.",
+                "tess_control, tess_eval. They may be an included module's. shape, blend and depth "
+                "are how it draws.",
         example="[program('glow', vertex='vs_main', fragment='fs_main', blend='add')]",
     ),
     AttrSpec(

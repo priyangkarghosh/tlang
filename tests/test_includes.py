@@ -6,6 +6,7 @@
 import struct
 
 import pytest
+import tlang
 
 pytestmark = pytest.mark.gl
 
@@ -36,6 +37,57 @@ def test_an_included_function_runs(gl_ctx, build_manager, make_shader_dir):
     assert 'unused' not in manager['main'].sources['cs']
     assert 'Unread' not in kernel.bindings
     out.release()
+
+
+STAGES = """\
+[varyings]
+struct Corner { vec2 uv; };
+
+uniform float size = 1.0;
+vec2 corner(int i) { return vec2(i & 1, i >> 1); }
+
+[vertex] [out(Corner)]
+void quad() { uv = corner(gl_VertexID); gl_Position = vec4((uv * 2.0 - 1.0) * size, 0.0, 1.0); }
+"""
+
+RED = """\
+[include(stages)]
+[program('red', vertex='quad', fragment='red', shape='triangle_strip')]
+
+[fragment] [in(Corner)] [glsl(out vec4 colour;)]
+void red() { colour = vec4(uv.x >= 0.0 ? 1.0 : 0.0, 0.0, 0.0, 1.0); }
+"""
+
+OWN = """
+[vertex] [out(Corner)]
+void quad() { uv = vec2(0.0); gl_Position = vec4(corner(gl_VertexID) - 1.0, 0.0, 1.0); }
+"""
+
+
+def test_a_program_uses_an_includes_stage(gl_ctx, build_manager, make_shader_dir, caplog):
+    blue = RED.replace('red', 'blue').replace('1.0 : 0.0, 0.0, 0.0', '0.0 : 0.0, 0.0, 1.0')
+    shaders = build_manager(make_shader_dir({'stages.tlang': STAGES, 'red.tlang': RED, 'blue.tlang': blue}))
+    for name, colour in ('red', [255, 0, 0, 255]), ('blue', [0, 0, 255, 255]):
+        target = tlang.Texture((4, 4), 'rgba8')
+        shaders[name].pipelines[name].rasterize(4, to=target, size=1.0)
+        assert target.read() == bytes(colour) * 16
+        target.release()
+    assert not [r for r in caplog.records if "'quad' has stage" in r.getMessage()]
+
+
+def test_a_programs_own_stage_hides_an_includes(gl_ctx, build_manager, make_shader_dir):
+    shaders = build_manager(make_shader_dir({'stages.tlang': STAGES, 'red.tlang': RED + OWN}))
+    target = tlang.Texture((4, 4), 'rgba8')
+    shaders.red.red.rasterize(4, to=target, clear=True)
+    assert target.read()[::4].count(255) == 4  # its lower left quarter
+    target.release()
+
+
+def test_a_stage_in_two_includes_is_ambiguous(gl_ctx, make_shader_dir):
+    other = STAGES.replace('Corner', 'Other').replace('size', 'scale').replace('corner', 'cornerOf')
+    files = {'stages.tlang': STAGES, 'other.tlang': other, 'red.tlang': '[include(other)]\n' + RED}
+    with pytest.raises(tlang.TlangError, match=r"vertex='quad' is ambiguous.*at \w+:\d+ and \w+:\d+"):
+        tlang.ShaderManager(make_shader_dir(files), cache=False)
 
 
 def test_an_include_may_replace_one_of_glsls_functions(gl_ctx, build_manager, make_shader_dir, caplog):

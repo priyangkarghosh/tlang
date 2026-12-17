@@ -23,6 +23,7 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `[in(X)]: no interface named 'X' is declared or included` | check the name, or `[include]` the file that declares it |
 | `interface 'X' member '...' has no measurable location span` | `[varyings(locations=false)]` |
 | `function 'fs' has stage 'fragment' but is not referenced by any [program(...)]` | a warning. Name it in one, or delete it |
+| `vertex='quad' is ambiguous, as there is one at a:2 and b:2` | two includes have a stage of that name. Rename one |
 | `'f(float)' is defined twice: at a:2 and at b:2` | rename one: an entry point calls both |
 | `'mix' is used instead of GLSL's own function` | a warning. Rename yours unless that's meant |
 | `[extern] int SIZE is required but 'SIZE' was not supplied` | `ShaderManager('shaders', {'SIZE': 64})` |

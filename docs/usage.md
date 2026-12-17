@@ -109,7 +109,8 @@ naming them in a `[program(...)]`:
 ```
 
 The stages are named as their attributes are: `vertex`, `fragment`, `geometry`, `tess_control` and `tess_eval`. A stage
-that no `[program(...)]` names gives a warning.
+may be in an included file, so that several programs share it. The file's own comes first. A stage that no
+`[program(...)]` names gives a warning.
 
 ```python
 kernel = shaders.demo.cs_go        # the kernel cs_go in shaders/demo.tlang
