@@ -8,6 +8,7 @@ from tlang import ShaderManager
 shaders = ShaderManager('shaders')                            # every .tlang file under it
 shaders = ShaderManager('shaders', {'BLOCK_SIZE': 256})       # with the values of [extern]s
 shaders = ShaderManager([engine_shaders, 'shaders'])          # several folders, as one tree
+shaders = ShaderManager({'engine': engine_shaders, '': 'shaders'})   # the first's modules are engine.blur, ...
 ```
 
 It builds everything at once, for the current moderngl context. A relative folder is relative to the

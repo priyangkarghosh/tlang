@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `enum Profile { AIR, RADIAL = 4 };` and `enum Tile : uint { ... };`. A value is named `Profile.AIR`, so two enums
   may share a value's name, and `Profile` is a type: an `int`, or a `uint`, in a struct, a buffer or a function. A
   module sees the enums of those it includes.
+- A folder of shaders may have a namespace, `ShaderManager({'engine': engine_folder, '': 'shaders'})`. Its modules are
+  then `[include(engine.blur)]` and `shaders.engine.blur`, so they can't clash with those of another folder.
 - A struct's constructor takes arguments by name, as Python's calls do: `CellHeader(interior, shapeCount=n,
   shapeStart=s)`. A member may have a default, `uint _pad0 = 0u;`, which a call may leave out. Each call becomes
   GLSL's, with every member in order, and the default doesn't change the struct's layout. In such a constructor,

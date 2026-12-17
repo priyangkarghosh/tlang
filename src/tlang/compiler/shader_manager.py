@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 FILE_EXT = '.tlang'
 
+Folders = str | os.PathLike | Sequence[str | os.PathLike]
+
 
 class ShaderManager(ShaderGroup):
     """Builds every shader in a folder, and has their kernels and pipelines as attributes.
@@ -43,11 +45,15 @@ class ShaderManager(ShaderGroup):
         shaders = ShaderManager('shaders', {'TILE': 16})
         shaders.fx.blur.dispatch_for(w, h, _input=texture)  # `blur`, somewhere under shaders/fx
 
-    Several folders may be given. A relative one is relative to the file that calls this.
+    Several folders may be given. A relative one is relative to the file that calls this. In a dict
+    each has a namespace, which its modules' names start with, or '' for none:
+
+        shaders = ShaderManager({'engine': engine_folder, '': 'shaders'})
+        shaders.engine.blur  # and [include(engine.blur)]
     """
 
     def __init__(
-        self, dir: str | os.PathLike | Sequence[str | os.PathLike],
+        self, dir: Folders | Mapping[str, Folders],
         constants: Mapping[str, Any] | None = None, *, ctx: Context | None = None,
         version: str | None = None, strict: bool = True, keep_sources: bool = False,
         debug: bool = False, debug_log_capacity: int = DEFAULT_LOG_CAPACITY,
@@ -76,7 +82,7 @@ class ShaderManager(ShaderGroup):
 
         # a relative folder is relative to the file of the immediate caller
         caller = Path(sys._getframe(1).f_code.co_filename).resolve().parent
-        sources = self._read([dir] if isinstance(dir, (str, os.PathLike)) else list(dir), caller)
+        sources = self._read(dir if isinstance(dir, Mapping) else {'': dir}, caller)
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}
@@ -149,11 +155,19 @@ class ShaderManager(ShaderGroup):
         self._buffer_source: Mapping[str, Buffer] | None = None
 
     @staticmethod
-    def _read(roots: Sequence[str | os.PathLike], caller: Path) -> dict[str, str]:
-        """The text of every module."""
+    def _read(folders: Mapping[str, Folders], caller: Path) -> dict[str, str]:
+        """The text of every module, by its name."""
+        roots: list[tuple[str, str | os.PathLike]] = []
+        for space, given in folders.items():
+            if space and not all(part.isidentifier() for part in space.split('.')):
+                raise TlangDependencyError(
+                    f"'{space}' can't be a namespace: it's names joined by dots, as in 'engine.fx'")
+            for root in [given] if isinstance(given, (str, os.PathLike)) else given:
+                roots.append((space, root))
+
         sources: dict[str, str] = {}
         found: dict[str, Path] = {}
-        for root in roots:
+        for space, root in roots:
             path = Path(root)
             if not path.is_absolute(): path = (caller / path).resolve()
             if not path.is_dir():
@@ -164,7 +178,8 @@ class ShaderManager(ShaderGroup):
                 raise TlangDependencyError(f"No '{FILE_EXT}' files found under '{path}'", SourceLocation(module=str(root)))
 
             for fp in filepaths:
-                name = '.'.join(fp.relative_to(path).with_suffix('').parts)
+                parts = fp.relative_to(path).with_suffix('').parts
+                name = '.'.join((space, *parts) if space else parts)
                 if name in found:
                     raise TlangDependencyError(
                         f"Duplicate module name '{name}' (from '{found[name]}' and '{fp}')", SourceLocation(module=name)

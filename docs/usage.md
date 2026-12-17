@@ -41,7 +41,9 @@ A relative folder is relative to the file that makes the `ShaderManager`. One th
 `.tlang` files, raises `TlangDependencyError`.
 
 There may be several, as in `ShaderManager([engine_shaders, 'shaders'])`. Their modules form one tree, so
-`[include(...)]` reaches across them.
+`[include(...)]` reaches across them. To keep their names apart, give a folder a namespace, as in
+`ShaderManager({'engine': engine_shaders, '': 'shaders'})`. Its `fx/blur.tlang` is then `engine.fx.blur` everywhere, in
+its own files too, and the folder under `''` has none.
 
 A file is a module, named by its path in its folder:
 
