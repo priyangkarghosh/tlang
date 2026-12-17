@@ -45,9 +45,6 @@ There may be several, as in `ShaderManager([engine_shaders, 'shaders'])`. Their 
 `ShaderManager({'engine': engine_shaders, '': 'shaders'})`. Its `fx/blur.tlang` is then `engine.fx.blur` everywhere, in
 its own files too, and the folder under `''` has none.
 
-Shaders that Python writes go in `modules`, as in `ShaderManager('shaders', modules={'fx.made': text})`. They and the files
-can include each other.
-
 A file is a module, named by its path in its folder:
 
 | File | Module name |

@@ -16,7 +16,6 @@ file that makes the call. The rest are keywords:
 
 | Option | Default | |
 |---|---|---|
-| `modules` | none | more shaders, each one's text by its name, for those that Python writes |
 | `ctx` | the current context | |
 | `version` | the newest the context has | GLSL's, such as `'460 core'` |
 | `strict` | `True` | a shader that fails raises, once all have been tried. With `False`, see `shaders.failures` |
