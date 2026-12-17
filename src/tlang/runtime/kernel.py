@@ -12,8 +12,7 @@ from typing import Any
 import numpy as np
 from moderngl import (
     ATOMIC_COUNTER_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
-    SHADER_STORAGE_BARRIER_BIT, TEXTURE_FETCH_BARRIER_BIT, TEXTURE_UPDATE_BARRIER_BIT, Buffer,
-    Context,
+    SHADER_STORAGE_BARRIER_BIT, TEXTURE_FETCH_BARRIER_BIT, TEXTURE_UPDATE_BARRIER_BIT, Context,
 )
 from OpenGL.GL import (
     GL_COMPUTE_WORK_GROUP_SIZE, GL_DISPATCH_INDIRECT_BUFFER, glBindBuffer,
@@ -110,7 +109,7 @@ class Kernel(Artifact):
         self.dispatch(*groups, barrier=barrier, allow_unbound=allow_unbound, **bindings)
 
     def dispatch_indirect(
-        self, buffer: Buffer, offset: int = 0, /, *, barrier: bool | int = True,
+        self, buffer: Any, offset: int = 0, /, *, barrier: bool | int = True,
         allow_unbound: frozenset[str] | set[str] = NOTHING, **bindings: Any,
     ) -> None:
         """Like `dispatch()`, with the work-group counts at `offset` bytes in `buffer`."""

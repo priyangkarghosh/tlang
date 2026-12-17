@@ -162,7 +162,7 @@ class Graph:
         """Adds a `kernel.dispatch_for()`."""
         self._add(kernel, bindings, threads=(x, y, z))
 
-    def dispatch_indirect(self, kernel: Kernel, buffer: mgl.Buffer, offset: int = 0, /,
+    def dispatch_indirect(self, kernel: Kernel, buffer: Any, offset: int = 0, /,
                           **bindings: Any) -> None:
         """Adds a `kernel.dispatch_indirect()`."""
         self._add(kernel, bindings, indirect=(buffer, offset))
