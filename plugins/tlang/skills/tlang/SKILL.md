@@ -103,6 +103,9 @@ Held = shaders.enum('Held')                    # an IntEnum: Held.MEDIUM == 1
 shaders.constant('SCALE')                      # 0.5, or the value ShaderManager was given
 cells = np.zeros(n, shaders.struct('Cell'))    # a numpy dtype, laid out as an item of a buffer
 cells['held'] = Held.MEDIUM
+
+cell = shaders.packer('Cell')                  # writes one item from its members, by name
+cell.pack_into(data, i * cell.size, interior=-1, start=0, held=Held.SPANS)
 ```
 
 Python reads only what the shader marks `[extern]`, so declare it once, there, and not again in Python. Kernels and
@@ -154,6 +157,9 @@ pipelines need no mark. The rules are in `references/resources.md`.
   another (indirect dispatches need `COMMAND_BARRIER_BIT`), or `False` for none.
 - **Size buffers with `shaders.layout('name')`**: `.size(n)` in bytes, `.offset('member')` and a numpy `.dtype`.
   An `[extern] struct`'s is `shaders.struct('Name')`. Don't count bytes by hand.
+- **Write items one at a time with `shaders.packer('Name').pack_into(data, offset, member=...)`**, not a
+  `struct.Struct` of your own: it takes the members by name, a vector's or array's as a sequence of scalars, and is
+  as fast. Don't keep the members' order in Python.
 - **Make textures with `tlang.Texture(size, 'rgba16f')`** and buffers with `tlang.Buffer(size)`.
 - **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's `pipeline.render(vao)`, not
   `vao.render()`, which draws with whatever is bound.

@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name differently.
 - An `[extern]` of a struct may be given as an object with an attribute of each member, such as a dataclass, as well
   as a mapping.
+- `shaders.packer('Cell')` writes an item of an `[extern] struct` into a buffer, as `shaders.struct('Cell')` lays it
+  out: `pack_into(data, offset, interior=-1, start=0, ...)`. It takes each member by name, so Python keeps no copy of
+  their order, and is as fast as a `struct.Struct`.
 
 ### Changed
 - The value of an `[extern]` of a struct, in `shader.externs`, is a dict of its members, whatever it was given as.

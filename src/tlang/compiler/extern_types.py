@@ -1,10 +1,11 @@
 # -------------------------------------------------------------
 # @file          extern_types.py
-# @description   `[extern] enum` and `[extern] struct`: what Python reads of them, as an `IntEnum`
-#                and a numpy dtype.
+# @description   `[extern] enum` and `[extern] struct`: what Python reads of them, as an `IntEnum`,
+#                and a numpy dtype and a packer.
 # @license       MIT
 # -------------------------------------------------------------
 
+import keyword
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import IntEnum
@@ -17,7 +18,8 @@ from tlang.compiler.enums import EnumDecl
 from tlang.compiler.extern_structs import module_structs
 from tlang.compiler.glsl_scan import mask
 from tlang.compiler.rewrite import depth
-from tlang.compiler.std430 import StructMember, has_dtype, struct_dtype
+from tlang.compiler.std430 import StructMember, has_dtype, struct_dtype, struct_scalars
+from tlang.compiler.struct_packer import StructPacker
 from tlang.errors import SourceLocation, TlangAttributeError, TlangError
 from tlang.frontend.function_manager import TopLevelDecl
 from tlang.frontend.interface_registry import ExternConst, InterfaceKind, parse_struct_at
@@ -158,3 +160,15 @@ def int_enum(decl: ExternEnum) -> type[IntEnum]:
 def extern_dtype(decl: ExternStruct) -> np.dtype:
     """The struct's numpy dtype, as std430 lays out an item of an array in a buffer."""
     return struct_dtype(decl.name, {decl.name: decl.members, **dict(decl.nested)})
+
+
+@cache
+def extern_packer(decl: ExternStruct) -> StructPacker:
+    """The struct's packer, which writes an item as `extern_dtype` lays it out."""
+    for member in decl.members:
+        if not keyword.iskeyword(member.name): continue
+        raise TlangAttributeError(f"[extern] struct '{decl.name}': a packer takes '{member.name}' "
+                                  f"by name, which Python can't, as it's a keyword. Rename it",
+                                  SourceLocation(decl.module, decl.line))
+    values = struct_scalars(decl.name, {decl.name: decl.members, **dict(decl.nested)})
+    return StructPacker(decl.name, values, extern_dtype(decl).itemsize)

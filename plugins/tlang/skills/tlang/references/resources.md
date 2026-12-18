@@ -231,6 +231,18 @@ buffer = tlang.Buffer(cells)
 - Its members are scalars, vectors, matrices, enums (an `int`, or a `uint`) and structs, which need no `[extern]` of
   their own. A `bool` is read as a `uint`. No samplers or images.
 
+To write one item at a time, as a renderer does thousands of times a frame, use its packer. It's as fast as a
+`struct.Struct`, and takes every member by name, so Python keeps no copy of their order:
+
+```python
+cell = shaders.packer('Cell')
+cell.pack_into(data, i * cell.size, interior=-1, start=0, held=Held.SPANS, weights=(1, 0, 0, 0))
+```
+
+- A vector, matrix or array of them is a sequence of its scalars, a matrix's column by column. A struct is a mapping
+  of its members, and an array of structs a sequence of them.
+- A member that is missing or unknown raises `TypeError`, and one that doesn't fit raises `TlangError` naming it.
+
 **Where they're read from.** `shaders.enum('Held')` looks in every module, and `shaders.toaster.grid.enum('Held')` only
 under `toaster.grid`. A module of declarations alone, with no kernels, counts too. Two modules that declare one name
 differently make it raise: read it from one of them.

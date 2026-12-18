@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import numpy as np
 
-from tlang.compiler.extern_types import definition, extern_dtype, int_enum
+from tlang.compiler.extern_types import definition, extern_dtype, extern_packer, int_enum
 from tlang.compiler.rewrite import listed
 from tlang.errors import SourceLocation, TlangAttributeError
 
 if TYPE_CHECKING:
     from tlang.compiler.shader import Shader
+    from tlang.compiler.struct_packer import StructPacker
     from tlang.runtime.buffer_layout import BufferLayout
     from tlang.runtime.kernel import Kernel
     from tlang.runtime.pipeline import Pipeline
@@ -130,6 +131,18 @@ class ShaderGroup:
         It's the dtype that `layout()` gives a `[buffer] Name items[];`.
         """
         return extern_dtype(self._extern('struct', name, lambda shader: shader._extern_structs))
+
+    def packer(self, name: str) -> StructPacker:
+        """An `[extern] struct`'s packer, which writes an item to a buffer from its members by name.
+
+        It lays the item out as `struct()` does, and is as fast as a `struct.Struct`.
+
+        Example:
+            cell = shaders.packer('CellHeader')
+            cell.pack_into(data, i * cell.size, interiorShape=-1, shapeStart=0, held=Held.SPANS,
+                           _pad0=0)
+        """
+        return extern_packer(self._extern('struct', name, lambda shader: shader._extern_structs))
 
     def _extern(self, kind: str, name: str, declared: Callable[[Shader], Mapping[str, Any]]) -> Any:
         """The declaration of `name` that these modules share."""

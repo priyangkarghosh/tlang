@@ -196,6 +196,12 @@ is read once the text is rendered, from the module's text after its includes', s
 and an array may be sized by a `{{ N }}`. `std430.py` lays it out as an item of a buffer, written as `layout()` reads
 one from the driver, so the two dtypes are equal.
 
+`struct_packer.py` writes an item from the same layout: `struct_scalars` gives where each scalar starts, in order, and
+they become a `struct.Struct` format, with `x` for the padding. Its `pack_into` is Python made once per struct, with a
+keyword-only parameter per member. It unpacks each sequence into locals, which checks its length, and calls the
+`Struct` with plain arguments. That makes it faster than a `Struct` called with `*` arguments. Only when the call
+raises does `_explain` look for the member at fault.
+
 The records are part of the `ShaderPlan`, which the cache keeps, so a hit reads them too. Each `Shader` has its own
 module's, and `ShaderGroup` looks in each of its modules for a name.
 

@@ -104,6 +104,7 @@ tlang gets the layout from the driver, so don't count bytes, or write a dtype, b
 Held = shaders.enum('Held')                    # an [extern] enum, as an IntEnum
 shaders.constant('SCALE')                      # an [extern] constant: the value given, else its default
 cells = np.zeros(n, shaders.struct('Cell'))    # an [extern] struct, laid out as an item of a buffer
+shaders.packer('Cell').pack_into(data, offset, interior=-1, start=0, held=Held.SPANS)   # one item, by name
 shaders.toaster.grid.enum('Held')              # only from the modules under toaster.grid
 ```
 

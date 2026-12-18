@@ -357,6 +357,9 @@ struct CellHeader { int interiorShape; uint shapeStart; Held held; uint _pad0 = 
 Held = shaders.enum('Held')                           # an IntEnum: Held.MEDIUM == 1
 pad = shaders.constant('CELL_PAD')                    # the value ShaderManager was given, else the default
 cells = np.zeros(n, shaders.struct('CellHeader'))     # a numpy dtype
+
+cell = shaders.packer('CellHeader')                   # writes one item, by its members' names
+cell.pack_into(data, i * cell.size, interiorShape=-1, shapeStart=0, held=Held.SPANS, _pad0=0)
 ```
 
 - `enum(name)` is an `IntEnum`. Python reads each value's number, so a value is a number or an earlier one of its own,
@@ -366,6 +369,13 @@ cells = np.zeros(n, shaders.struct('CellHeader'))     # a numpy dtype
 - `struct(name)` is the dtype of the struct as an item of a buffer (std430): the dtype that `shaders.layout(...)` gives
   a `[buffer] CellHeader cells[];`. Its arrays are sized by numbers, `{{ N }}`s or consts that are numbers. Its
   members may be other structs, which needn't be `[extern]`.
+- `packer(name)` writes an item of the struct as `struct(name)` lays it out, into a `bytearray` or anything else
+  `struct.pack_into` takes, at a byte offset. Each member is given by name, so a struct whose members move needs no
+  change in Python. A vector, matrix or array of them is a sequence of its scalars, a matrix's column by column. A
+  struct is a mapping of its members, and an array of structs a sequence of them. It's as fast as a `struct.Struct`,
+  for a loop that writes thousands of items.
+- A missing or unknown member raises `TypeError`, as any call does. A value that doesn't fit raises `TlangError`
+  naming it, as in `CellHeader.pack_into: 'held' (int): required argument is not an integer`.
 - Only what is `[extern]` is read. Asking for another enum, struct or const raises `TlangAttributeError` at its line.
 - `shaders` reads every module, those with no kernels too, and a group reads the modules under it. A module has what it
   declares, not what it includes. If two modules declare a name differently, it raises `KeyError` naming them, and

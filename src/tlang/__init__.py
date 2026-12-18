@@ -32,6 +32,7 @@ def build_info() -> dict:
 from .compiler.shader_manager import ShaderManager
 from .compiler.shader import Shader
 from .compiler.shader_group import ShaderGroup
+from .compiler.struct_packer import StructPacker
 from .runtime.artifact import Bound
 from .runtime.kernel import Kernel, invalidate_bindings
 from .runtime.double import Double
@@ -70,6 +71,7 @@ __all__ = [
     "ShaderManager",
     "Shader",
     "ShaderGroup",
+    "StructPacker",
     "Kernel",
     "Bound",
     "invalidate_bindings",

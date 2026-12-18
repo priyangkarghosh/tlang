@@ -54,8 +54,9 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 
 ## Reading from Python
 
-What `shaders.enum()`, `constant()` and `struct()` raise. The first two are `TlangAttributeError`s at the line of the
-declaration, and the rest `KeyError`s.
+What `shaders.enum()`, `constant()`, `struct()` and a packer raise. The first two are `TlangAttributeError`s at the
+line of the declaration, and the next four `KeyError`s. A packer's are a `TypeError`, as any call's, and
+`TlangError`s.
 
 | Message | Do |
 |---|---|
@@ -65,6 +66,9 @@ declaration, and the rest `KeyError`s.
 | `no [extern] enum 'Hld' under 'toaster'. Did you mean 'Held'?` | check the name, and the group it's asked of |
 | `no [extern] struct 'Cell', as module 'grid' failed to build` | `strict=False` with an error in `grid`: fix it |
 | `'mode' is precompiled for each of [1, 2]: pick one, as in shaders.grid[1].constant('mode')` | that |
+| `Cell.pack_into() missing 1 required keyword-only argument: 'held'` | give every member, by its name in the shader |
+| `Cell.pack_into: 'weights' (float[4]) takes 4 scalars, not 3` | give a vector, matrix or array as its scalars |
+| `Cell.pack_into: 'many' has no item 1` | give an array of structs as a sequence of mappings, one per item |
 
 ## Texels
 
