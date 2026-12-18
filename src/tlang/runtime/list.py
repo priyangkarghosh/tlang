@@ -4,60 +4,19 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-from typing import Any
-
-import moderngl as mgl
 from OpenGL import GL
 
 from tlang.errors import TlangError
-from tlang.runtime import gl_raw
-from tlang.runtime.buffer import Buffer
+from tlang.runtime.buffer import MOST_BYTES, Buffer
 from tlang.runtime.buffer_layout import BufferLayout
+from tlang.runtime.graph_ops import gl_function
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 
 COUNT_BYTES = 4  # the uint count a [list] starts with
 MOST_PENDING = 4  # copies of the count that the GPU may not have made yet
-
-
-class List(Buffer):
-    """The buffer of a `[list]`, with room for `room` items at first.
-
-    A `Graph` that holds it grows it when it launches, to hold the newest count that the GPU has
-    finished writing. What it held is then lost, so shaders write it each frame.
-
-    Example:
-        lights = List(shaders.layout('lights'), 256)
-        graph.bind(lights=lights)
-    """
-
-    def __init__(self, layout: BufferLayout, room: int) -> None:
-        if not _is_list(layout):
-            raise TlangError(f"'{layout.name}' is not a [list], so a List can't hold it")
-        super().__init__(layout.size(room))
-        self._layout = layout
-        self._counts = _LateCounts()
-
-    @property
-    def capacity(self) -> int:
-        """How many items it has room for."""
-        start = self._layout.size(0)
-        return (self.size - start) // (self._layout.size(1) - start)
-
-    def grow(self) -> bool:
-        """Grows it to the newest count the GPU has finished writing, and whether it had to.
-
-        Doesn't wait for the GPU. A `Graph` calls it at each launch, so call it yourself only
-        where a kernel dispatches with the list outside a graph.
-        """
-        count = self._counts.take(self._written())
-        return count is not None and self.fit(self._layout.size(count))
-
-    def release(self) -> None:
-        self._counts.release()
-        super().release()
-
-    def __repr__(self) -> str:
-        return super().__repr__().replace('<Buffer', f"<List '{self._layout.name}'", 1)
+UPDATE_BARRIER = int(GL.GL_BUFFER_UPDATE_BARRIER_BIT)
+_COMMANDS_COMPLETE = int(GL.GL_SYNC_GPU_COMMANDS_COMPLETE)
+_EXPIRED, _FAILED = int(GL.GL_TIMEOUT_EXPIRED), int(GL.GL_WAIT_FAILED)
 
 
 def _is_list(layout: BufferLayout) -> bool:
@@ -66,32 +25,101 @@ def _is_list(layout: BufferLayout) -> bool:
     except (KeyError, TypeError): return False
 
 
-class _LateCounts:
-    """Copies of a list's count, each read once the GPU has made it."""
+class _Counts:
+    """Copies of a list's count, each read once the GPU has made it. Calls GL directly, as a
+    graph's launch does."""
 
-    def __init__(self) -> None:
-        self._pending: list[Any] = []  # the oldest first
-        self._free: list[Any] = []
+    def __init__(self, ctx) -> None:
+        self._copies = create_pinned_buffer(ctx, COUNT_BYTES * MOST_PENDING, write=False)
+        self._pending: list[tuple[int, int]] = []  # slots and their fences, the oldest first
+        self._free = list(range(MOST_PENDING))
 
-    def take(self, buffer: mgl.Buffer) -> int | None:
-        """Copies the count, and returns the newest copy the GPU has made since the last call."""
-        count = None
-        while self._pending and self._pending[0]._done():
-            copy = self._pending.pop(0)
-            count = int.from_bytes(copy.read(COUNT_BYTES, sync=False), 'little')
-            self._free.append(copy)
+    def copy(self, buffer: int) -> None:
+        """Copies the count in `buffer`, unless the GPU is too far behind to have made the others."""
+        if not self._free: return
+        slot = self._free.pop()
+        at = slot * COUNT_BYTES
+        gl_function('glCopyNamedBufferSubData')(buffer, self._copies.glo, 0, at, COUNT_BYTES)
+        self._pending.append((slot, gl_function('glFenceSync')(_COMMANDS_COMPLETE, 0)))
 
-        # a GPU this far behind is not given more to copy
-        if len(self._pending) < MOST_PENDING:
-            copy = self._free.pop() if self._free else create_pinned_buffer(buffer.ctx, COUNT_BYTES)
-            gl_raw.call(GL.glCopyNamedBufferSubData, buffer.glo, copy.glo, 0, 0, COUNT_BYTES)
-            copy.fence()
-            self._pending.append(copy)
-        return count
+    def largest(self) -> int | None:
+        """The largest of the copies that the GPU has made since the last call, or None."""
+        largest = None
+        while self._pending:
+            slot, fence = self._pending[0]
+            status = gl_function('glClientWaitSync')(fence, 0, 0)
+            if status == _FAILED: raise TlangError("glClientWaitSync failed on a [list]'s count")
+            if status == _EXPIRED: break
+
+            self._pending.pop(0)
+            gl_function('glDeleteSync')(fence)
+            self._free.append(slot)
+            at = slot * COUNT_BYTES
+            count = int.from_bytes(self._copies.read(COUNT_BYTES, at, sync=False), 'little')
+            largest = count if largest is None else max(largest, count)
+        return largest
 
     def release(self) -> None:
-        for copy in self._pending + self._free: copy.release()
+        for _, fence in self._pending: gl_function('glDeleteSync')(fence)
         self._pending, self._free = [], []
+        self._copies.release()
+
+
+class List(Buffer):
+    """The buffer of a `[list]`, with room for `capacity` items at first.
+
+    A `Graph` that launches with it grows it, to hold the largest count that the GPU has finished
+    writing since, and keeps what it held.
+
+    Example:
+        lights = List(shaders.layout('lights'), capacity=256)
+        graph.bind(lights=lights)
+    """
+
+    def __init__(self, layout: BufferLayout, *, capacity: int) -> None:
+        if not _is_list(layout):
+            raise TlangError(f"'{layout.name}' is not a [list], so a List can't hold it")
+        super().__init__(layout.size(capacity))
+        self._layout = layout
+        self._counts = _Counts(self._gl.ctx)
+
+    @property
+    def capacity(self) -> int:
+        """How many items it has room for."""
+        start = self._layout.size(0)
+        return (self.size - start) // (self._layout.size(1) - start)
+
+    def grow(self) -> bool:
+        """Grows it to the count of an earlier call, and whether it had to. Doesn't wait for the GPU.
+
+        A `Graph` does this itself. Call it only for a list that kernels use outside a graph, once a
+        frame after them.
+        """
+        gl_function('glMemoryBarrier')(UPDATE_BARRIER)
+        self._copy_count()
+        return self._grow()
+
+    def _copy_count(self) -> None:
+        # after a barrier for what shaders wrote
+        self._counts.copy(self.glo)
+
+    def _grow(self) -> bool:
+        count = self._counts.largest()
+        if count is None or count <= self.capacity: return False
+
+        name = self._layout.name
+        if (size := self._layout.size(count)) > MOST_BYTES:
+            raise TlangError(f"[list] '{name}' counted {count} items, more than a buffer holds. "
+                             f"Reset {name}.count each frame, before the first pass adds to it")
+        self._resize(size, keep=True)
+        return True
+
+    def release(self) -> None:
+        if hasattr(self, '_counts'): self._counts.release()
+        super().release()
+
+    def __repr__(self) -> str:
+        return super().__repr__().replace('<Buffer', f"<List '{self._layout.name}'", 1)
 
 
 __all__ = ['List']

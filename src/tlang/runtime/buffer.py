@@ -57,12 +57,18 @@ class Buffer:
     def fit(self, size: int) -> bool:
         """Grows it to hold `size` bytes, and whether it had to. What it held is lost."""
         if size <= self.size: return False
-        size = min(1 << (_checked(size) - 1).bit_length(), MOST_BYTES)
-        self._forget()
-        self._gl.release()
-        self._gl = mgl.get_context().buffer(reserve=size)
-        self.clear()
+        self._resize(size, keep=False)
         return True
+
+    def _resize(self, size: int, *, keep: bool) -> None:
+        # to a power of two, zeros past what it keeps
+        size = min(1 << (_checked(size) - 1).bit_length(), MOST_BYTES)
+        old = self._gl
+        self._forget()
+        self._gl = old.ctx.buffer(reserve=size)
+        self.clear()
+        if keep: gl_raw.call(GL.glCopyNamedBufferSubData, old.glo, self._gl.glo, 0, 0, old.size)
+        old.release()
 
     def _forget(self) -> None:
         # whatever it's bound to binds it again

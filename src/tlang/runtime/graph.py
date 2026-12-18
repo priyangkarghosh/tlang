@@ -27,7 +27,7 @@ from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, resources_of,
 )
 from tlang.runtime.kernel import Kernel, invalidate_bindings
-from tlang.runtime.list import List
+from tlang.runtime.list import UPDATE_BARRIER, List
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
@@ -128,6 +128,7 @@ class Graph:
         self._sized: list[Buffer | mgl.Buffer] = []
         self._sizes: list[tuple[int, int]] = []
         self._lists: list[List] = []
+        self._counted: list[List] = []  # the lists its passes write
         self._changed()
 
     def _changed(self) -> None:
@@ -406,6 +407,8 @@ class Graph:
         self._sized = [r for r in self._held if isinstance(r, (Buffer, mgl.Buffer))]
         self._sizes = [(buffer.glo, buffer.size) for buffer in self._sized]
         self._lists = [r for r in self._held if isinstance(r, List)]
+        written = {a.resource for p in self._passes for a in p.accesses if a.write}
+        self._counted = [r for r in self._lists if resources_of(r)[0] in written]
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
@@ -526,7 +529,7 @@ class Graph:
         if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
         _check_released(self._held)
-        for held in self._lists: held.grow()
+        for held in self._lists: held._grow()
 
         # orphan(), fit() and grow() resize a buffer in place
         if [(b.glo, b.size) for b in self._sized] != self._sizes: self._build(self._names)
@@ -555,7 +558,14 @@ class Graph:
         except BaseException:
             self._writes = -1  # the uniforms are midway
             raise
+        else: self._count_lists()
         finally: self._done()
+
+    def _count_lists(self) -> None:
+        # copies what this launch counted, for a later one to grow its lists by
+        if not self._counted: return
+        gl_function('glMemoryBarrier')(UPDATE_BARRIER)
+        for held in self._counted: held._copy_count()
 
     def _done(self) -> None:
         invalidate_bindings(self.ctx)

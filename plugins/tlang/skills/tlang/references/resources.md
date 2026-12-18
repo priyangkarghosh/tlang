@@ -43,10 +43,10 @@ uint at = atomicAdd(lights.count, 1u);             // append
 if (at < uint(lights.length())) lights[at] = light;
 ```
 
-- `count` is how many the shaders wanted, which may pass the room: read `min(count, length())` items. A shader
+- `count` is how many the shaders wanted, which may pass `length()`: read `min(count, length())` items. A shader
   sets it, or adds to it, and resets it each frame.
-- Python makes it with `tlang.List(shaders.layout('lights'), room)`. A `Graph` that launches with it grows it to a
-  recent count, a frame or two late, without waiting for the GPU. It never shrinks.
+- Python makes it with `tlang.List(shaders.layout('lights'), capacity=n)`. A `Graph` that launches with it grows it
+  to a recent count, a frame or two late, keeping what it held, without waiting for the GPU. It never shrinks.
 - `[list]` takes `Type name[];` and memory qualifiers, which go on both members. No struct form, no layout.
 
 ## Varyings

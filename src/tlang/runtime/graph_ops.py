@@ -13,13 +13,16 @@ from OpenGL import GL, platform
 
 from tlang.runtime.graph_passes import Dispatch
 
-_U, _I, _P = ctypes.c_uint, ctypes.c_int, ctypes.c_ssize_t
+_U, _I, _P, _V = ctypes.c_uint, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_void_p
 _SIGNATURES = {
     'glUseProgram': (_U,), 'glDispatchCompute': (_U, _U, _U), 'glDispatchComputeIndirect': (_P,),
     'glMemoryBarrier': (_U,), 'glBindBuffer': (_U, _U), 'glBindBufferRange': (_U, _U, _U, _P, _P),
-    'glBindTextureUnit': (_U, _U), 'glBindTextures': (_U, _I, ctypes.c_void_p),
+    'glBindTextureUnit': (_U, _U), 'glBindTextures': (_U, _I, _V),
     'glBindImageTexture': (_U, _U, _I, ctypes.c_ubyte, _I, _U, _U),
+    'glCopyNamedBufferSubData': (_U, _U, _P, _P, _P),
+    'glFenceSync': (_U, _U), 'glClientWaitSync': (_V, _U, ctypes.c_uint64), 'glDeleteSync': (_V,),
 }
+_RESULTS = {'glFenceSync': _V, 'glClientWaitSync': _U}  # the rest return nothing
 
 Op = tuple[Callable[..., Any], tuple[Any, ...]]
 
@@ -29,7 +32,7 @@ def gl_function(name: str) -> Callable[..., None]:
     """A GL function by name."""
     # PyOpenGL's wrapper costs more than most of these calls
     address = platform.PLATFORM.getExtensionProcedure(name.encode())
-    return ctypes.CFUNCTYPE(None, *_SIGNATURES[name])(address)
+    return ctypes.CFUNCTYPE(_RESULTS.get(name), *_SIGNATURES[name])(address)
 
 
 def texture_runs(units: Mapping[int, int | None], stale: Iterable[int]) -> list[dict[int, int]]:

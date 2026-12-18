@@ -151,9 +151,9 @@ items = Buffer(array)                               # or what it holds
 items.fit(bytes)                                    # grows it if it's smaller, losing what it held
 late = items.read_late()                            # its bytes from 2 calls ago, or None. doesn't wait
 
-lights = List(shaders.layout('lights'), 256)        # a [list]'s buffer, with room for 256 items
-lights.capacity                                     # the items it has room for
-lights.grow()                                       # to the count the GPU last wrote. a Graph calls it
+lights = List(shaders.layout('lights'), capacity=256)   # a [list]'s buffer
+lights.capacity                                     # the items it has room for, lights.length() in a shader
+lights.grow()                                       # to a recent count. a Graph does it itself
 ```
 
 They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` are the moderngl objects.
@@ -162,7 +162,8 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
 - A `'depth'` texture is for a draw's depth test.
 - `size` has three numbers for a 3D texture.
 - A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
-- A `Graph` grows each `List` it holds when it launches, so call `grow()` only for one dispatched outside a graph.
+- A `Graph` grows each `List` it holds when it launches, so call `grow()` only for one dispatched outside a graph,
+  once a frame after its dispatches.
 
 ## Rasterizing
 
