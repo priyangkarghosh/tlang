@@ -140,6 +140,17 @@ class PinnedBuffer:
         glDeleteSync(self._fence)
         self._fence = None
 
+    def _done(self) -> bool:
+        # whether the GL work before the last fence() has finished, without waiting for it
+        if self._fence is None: return True
+        status = glClientWaitSync(self._fence, 0, 0)
+        if status == GL_WAIT_FAILED:
+            raise TlangError("glClientWaitSync failed while checking a pinned buffer's fence")
+        if status == GL_TIMEOUT_EXPIRED: return False
+        glDeleteSync(self._fence)
+        self._fence = None
+        return True
+
     def read(self, size: int = -1, offset: int = 0, *, sync: bool = True) -> bytes:
         """Reads `size` bytes at `offset`, or all the rest."""
         self._check_alive()
@@ -233,6 +244,9 @@ class PinnedBufferFallback:
 
     def wait(self, timeout_ns: int = _DEFAULT_WAIT_TIMEOUT_NS) -> None:
         pass
+
+    def _done(self) -> bool:
+        return True
 
     def read(self, size: int = -1, offset: int = 0, *, sync: bool = True) -> bytes:
         if not self._read: raise TlangError("Pinned buffer was allocated with read=False")

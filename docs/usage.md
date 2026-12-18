@@ -170,6 +170,34 @@ tlang gets the layout from the driver, so don't count bytes, or write a dtype, b
   A buffer of a header and items is read as `np.frombuffer(buf.read(), layout.dtype, offset=layout.size(0))`.
 - A `vec3` in an array has 4 components, as in memory.
 
+### Lists that grow
+
+A list holds as many items as the shaders count, which they may not know until they run, such as what a pass finds.
+
+```glsl
+[list] Light lights[];
+
+[compute(64)]
+void find() {
+    ...
+    uint at = atomicAdd(lights.count, 1u);
+    if (at < uint(lights.items.length())) lights.items[at] = light;
+}
+```
+
+```python
+lights = tlang.List(shaders.layout('lights'), 256)   # room for 256 at first
+graph.bind(lights=lights)
+```
+
+- `lights.count` is how many items the shaders wanted, which may be more than `lights.items.length()` holds.
+  Set it, or add to it as items are appended. Reset it each frame, before the first pass that adds to it.
+- When a `Graph` launches, it grows each list it holds to the newest count that the GPU has finished writing. That is
+  the count of a launch a frame or two before, so a frame that wants more than the room loses the rest until then.
+  Growing never waits for the GPU, and loses what the list held.
+- Outside a graph, call `lights.grow()` once a frame. `lights.capacity` is how many items it has room for.
+- A list doesn't shrink. `layout.dtype` is an item's, and `layout.size(n)` the bytes of `n` items after the count.
+
 ## Texels
 
 A sampler or an image is read and written like an array:

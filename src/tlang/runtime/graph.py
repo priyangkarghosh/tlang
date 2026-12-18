@@ -27,6 +27,7 @@ from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, resources_of,
 )
 from tlang.runtime.kernel import Kernel, invalidate_bindings
+from tlang.runtime.list import List
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
@@ -126,6 +127,7 @@ class Graph:
         self._held: list[Any] = []  # every texture and buffer used
         self._sized: list[Buffer | mgl.Buffer] = []
         self._sizes: list[tuple[int, int]] = []
+        self._lists: list[List] = []
         self._changed()
 
     def _changed(self) -> None:
@@ -403,6 +405,7 @@ class Graph:
         self._held = list(held.values())
         self._sized = [r for r in self._held if isinstance(r, (Buffer, mgl.Buffer))]
         self._sizes = [(buffer.glo, buffer.size) for buffer in self._sized]
+        self._lists = [r for r in self._held if isinstance(r, List)]
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
@@ -523,8 +526,9 @@ class Graph:
         if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
         _check_released(self._held)
+        for held in self._lists: held.grow()
 
-        # orphan() and fit() resize a buffer in place
+        # orphan(), fit() and grow() resize a buffer in place
         if [(b.glo, b.size) for b in self._sized] != self._sizes: self._build(self._names)
 
         # something else set uniforms since the last launch

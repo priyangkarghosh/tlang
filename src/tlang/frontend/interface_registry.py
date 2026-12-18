@@ -2,7 +2,8 @@
 # @file          interface_registry.py
 # @author        Priyangkar Ghosh
 # @created       2026-09-08
-# @description   Parses `[varyings]`, `[buffer]` and `[extern]` declarations and writes their GLSL.
+# @description   Parses `[varyings]`, `[buffer]`, `[list]` and `[extern]` declarations and writes
+#                their GLSL.
 # @license       MIT
 # -------------------------------------------------------------
 
@@ -26,7 +27,11 @@ from tlang.shader_utils import (
 class InterfaceKind(str, Enum):
     VARYINGS = 'varyings'
     BUFFER = 'buffer'
+    LIST = 'list'  # a buffer of a count and its items
     EXTERN = 'extern'  # a constant, not a block, but parsed as the rest are
+
+
+BLOCK_KINDS = frozenset({InterfaceKind.BUFFER, InterfaceKind.LIST})
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,15 +182,15 @@ def _check_qualifier_kind(word: str, kind: InterfaceKind, member: InterfaceMembe
     if kind is InterfaceKind.EXTERN:
         return
     loc = SourceLocation(module, member.line)
-    if word in _MEMORY_QUALIFIER_WORDS and kind is not InterfaceKind.BUFFER:
+    if word in _MEMORY_QUALIFIER_WORDS and kind not in BLOCK_KINDS:
         raise TlangAttributeError(
             f"[{kind.value}] member '{member.name}': memory qualifier '{word}' is only legal "
             f"on a [buffer] member -- GLSL rejects memory qualifiers on {kind.value}",
             loc,
         )
-    if word in _INTERPOLATION_QUALIFIER_WORDS and kind is InterfaceKind.BUFFER:
+    if word in _INTERPOLATION_QUALIFIER_WORDS and kind in BLOCK_KINDS:
         raise TlangAttributeError(
-            f"[buffer] member '{member.name}': interpolation qualifier '{word}' is only legal "
+            f"[{kind.value}] member '{member.name}': interpolation qualifier '{word}' is only legal "
             f"on a [varyings] member -- GLSL rejects interpolation qualifiers on a buffer block",
             loc,
         )
@@ -315,7 +320,7 @@ def parse_declarator_at(
     src: str, start_offset: int, module: str, kind: InterfaceKind,
     *, block_name: str | None = None, allow_default: bool = False, **opts: Any,
 ) -> tuple[InterfaceDecl, int] | None:
-    """The `[buffer]` or `[extern]` member at `start_offset` and where it ends, or None.
+    """The `[buffer]`, `[list]` or `[extern]` member at `start_offset` and where it ends, or None.
 
     `block_name` is the name Python binds it by, instead of the member's.
     """
@@ -336,7 +341,7 @@ def parse_declarator_at(
 
     try: members = _parse_member_statement(stmt, start_offset, src, module, '', kind, allow_default=allow_default)
     except TlangSyntaxError:
-        expected = "'Type name[];'" if kind is InterfaceKind.BUFFER else "'Type NAME;' or 'Type NAME = default;'"
+        expected = "'Type name[];'" if kind in BLOCK_KINDS else "'Type NAME;' or 'Type NAME = default;'"
         raise TlangSyntaxError(f"{label}: expected {expected}, not '{' '.join(stmt.split())}'", loc) from None
     if len(members) != 1:
         found = ', '.join(f'{m.type_name} {m.name}{m.array}' for m in members)
@@ -354,6 +359,13 @@ def parse_declarator_at(
         )
     member = members[0]
 
+    if kind is InterfaceKind.LIST and member.array != '[]':
+        raise TlangAttributeError(
+            f"[list] {member.type_name} {member.name}{member.array}: a list holds any number of "
+            f"items, so write '{member.type_name} {member.name}[];'",
+            loc,
+        )
+
     handle = block_name if block_name is not None else member.name
     if not handle or not handle.isidentifier():
         if kind is InterfaceKind.BUFFER:
@@ -368,7 +380,7 @@ def parse_declarator_at(
         name=handle, kind=kind, members=(member,), module=module, line=line,
         layout=opts.get('layout', ''), locations=opts.get('locations', True),
         source_member=member.name,
-        emit_name=_synthesize_block_name(member.name) if kind is InterfaceKind.BUFFER else '',
+        emit_name=_synthesize_block_name(member.name) if kind in BLOCK_KINDS else '',
     )
     return decl, end + 1
 
@@ -465,6 +477,18 @@ def _emit_block(decl: InterfaceDecl) -> list[str]:
     return lines
 
 
+def _emit_list(decl: InterfaceDecl) -> list[str]:
+    # its count, then the items, named as the shaders read them: `name.count`, `name.items[i]`
+    (m,) = decl.members
+    quals = ''.join(f'{q} ' for q in m.qualifiers)
+    return [
+        f'layout(std430) buffer {decl.emitted_name} {{',
+        f'    {quals}uint count;',
+        f'    {quals}{m.type_name} items[];',
+        f'}} {m.name};',
+    ]
+
+
 def emit_glsl(
     decl: InterfaceDecl, *, direction: str | None = None, base_location: int = 0,
     arrayed: bool = False,
@@ -477,6 +501,7 @@ def emit_glsl(
                 decl.location,
             )
         return _emit_varyings(decl, direction, base_location, arrayed)
+    if decl.kind is InterfaceKind.LIST: return _emit_list(decl)
     return _emit_block(decl)
 
 
@@ -529,7 +554,7 @@ class InterfaceTable:
 
 
 __all__ = [
-    'InterfaceKind', 'InterfaceMember', 'InterfaceDecl',
+    'InterfaceKind', 'BLOCK_KINDS', 'InterfaceMember', 'InterfaceDecl',
     'parse_struct_at', 'parse_declarator_at', 'location_span', 'member_locations', 'is_arrayed',
     'emit_glsl', 'InterfaceTable',
     'ExternConst', 'EXTERN_TYPES', 'check_extern_value', 'extern_literal', 'parse_extern_default',

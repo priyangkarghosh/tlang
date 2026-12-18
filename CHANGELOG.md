@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Texture` and `Buffer`: zeros when made, by GLSL's names for the formats, with uploads and reads that don't wait
   for the GPU. A `Buffer` may grow without being bound again.
 - `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
+- `[list] Light lights[];` and `List`: a buffer of a count and items, `lights.count` and `lights.items[i]`, for what
+  a frame finds. A `Graph` grows it to the count the shaders wrote, without waiting for the GPU.
 - `pipeline.rasterize()` and `rasterize_indirect()` draw to textures or `tlang.screen`, with no vertex array or
   framebuffer. The `shape`, `blend` and `depth` test are settings of `[program(...)]`, whatever GL is set to.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one. A texture needs no image

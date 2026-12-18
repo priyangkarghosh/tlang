@@ -105,7 +105,7 @@ class Buffer:
         self._forget()
         self._copies.release()
         self._gl.release()
-        self._gl = Released('the Buffer')
+        self._gl = Released(f'the {type(self).__name__}')
 
     def _written(self) -> mgl.Buffer:
         # with what shaders wrote in it

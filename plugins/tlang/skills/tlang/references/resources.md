@@ -4,6 +4,7 @@
 |---|---|
 | `[buffer] vec2 positions[];` | a buffer, that Python binds as `positions` |
 | `[buffer] struct Counts { uint a; uint b; };` | a buffer of several members, that Python binds as `Counts` |
+| `[list] Light lights[];` | a buffer of `lights.count` and `lights.items[]`, that a `Graph` grows to the count |
 | `[varyings] struct VertexOut { vec3 color; };` | what one stage hands the next |
 | `[extern] int SIZE;` | a constant that Python gives, and can read |
 | `enum Profile { AIR, RADIAL = 4 };` | named values, `Profile.AIR`, and a type, `Profile` |
@@ -32,6 +33,21 @@ struct Contacts { uint pairs; uint overflow; uvec2 found[]; };
 - One `[buffer]` declares one buffer: `vec2 a[], b[];` is an error.
 - Raw GLSL works too, `layout(std430) buffer Data { uint data[]; };`, and a `binding = N` in it is kept.
 - The buffers of one entry point have a limit, of 16 on many cards. tlang counts only those it uses.
+
+## Lists
+
+```glsl
+[list] Light lights[];                             // lights.count, then lights.items[]
+
+uint at = atomicAdd(lights.count, 1u);             // append
+if (at < uint(lights.items.length())) lights.items[at] = light;
+```
+
+- `count` is how many the shaders wanted, which may pass the room: read `min(count, items.length())` items. A shader
+  sets it, or adds to it, and resets it each frame.
+- Python makes it with `tlang.List(shaders.layout('lights'), room)`. A `Graph` that launches with it grows it to a
+  recent count, a frame or two late, without waiting for the GPU. It never shrinks.
+- `[list]` takes `Type name[];` and memory qualifiers, which go on both members. No struct form, no layout.
 
 ## Varyings
 

@@ -26,7 +26,7 @@ from tlang.compiler.texel_access import rewrite_texels
 from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.frontend.function_manager import FunctionDef
-from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind
+from tlang.frontend.interface_registry import BLOCK_KINDS, ExternConst, InterfaceDecl
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
 from tlang.shader_source_line import source_text
 from tlang.shader_stages import ShaderStage
@@ -91,7 +91,7 @@ def describe_module(process: ShaderProcessor, externs: Mapping[str, ExternConst]
     return ShaderPlan(
         process.name, {d.name: d for d in decls}, {n: replace(e) for n, e in externs.items()},
         # a `[buffer] vec2 name[];` has another name in the GLSL
-        {d.emitted_name: d.name for d in decls if d.kind is InterfaceKind.BUFFER},
+        {d.emitted_name: d.name for d in decls if d.kind in BLOCK_KINDS},
         enums=dict(process.extern_enums), structs=dict(process.extern_structs),
         hidden=process.hidden(),
     )

@@ -21,6 +21,7 @@ from tlang.frontend.attribute_registry import (
 from tlang.errors import SourceLocation, TlangAttributeError, TlangError
 from tlang.frontend.function_manager import InterfaceRef, TopLevelDecl
 from tlang.frontend.interface_registry import (
+    BLOCK_KINDS,
     EXTERN_TYPES,
     ExternConst,
     InterfaceDecl,
@@ -39,6 +40,7 @@ from tlang.shader_utils import mask_comments_and_strings
 _DECLARATIONS = {
     'varyings': "'struct Name { ... };'",
     'buffer': "'struct Name { ... };' or 'Type name[...];'",
+    'list': "'Type name[];'",
     'extern': "'Type NAME;', 'enum Name { ... };' or 'struct Name { ... };'",
 }
 _EXTERN_TYPE = re.compile(r'(enum|struct)\b\s*([A-Za-z_]\w*)?')
@@ -67,6 +69,7 @@ def _parse(
 ) -> tuple[InterfaceDecl, int] | None:
     """The declaration `text` starts with, and where it ends."""
     code = mask_comments_and_strings(text).lstrip()
+    if kind is InterfaceKind.LIST and re.match(r'struct\b', code): return None
     if kind is not InterfaceKind.EXTERN and re.match(r'struct\b', code):
         return parse_struct_at(text, 0, ctx.shader_name, kind, **opts)
     if kind is InterfaceKind.VARYINGS: return None
@@ -100,7 +103,7 @@ def _declare(ctx: AttrCtx, kind: InterfaceKind, **opts: Any) -> tuple[InterfaceD
     decl = replace(decl, line=decl.line + start - 1, members=members)
 
     last = start + text.count('\n', 0, end)
-    glsl = '\n'.join(emit_glsl(decl)) if kind is InterfaceKind.BUFFER else ''
+    glsl = '\n'.join(emit_glsl(decl)) if kind in BLOCK_KINDS else ''
     after = text[end:].partition('\n')[0] + '\n'
     for n in range(start + 1, last): ctx.src_map[n].data = '\n'
     if last > start: ctx.src_map[last].data, after = after, '\n'
@@ -132,6 +135,11 @@ def _buffer(ctx: AttrCtx, args: dict[str, Any]) -> None:
             ctx.attr.location,
         )
     decl, _ = _declare(ctx, InterfaceKind.BUFFER, layout=args['layout'], name=name)
+    ctx.funcs.interfaces.add(decl)
+
+
+def _list(ctx: AttrCtx, args: dict[str, Any]) -> None:
+    decl, _ = _declare(ctx, InterfaceKind.LIST)
     ctx.funcs.interfaces.add(decl)
 
 
@@ -299,6 +307,13 @@ SPECS: list[AttrSpec] = [
         summary="Declares a buffer: the following struct, or a single member, that Python binds by "
                 "its name, or by name='...'.",
         example="[buffer(std430)]\nstruct Particles { vec4 pos[]; };\n[buffer] vec2 positions[];",
+    ),
+    AttrSpec(
+        name='list',
+        handler=_list,
+        summary="Declares a buffer of a count and items, which Python makes with List and a Graph "
+                "grows to hold the count. Shaders read name.count and name.items[i].",
+        example="[list] Light lights[];",
     ),
     AttrSpec(
         name='extern', params=(Param('precompile', str, default=None),), handler=_extern,

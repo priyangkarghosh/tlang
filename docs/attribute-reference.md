@@ -19,6 +19,7 @@ default.
 | `glsl` | raw GLSL (verbatim, not parsed as arguments) | Puts raw GLSL just above the next function. | `[glsl(out vec4 fragColor;)]` |
 | `in` | name: str | Gives the next function, a stage, the members of a varyings struct as inputs. | `[in(VertexOut)]` |
 | `include` | — | Pulls another module's declarations and functions into this one. | `[include(math)]` |
+| `list` | — | Declares a buffer of a count and items, which Python makes with List and a Graph grows to hold the count. Shaders read name.count and name.items[i]. | `[list] Light lights[];` |
 | `out` | name: str | Gives the next function, a stage, the members of a varyings struct as outputs. | `[out(VertexOut)]` |
 | `program` | name: str | Declares a program of the functions given: vertex, fragment, geometry, tess_control, tess_eval. They may be an included module's. shape, blend and depth are how it draws. | `[program('glow', vertex='vs_main', fragment='fs_main', blend='add')]` |
 | `tess_control` | vertices: int = 0 | Makes the next function a tessellation control stage. | `[tess_control(vertices=3)]` |
