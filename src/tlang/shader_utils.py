@@ -21,6 +21,12 @@ def _blank(match: re.Match) -> str:
     return _NOT_NEWLINE.sub(' ', match.group())
 
 
+def list_count(name: str) -> str:
+    """The GLSL name of the count of the `[list]` `name`, which shaders write as `name.count`."""
+    # drivers reject a name with two underscores together
+    return f'tlang_count{name}'
+
+
 def mask_comments_and_strings(src: str, mask_strings: bool = True) -> str:
     """`src` with its comments and strings blanked, every offset kept.
 

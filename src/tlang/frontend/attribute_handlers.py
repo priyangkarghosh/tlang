@@ -311,8 +311,8 @@ SPECS: list[AttrSpec] = [
     AttrSpec(
         name='list',
         handler=_list,
-        summary="Declares a buffer of a count and items, which Python makes with List and a Graph "
-                "grows to hold the count. Shaders read name.count and name.items[i].",
+        summary="Declares a buffer of items and a count, name[i] and name.count, which Python makes "
+                "with List and a Graph grows to hold the count.",
         example="[list] Light lights[];",
     ),
     AttrSpec(

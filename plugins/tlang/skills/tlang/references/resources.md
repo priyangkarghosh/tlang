@@ -4,7 +4,7 @@
 |---|---|
 | `[buffer] vec2 positions[];` | a buffer, that Python binds as `positions` |
 | `[buffer] struct Counts { uint a; uint b; };` | a buffer of several members, that Python binds as `Counts` |
-| `[list] Light lights[];` | a buffer of `lights.count` and `lights.items[]`, that a `Graph` grows to the count |
+| `[list] Light lights[];` | a buffer of `lights[]` and `lights.count`, that a `Graph` grows to the count |
 | `[varyings] struct VertexOut { vec3 color; };` | what one stage hands the next |
 | `[extern] int SIZE;` | a constant that Python gives, and can read |
 | `enum Profile { AIR, RADIAL = 4 };` | named values, `Profile.AIR`, and a type, `Profile` |
@@ -37,13 +37,13 @@ struct Contacts { uint pairs; uint overflow; uvec2 found[]; };
 ## Lists
 
 ```glsl
-[list] Light lights[];                             // lights.count, then lights.items[]
+[list] Light lights[];                             // lights[] and lights.length(), and lights.count
 
 uint at = atomicAdd(lights.count, 1u);             // append
-if (at < uint(lights.items.length())) lights.items[at] = light;
+if (at < uint(lights.length())) lights[at] = light;
 ```
 
-- `count` is how many the shaders wanted, which may pass the room: read `min(count, items.length())` items. A shader
+- `count` is how many the shaders wanted, which may pass the room: read `min(count, length())` items. A shader
   sets it, or adds to it, and resets it each frame.
 - Python makes it with `tlang.List(shaders.layout('lights'), room)`. A `Graph` that launches with it grows it to a
   recent count, a frame or two late, without waiting for the GPU. It never shrinks.

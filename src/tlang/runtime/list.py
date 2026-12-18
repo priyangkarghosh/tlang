@@ -62,7 +62,7 @@ class List(Buffer):
 
 def _is_list(layout: BufferLayout) -> bool:
     # a uint count, then items: what a [list] declares
-    try: return layout.offset('count') == 0 and layout.offset('items') == layout.size(0)
+    try: return layout.offset('count') == 0 and layout.offset(layout.name) == layout.size(0)
     except (KeyError, TypeError): return False
 
 

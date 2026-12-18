@@ -119,8 +119,8 @@ pipelines need no mark. The rules are in `references/resources.md`.
   `shared uint total;`. Group them by blank lines and comments. A stage gets the ones it uses.
 - **`[buffer] vec2 positions[];`** declares a buffer that Python binds as `positions`. One of several members is
   `[buffer] struct Counts { uint a; uint b; };`, bound as `Counts`, whose members the shader names alone: `a`.
-- **`[list] Light lights[];`** is a buffer whose size a frame works out: shaders write `lights.count` and
-  `lights.items[i]`, and Python makes it with `List(shaders.layout('lights'), room)`. A `Graph` grows it to a recent
+- **`[list] Light lights[];`** is a buffer whose size a frame works out: shaders write `lights[i]` and
+  `lights.count`, and Python makes it with `List(shaders.layout('lights'), room)`. A `Graph` grows it to a recent
   count, so don't read a count back to size a buffer by hand.
 - **`[extern] int SIZE;`** is a constant that Python gives, usable anywhere, as in `[compute(SIZE)]`. Prefer it to
   `#define SIZE {{ SIZE }}`.

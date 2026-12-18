@@ -19,6 +19,7 @@ from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, 
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.extern_types import ExternEnum, ExternStruct
+from tlang.compiler.list_counts import rewrite_list_counts
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
@@ -26,7 +27,7 @@ from tlang.compiler.texel_access import rewrite_texels
 from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.frontend.function_manager import FunctionDef
-from tlang.frontend.interface_registry import BLOCK_KINDS, ExternConst, InterfaceDecl
+from tlang.frontend.interface_registry import BLOCK_KINDS, ExternConst, InterfaceDecl, InterfaceKind
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
 from tlang.shader_source_line import source_text
 from tlang.shader_stages import ShaderStage
@@ -180,6 +181,8 @@ class Planner:
         src = normalize_declarations(resolve_bindings(src, name))
         src = expand_struct_buffers(src)
         src = inline_extern_structs(src)
+        lists = [d.name for d in self._process.resolved_interfaces if d.kind is InterfaceKind.LIST]
+        src = rewrite_list_counts(src, lists)
 
         # before the blocks, as functions that go may use some
         src = remove_dead_functions(src)

@@ -20,7 +20,7 @@ from tlang.frontend.attribute_registry import Diagnostics
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.shader_stages import ShaderStage
 from tlang.shader_utils import (
-    mask_comments_and_strings, match_brace, split_top_level, statement_end,
+    list_count, mask_comments_and_strings, match_brace, split_top_level, statement_end,
 )
 
 
@@ -478,14 +478,14 @@ def _emit_block(decl: InterfaceDecl) -> list[str]:
 
 
 def _emit_list(decl: InterfaceDecl) -> list[str]:
-    # its count, then the items, named as the shaders read them: `name.count`, `name.items[i]`
+    # its count, which `name.count` becomes, then its items as declared
     (m,) = decl.members
     quals = ''.join(f'{q} ' for q in m.qualifiers)
     return [
         f'layout(std430) buffer {decl.emitted_name} {{',
-        f'    {quals}uint count;',
-        f'    {quals}{m.type_name} items[];',
-        f'}} {m.name};',
+        f'    {quals}uint {list_count(m.name)};',
+        f'    {quals}{m.type_name} {m.name}[];',
+        '};',
     ]
 
 
