@@ -39,8 +39,9 @@ from tlang.shader_utils import mask_comments_and_strings
 _DECLARATIONS = {
     'varyings': "'struct Name { ... };'",
     'buffer': "'struct Name { ... };' or 'Type name[...];'",
-    'extern': "'Type NAME;'",
+    'extern': "'Type NAME;', 'enum Name { ... };' or 'struct Name { ... };'",
 }
+_EXTERN_TYPE = re.compile(r'(enum|struct)\b\s*([A-Za-z_]\w*)?')
 
 
 def _expected(ctx: AttrCtx, found: str) -> TlangAttributeError:
@@ -134,7 +135,24 @@ def _buffer(ctx: AttrCtx, args: dict[str, Any]) -> None:
     ctx.funcs.interfaces.add(decl)
 
 
+def _extern_type(ctx: AttrCtx) -> TopLevelDecl | None:
+    """The enum or the struct that follows the attribute, if one does. Its text stays as it is."""
+    same_line = bool(mask_comments_and_strings(ctx.line_tail).strip())
+    line = ctx.end_index if same_line else _next_line(ctx)
+    text = ctx.line_tail if same_line else ctx.src_map[line].data
+    if not (found := _EXTERN_TYPE.match(mask_comments_and_strings(text).lstrip())): return None
+    if found.group(2) is None: raise _expected(ctx, text)
+    return TopLevelDecl(kind=found.group(1), name=found.group(2), line=line)
+
+
 def _extern(ctx: AttrCtx, args: dict[str, Any]) -> None:
+    if (named := _extern_type(ctx)) is not None:
+        if args['precompile'] is not None:
+            raise TlangAttributeError(f"[extern] {named.kind} {named.name}: only a constant takes "
+                                      f"precompile=[...]", ctx.attr.location)
+        ctx.funcs.extern_types.append(named)
+        return
+
     # `resolve_externs` fills in the constant's line
     decl, after = _declare(ctx, InterfaceKind.EXTERN, allow_default=True)
     (member,), precompile = decl.members, args['precompile']
@@ -286,9 +304,11 @@ SPECS: list[AttrSpec] = [
         name='extern', params=(Param('precompile', str, default=None),), handler=_extern,
         summary="Declares a constant that Python gives in ShaderManager(constants={...}): an int, "
                 "uint, float, bool or struct. precompile=[...] builds the module once for each "
-                "value listed, to be picked with shaders.module[value].",
+                "value listed, to be picked with shaders.module[value]. Before an enum or a "
+                "struct, it lets Python read it, with shaders.enum('Name') or shaders.struct('Name').",
         example="[extern] int BLOCK_SIZE;\n[extern] float WARP_SCALE = 1.0;\n"
-                "[extern(precompile=[1, 2, 4])] int mode;",
+                "[extern(precompile=[1, 2, 4])] int mode;\n"
+                "[extern] enum Held { SPANS, MEDIUM };",
     ),
 
     AttrSpec(

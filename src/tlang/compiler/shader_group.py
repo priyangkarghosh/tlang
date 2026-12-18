@@ -7,8 +7,15 @@
 from __future__ import annotations
 
 import difflib
-from collections.abc import Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from enum import IntEnum
+from typing import TYPE_CHECKING, Any, NoReturn
+
+import numpy as np
+
+from tlang.compiler.extern_types import definition, extern_dtype, int_enum
+from tlang.compiler.rewrite import listed
+from tlang.errors import SourceLocation, TlangAttributeError
 
 if TYPE_CHECKING:
     from tlang.compiler.shader import Shader
@@ -95,6 +102,70 @@ class ShaderGroup:
                            f"get it from one of their modules")
         self._layouts[buffer] = layout
         return layout
+
+    def enum(self, name: str) -> type[IntEnum]:
+        """An `[extern] enum` of these modules, as an `IntEnum`.
+
+        Example:
+            Held = shaders.enum('Held')
+            Held.MEDIUM  # <Held.MEDIUM: 1>
+        """
+        return int_enum(self._extern('enum', name, lambda shader: shader._extern_enums))
+
+    def constant(self, name: str) -> Any:
+        """An `[extern]` constant's value: the one `ShaderManager` was given, else its default.
+
+        A struct's is a dict of its members.
+        """
+        extern = self._extern('constant', name, lambda shader: shader.externs)
+        if not extern.resolved:
+            first = extern.precompile[0]
+            raise KeyError(f"'{name}' is precompiled for each of {list(extern.precompile)}: pick "
+                           f"one, as in shaders.{extern.module}[{first!r}].constant('{name}')")
+        return extern.value
+
+    def struct(self, name: str) -> np.dtype:
+        """An `[extern] struct`'s numpy dtype, as std430 lays out an item of an array in a buffer.
+
+        It's the dtype that `layout()` gives a `[buffer] Name items[];`.
+        """
+        return extern_dtype(self._extern('struct', name, lambda shader: shader._extern_structs))
+
+    def _extern(self, kind: str, name: str, declared: Callable[[Shader], Mapping[str, Any]]) -> Any:
+        """The declaration of `name` that these modules share."""
+        found = [(module, decl) for module, shader in sorted(self._modules.items())
+                 if (decl := declared(shader).get(name)) is not None]
+        if not found: self._missing(kind, name, declared)
+
+        distinct: list[tuple[tuple, str]] = []
+        for module, decl in found:
+            if all(definition(decl) != seen for seen, _ in distinct):
+                distinct.append((definition(decl), module))
+        if len(distinct) > 1:
+            modules = [module for _, module in distinct]
+            raise KeyError(f"{listed([repr(m) for m in modules])} declare {kind} '{name}' "
+                           f"differently: get it from one of them, as in "
+                           f"shaders.{modules[0]}.{kind}('{name}')")
+        return found[0][1]
+
+    def _missing(
+        self, kind: str, name: str, declared: Callable[[Shader], Mapping[str, Any]],
+    ) -> NoReturn:
+        for module, shader in sorted(self._modules.items()):
+            if (line := shader._hidden.get(kind, {}).get(name)) is None: continue
+            if kind == 'constant': how = f"declare it as one, such as '[extern] int {name} = 4;'"
+            else: how = f"write '[extern] {kind} {name} {{ ... }};'"
+            message = f"{kind} '{name}' isn't an [extern], so Python can't read it: {how}"
+            raise TlangAttributeError(message, SourceLocation(module, line))
+        for module, errors in self._failures.items():
+            raise KeyError(f"no [extern] {kind} '{name}', as module '{module}' failed to "
+                           f"build") from errors[0]
+
+        names = {other for shader in self._modules.values() for other in declared(shader)}
+        near = difflib.get_close_matches(name, names, n=1)
+        raise KeyError(f"no [extern] {kind} '{name}'"
+                       + (f" under '{self._prefix}'" if self._prefix else '')
+                       + (f". Did you mean '{near[0]}'?" if near else ''))
 
     def _all(self) -> Iterator[Kernel | Pipeline]:
         # with those of each variant

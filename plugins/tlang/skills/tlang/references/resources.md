@@ -73,7 +73,7 @@ void go() { ... }
 They are `int`, `uint`, `float` or `bool`, at module scope, one to an attribute, and each becomes a GLSL `const`. In
 `[compute(...)]` one needs GLSL 4.40.
 
-**A struct of them** is given as a mapping, such as a dataclass's `asdict()` or a pydantic `model_dump()`:
+**A struct of them** is given as a mapping, or as an object with an attribute of each member, such as a dataclass:
 
 ```glsl
 struct Trace { int steps; float relax; };
@@ -87,7 +87,7 @@ shared vec3 found[optics.directions];
 ShaderManager('shaders', {'optics': {'directions': 64, 'trace': {'steps': 256, 'relax': 1.6}}})
 ```
 
-Extra keys are ignored. It takes no arrays and no defaults.
+Other keys and attributes are ignored. It takes no arrays and no defaults.
 
 **Variants:** `precompile=[...]` builds the file once for each value, for a branch that the driver can then remove.
 
@@ -123,8 +123,8 @@ Profile next(Profile p) { return p == Profile.LINEAR ? Profile.AIR : Profile(p +
   it as one.
 - A file sees the enums of those it `[include]`s. Each value is a GLSL `const int tlang_Profile_AIR`, which is the name
   a driver's message gives.
-- An `#if` can't see a value, and an attribute takes none but `[compute(...)]` and `[glsl(...)]`. An `[extern]` can't
-  be an enum: make it an `int`.
+- An `#if` can't see a value, and an attribute takes none but `[compute(...)]` and `[glsl(...)]`. An `[extern]` constant
+  can't have an enum's type: make it an `int`.
 
 ## Constructing structs
 
@@ -169,3 +169,20 @@ shader.interfaces['VertexOut'].members
 shader.externs['SIZE'].value
 kernel.bindings, kernel.uniform_blocks     # the buffers and uniform blocks a kernel uses, by name
 ```
+
+**What is `[extern]`, Python reads**, so don't declare it again in Python:
+
+```glsl
+[extern] enum Held { SPANS, MEDIUM };
+[extern] struct CellHeader { int interiorShape; uint shapeStart; Held held; };
+```
+
+```python
+Held = shaders.enum('Held')                        # an IntEnum
+dtype = shaders.struct('CellHeader')               # as an item of a buffer (std430), as layout() gives
+shaders.constant('SIZE')                           # an [extern] constant: given, else its default
+shaders.toaster.grid.enum('Held')                  # from one module, where two declare it differently
+```
+
+An enum's values are numbers, or earlier values of its own. A struct's arrays are sized by numbers, `{{ N }}`s or
+consts that are numbers. Asking for what isn't `[extern]` raises at its line.

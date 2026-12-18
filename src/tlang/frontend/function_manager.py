@@ -35,8 +35,11 @@ class InterfaceRef(NamedTuple):
 
 @dataclass(frozen=True, slots=True)
 class TopLevelDecl:
-    """A `const`, or a `buffer` or `uniform` block, that no attribute declares."""
-    kind: str    # 'const' | 'buffer' | 'uniform'
+    """A `const`, or a `buffer` or `uniform` block, that no attribute declares.
+
+    Or, in `FunctionList.extern_types`, an enum or a struct after an `[extern]`.
+    """
+    kind: str    # 'const' | 'buffer' | 'uniform' | 'enum' | 'struct'
     name: str
     line: int    # 1-based
 
@@ -147,6 +150,7 @@ class FunctionList:
     interfaces: InterfaceTable = field(default_factory=InterfaceTable)
     decls: list[TopLevelDecl] = field(default_factory=list)
     externs: list[ExternConst] = field(default_factory=list)
+    extern_types: list[TopLevelDecl] = field(default_factory=list)  # `[extern] enum` and `struct`
 
     def __post_init__(self):
         self.starts: list[int] = [fn.line_start for fn in self.items]

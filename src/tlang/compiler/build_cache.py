@@ -29,7 +29,7 @@ from typing import Any, Iterator, Mapping
 logger = logging.getLogger(__name__)
 
 # bump when a record's layout or meaning changes
-FORMAT = 5
+FORMAT = 6
 
 ENV_DISABLE = 'TLANG_CACHE'
 ENV_DIR = 'TLANG_CACHE_DIR'
@@ -76,14 +76,17 @@ def _classes() -> dict[str, type]:
     global _class_table
     if _class_table is None:
         from tlang.compiler.binding_registry import Bindings
+        from tlang.compiler.extern_types import ExternEnum, ExternStruct
         from tlang.compiler.plan import ArtifactPlan, ShaderPlan
+        from tlang.compiler.std430 import StructMember
         from tlang.draw_state import DrawState
         from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, InterfaceKind, InterfaceMember
         from tlang.runtime.printf_log import PrintfCallSite
         from tlang.shader_stages import ShaderStage
         _class_table = {c.__name__: c for c in (
             TreeRecord, LogLine, ShaderPlan, ArtifactPlan, Bindings, InterfaceDecl, InterfaceMember,
-            ExternConst, PrintfCallSite, InterfaceKind, ShaderStage, DrawState,
+            ExternConst, PrintfCallSite, InterfaceKind, ShaderStage, DrawState, ExternEnum,
+            ExternStruct, StructMember,
         )}
     return _class_table
 

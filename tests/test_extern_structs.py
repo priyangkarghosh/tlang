@@ -1,12 +1,13 @@
 # -------------------------------------------------------------
 # @file          test_extern_structs.py
 # @description   `[extern] S name;` for a plain struct S declared earlier in the module, filled
-#                from a mapping of its members, nested structs included, and the errors for
-#                what can't be filled.
+#                from a mapping of its members or an object with them, nested structs included,
+#                and the errors for what can't be filled.
 # -------------------------------------------------------------
 
 import struct
 from dataclasses import asdict, dataclass, field
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,10 +48,38 @@ def test_struct_extern_emits_a_constructor_from_a_mapping():
     assert 'const OpticsCfg optics = OpticsCfg(512u, true, TraceCfg(256, 1.5));' in _text(proc)
 
 
-def test_struct_extern_takes_only_a_mapping():
+def test_struct_extern_takes_an_object_with_an_attribute_of_each_member():
     proc = ShaderProcessor('cfg', CFG_SRC)
-    with pytest.raises(TlangAttributeError, match="expects a mapping of OpticsCfg's members"):
-        proc.resolve_externs({'optics': OpticsCfg()})
+    proc.resolve_externs({'optics': OpticsCfg()})  # its `capacity` is ignored
+    assert 'const OpticsCfg optics = OpticsCfg(512u, true, TraceCfg(256, 1.5));' in _text(proc)
+
+
+def test_an_object_and_a_mapping_may_be_mixed():
+    proc = ShaderProcessor('cfg', CFG_SRC)
+    given = SimpleNamespace(dirs=4, flip=False, trace={'steps': 2, 'relax': 0.5})
+    proc.resolve_externs({'optics': given})
+    assert 'const OpticsCfg optics = OpticsCfg(4u, false, TraceCfg(2, 0.5));' in _text(proc)
+
+
+def test_a_struct_extern_keeps_only_its_members_as_a_dict():
+    proc = ShaderProcessor('cfg', CFG_SRC)
+    proc.resolve_externs({'optics': OpticsCfg()})
+    assert proc.externs['optics'].value == {
+        'dirs': 512, 'flip': True, 'trace': {'steps': 256, 'relax': 1.5}}
+
+
+def test_an_objects_missing_attribute_names_its_path():
+    proc = ShaderProcessor('cfg', CFG_SRC)
+    given = OpticsCfg(trace=SimpleNamespace(steps=1))
+    missing = r"'optics\.trace\.relax' is missing: the SimpleNamespace given has no attribute"
+    with pytest.raises(TlangAttributeError, match=missing):
+        proc.resolve_externs({'optics': given})
+
+
+def test_a_value_with_no_members_says_so():
+    proc = ShaderProcessor('cfg', CFG_SRC)
+    with pytest.raises(TlangAttributeError, match="'optics.dirs' is missing: the int given"):
+        proc.resolve_externs({'optics': 5})
 
 
 def test_missing_member_names_its_path():
@@ -89,7 +118,8 @@ def test_struct_extern_takes_no_default_or_precompile():
 
 
 @pytest.mark.gl
-def test_gl_struct_member_sizes_an_array_and_reaches_a_kernel(gl_ctx, make_shader_dir):
+@pytest.mark.parametrize('given', [asdict(OpticsCfg()), OpticsCfg()], ids=['mapping', 'object'])
+def test_gl_struct_member_sizes_an_array_and_reaches_a_kernel(gl_ctx, make_shader_dir, given):
     from tlang import ShaderManager
     src = CFG_SRC + '''
 layout(std430) buffer Data { uint data[]; };
@@ -98,10 +128,29 @@ shared uint scratch[optics.dirs];
 void cs() { scratch[0] = optics.dirs + uint(optics.trace.steps); data[0] = scratch[0] + uint(optics.flip); }
 '''
     d = make_shader_dir({'cfg.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'optics': asdict(OpticsCfg())})
+    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'optics': given})
     buf = gl_ctx.buffer(data=bytes(4))
     sm.cfg.cs.dispatch(Data=buf)
     assert struct.unpack('I', buf.read(4))[0] == 512 + 256 + 1
+
+
+@pytest.mark.gl
+def test_gl_a_build_given_an_object_is_cached(gl_ctx, make_shader_dir, caplog):
+    from tlang import ShaderManager
+    from tlang.compiler.build_cache import BuildCache
+
+    def build() -> ShaderManager:
+        folder = make_shader_dir({'cfg.tlang': CFG_SRC})
+        return ShaderManager(folder, {'optics': OpticsCfg()}, ctx=gl_ctx, version='430 core')
+
+    build()
+    assert 'Could not write' not in caplog.text
+    assert list(BuildCache(None).directory.glob('*.tree'))
+
+    BuildCache.clear_memo()
+    again = build()
+    assert again.cache_status == 'disk'
+    assert again.constant('optics')['trace'] == {'steps': 256, 'relax': 1.5}
 
 
 def test_inline_replaces_member_reads_only():

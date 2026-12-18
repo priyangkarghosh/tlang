@@ -16,6 +16,7 @@ How to write, build and run shaders with tlang. Every attribute is in
 - [Constants](#constants)
 - [Enums](#enums)
 - [Constructing structs](#constructing-structs)
+- [Reading shaders from Python](#reading-shaders-from-python)
 - [Dispatching compute](#dispatching-compute)
 - [Textures and buffers](#textures-and-buffers)
 - [Rasterizing](#rasterizing)
@@ -269,7 +270,8 @@ shaders = ShaderManager('shaders', {'TILE': 16})
 
 `SUBGROUP_SIZE` is a constant in every shader, the card's threads per subgroup: in Python it's `shaders.subgroup_size`.
 
-A struct is declared above its `[extern]`, and given as a mapping of its members.
+A struct is declared above its `[extern]`, and given as a mapping of its members, or as an object with an attribute of
+each, such as a dataclass. What else it has is ignored.
 
 With `[extern(precompile=[...])]` the module is built once for each value, and Python picks one:
 
@@ -313,6 +315,7 @@ void cs_trace() {
   there, raise `TlangAttributeError` at the line.
 - In the GLSL, each value is a constant, as `const int tlang_Profile_RADIAL = 2;`. A driver's message names that.
 - `[glsl(...)]` and `[compute(...)]` are GLSL, and may name a value. Other attributes take none, and nor does an `#if`.
+- `[extern] enum Profile { ... };` lets Python read it: see [Reading shaders from Python](#reading-shaders-from-python).
 
 ## Constructing structs
 
@@ -337,6 +340,36 @@ CellHeader b = CellHeader(interior, shapeCount=written, shapeStart=start);  // t
   its type. tlang makes no zero of its own.
 - A module may construct the structs of those it includes. A struct that ends in a runtime-sized array has no
   constructor, and the members of a `[buffer]` or `[varyings]` struct, or of a struct in a function, have no defaults.
+
+## Reading shaders from Python
+
+Python reads what a shader marks `[extern]`, so it needn't declare it again:
+
+```glsl
+[extern] enum Held { SPANS, MEDIUM };
+[extern] int CELL_PAD = 2;
+
+[extern]
+struct CellHeader { int interiorShape; uint shapeStart; Held held; uint _pad0 = 0u; };
+```
+
+```python
+Held = shaders.enum('Held')                           # an IntEnum: Held.MEDIUM == 1
+pad = shaders.constant('CELL_PAD')                    # the value ShaderManager was given, else the default
+cells = np.zeros(n, shaders.struct('CellHeader'))     # a numpy dtype
+```
+
+- `enum(name)` is an `IntEnum`. Python reads each value's number, so a value is a number or an earlier one of its own,
+  as `C = A`.
+- `constant(name)` is an `[extern]` constant's value. A struct's is a dict of its members. A precompiled one is read
+  from a variant, as `shaders.demo[True].constant('fancy')`.
+- `struct(name)` is the dtype of the struct as an item of a buffer (std430): the dtype that `shaders.layout(...)` gives
+  a `[buffer] CellHeader cells[];`. Its arrays are sized by numbers, `{{ N }}`s or consts that are numbers. Its
+  members may be other structs, which needn't be `[extern]`.
+- Only what is `[extern]` is read. Asking for another enum, struct or const raises `TlangAttributeError` at its line.
+- `shaders` reads every module, those with no kernels too, and a group reads the modules under it. A module has what it
+  declares, not what it includes. If two modules declare a name differently, it raises `KeyError` naming them, and
+  `shaders.toaster.grid.enum('Held')` reads one.
 
 ## Dispatching compute
 
@@ -499,7 +532,7 @@ logging.getLogger('tlang').setLevel(logging.INFO)   # build timings, per-stage p
 - `{{ }}` collides with GLSL's nested brace initializers: see [Constants](#constants).
 - An enum is its type in the GLSL, so `f(Profile)` and `f(int)` are one function, and GLSL doesn't check that a value
   is of the right enum. A variable can't have the name of an enum that its module sees, though a struct's member can.
-  An `[extern]` can't be an enum: make it an `int`, and compare it with the values.
+  An `[extern]` constant can't have an enum's type: make it an `int`, and compare it with the values.
 - In a struct's constructor, `S(x = y)` names the member `x`, though GLSL reads it as an assignment to a variable `x`.
   If `S` has no member `x`, it's an error.
 - An `[extern]` of a struct is given each member by Python, those with defaults too.

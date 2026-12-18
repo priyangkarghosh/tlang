@@ -40,6 +40,8 @@ are in `tlang/__init__.py`.
      ├─ resolve_interfaces     per module: merge own + dependency interfaces,
      │                         resolve [in(...)] and [out(...)], emit per-stage GLSL, validate
      │
+     ├─ extern_structs         per module: its [extern] structs, from its rendered text
+     │
      ├─ rank_buffers           project-wide block popularity → preference ranks
      │
      ├─ Planner                per entry point: the modules' text, then the functions it
@@ -185,6 +187,17 @@ expression. A call is written again only when an argument is `name = value` or a
 or more than its members: then it becomes GLSL's positional call, with the defaults in it. Others are left byte for
 byte. The arguments are split with `split_top_level`, and each keeps its line breaks, so the lines after a call keep
 their numbers.
+
+## What Python reads
+
+`compiler/extern_types.py`. An `[extern]` before an enum or a struct leaves its text as it is, and puts its name in
+`FunctionList.extern_types`. An enum's record is the numbers of its values, which `declare_enums` works out. A struct's
+is read once the text is rendered, from the module's text after its includes', so a member may be an include's struct
+and an array may be sized by a `{{ N }}`. `std430.py` lays it out as an item of a buffer, written as `layout()` reads
+one from the driver, so the two dtypes are equal.
+
+The records are part of the `ShaderPlan`, which the cache keeps, so a hit reads them too. Each `Shader` has its own
+module's, and `ShaderGroup` looks in each of its modules for a name.
 
 ## Bindings
 

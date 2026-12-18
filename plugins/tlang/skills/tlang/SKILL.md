@@ -97,6 +97,9 @@ shaders.glow.glow.rasterize(4, instances=n, to=texture, clear=True, sparks=buf, 
   `[buffer] struct Counts { uint a; uint b; };`, bound as `Counts`, whose members the shader names alone: `a`.
 - **`[extern] int SIZE;`** is a constant that Python gives, usable anywhere, as in `[compute(SIZE)]`. Prefer it to
   `#define SIZE {{ SIZE }}`.
+- **`[extern] enum Held { ... };` and `[extern] struct S { ... };`** let Python read them: `shaders.enum('Held')` is an
+  `IntEnum`, `shaders.struct('S')` a numpy dtype, and `shaders.constant('SIZE')` an `[extern]`'s value. Don't declare
+  them again in Python.
 - **`enum Profile { AIR, RADIAL };`** at module scope gives `Profile.AIR`, always with the enum's name, and the type
   `Profile`, an `int` (or a `uint`, as `enum Tile : uint { ... }`) in structs, buffers and functions.
 - **A struct's constructor takes names**, as Python's calls do: `CellHeader(interior, shapeCount=n, shapeStart=s)`.

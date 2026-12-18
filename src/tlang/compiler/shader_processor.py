@@ -16,7 +16,8 @@ from itertools import zip_longest
 from typing import Any
 
 from tlang.compiler.enums import EnumScope, declare_enums, declared_names
-from tlang.compiler.extern_structs import module_structs, struct_literal
+from tlang.compiler.extern_structs import module_structs, struct_literal, struct_values
+from tlang.compiler.extern_types import ExternStruct, extern_enums
 from tlang.compiler.struct_args import StructScope, check_function_structs, declare_structs
 from tlang.frontend.attribute import Attribute
 from tlang.frontend.attribute_handlers import REGISTRY
@@ -103,6 +104,9 @@ class ShaderProcessor:
         self.enums = self._keeping_externs(lambda: declare_enums(self.src_map))
         self.structs = self._keeping_externs(lambda: declare_structs(self.src_map))
         for func in self.funcs.items: check_function_structs(func)
+        self.extern_enums = extern_enums(self.enums, self.funcs.extern_types)
+        # the planner reads them, as their members may be the structs of the module's includes
+        self.extern_structs: dict[str, ExternStruct] = {}
 
         self._process_function_attrs()
         self._process_global_attrs()
@@ -129,6 +133,16 @@ class ShaderProcessor:
         for extern in externs:
             if (now := self.src_map[extern.line].data) != before[extern.line]: extern.trailing = now
         return result
+
+    def hidden(self) -> dict[str, dict[str, int]]:
+        """What it declares without `[extern]`, which Python can't read: the line of each, by kind."""
+        marked = {(decl.kind, decl.name) for decl in self.funcs.extern_types}
+        return {
+            'enum': {e.name: e.line for e in self.enums if ('enum', e.name) not in marked},
+            'struct': {s.name: s.line for s in self.structs if ('struct', s.name) not in marked},
+            'constant': {d.name: d.line for d in self.funcs.decls
+                         if d.kind == 'const' and d.name not in self.externs},
+        }
 
     def declared_names(self) -> dict[str, tuple[str, SourceLocation]]:
         """What the module declares but its enums, by name: what it is, and where."""
@@ -165,29 +179,33 @@ class ShaderProcessor:
             if decl.type_name not in EXTERN_TYPES:
                 structs = structs or self._structs_before()
             of = None if decl.type_name in EXTERN_TYPES else structs
-            try: decl.literal = self._extern_literal(decl, constants, of)
+            try: decl.value, decl.literal = self._extern_value(decl, constants, of)
             except ValueError as exc:
                 problems.append(f"{decl.location}: [extern] {decl.type_name} {decl.name}{exc}")
                 continue
-            decl.value, decl.resolved = constants.get(decl.name, decl.default_value), True
+            decl.resolved = True
             # `trailing` ends in the newline
             self.src_map[decl.line].data = \
                 f'const {decl.type_name} {decl.name} = {decl.literal};{decl.trailing}'
 
         self._report(problems)
 
-    def _extern_literal(
+    def _extern_value(
         self, decl: ExternConst, constants: dict[str, Any],
         structs: dict[str, tuple[int, Any]] | None,
-    ) -> str:
-        """The constant's value in GLSL. Raises ValueError with the end of a message."""
+    ) -> tuple[Any, str]:
+        """The constant's value, a struct's as a dict of its members, and the value in GLSL.
+
+        Raises ValueError with the end of a message.
+        """
         name, kind = decl.name, decl.type_name
         if structs is not None and (kind not in structs or structs[kind][0] >= decl.line):
             raise ValueError(
                 f": '{kind}' is not a struct declared earlier in this module (an [extern] takes "
                 f"{', '.join(sorted(EXTERN_TYPES))} or such a struct)")
         if name not in constants and not decl.has_default:
-            value = f'<{kind}>' if structs is None else f"<a mapping of {kind}'s members>"
+            members = f"<{kind}'s members, as a mapping or an object>"
+            value = f'<{kind}>' if structs is None else members
             default = '' if structs is not None else \
                 f", or give it a default: '[extern] {kind} {name} = ...;'"
             raise ValueError(
@@ -197,10 +215,11 @@ class ShaderProcessor:
         value = constants.get(name, decl.default_value)
         if structs is not None:
             known = {n: s for n, (_, s) in structs.items()}
-            try: return struct_literal(kind, value, known, name)
+            try: values = struct_values(kind, value, known, name)
             except ValueError as exc: raise ValueError(f': {exc}') from None
+            return values, struct_literal(kind, values, known)
         if bad := check_extern_value(kind, value): raise ValueError(f' expects {bad}')
-        return extern_literal(kind, value)
+        return value, extern_literal(kind, value)
 
     def _structs_before(self) -> dict[str, tuple[int, Any]]:
         """The module's structs, with the line each starts on."""

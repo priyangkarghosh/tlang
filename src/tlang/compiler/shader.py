@@ -69,6 +69,9 @@ class Shader:
         # copies, as managers may share a plan
         self._externs = {name: replace(extern) for name, extern in plan.externs.items()}
         self._handles = plan.handles
+        # what `ShaderGroup` reads for Python
+        self._extern_enums, self._extern_structs = plan.enums, plan.structs
+        self._hidden = plan.hidden
 
         self._kernels: dict[str, Kernel] = {}
         self._pipelines: dict[str, Pipeline] = {}

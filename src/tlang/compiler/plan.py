@@ -18,6 +18,7 @@ from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_globals
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
+from tlang.compiler.extern_types import ExternEnum, ExternStruct
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
@@ -75,6 +76,9 @@ class ShaderPlan:
     errors: tuple[Exception, ...] = ()  # only if not strict
     # if it has any, they are all that can be linked
     variants: dict[VariantKey, 'ShaderPlan'] = field(default_factory=dict)
+    enums: dict[str, ExternEnum] = field(default_factory=dict)  # its `[extern] enum`s
+    structs: dict[str, ExternStruct] = field(default_factory=dict)  # its `[extern] struct`s
+    hidden: dict[str, dict[str, int]] = field(default_factory=dict)  # see `ShaderProcessor.hidden`
 
     def all_artifacts(self) -> Iterator[ArtifactPlan]:
         yield from self.artifacts
@@ -88,6 +92,8 @@ def describe_module(process: ShaderProcessor, externs: Mapping[str, ExternConst]
         process.name, {d.name: d for d in decls}, {n: replace(e) for n, e in externs.items()},
         # a `[buffer] vec2 name[];` has another name in the GLSL
         {d.emitted_name: d.name for d in decls if d.kind is InterfaceKind.BUFFER},
+        enums=dict(process.extern_enums), structs=dict(process.extern_structs),
+        hidden=process.hidden(),
     )
 
 

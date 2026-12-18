@@ -18,6 +18,7 @@ from tlang.compiler.binding_registry import rank_buffers
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dependency_manager import DependencyManager
 from tlang.compiler.enums import EnumScope
+from tlang.compiler.extern_types import extern_structs
 from tlang.compiler.struct_args import StructScope
 from tlang.compiler.plan import BuildOptions, Planner, ShaderPlan, VariantKey, describe_module
 from tlang.compiler.shader_processor import ShaderProcessor, first_difference
@@ -59,6 +60,9 @@ class TreePlanner:
         self._check_duplicates()
         self._drop_failed()
         texts = self._fill_in_constants()
+        self._drop_failed()
+        # once the text is rendered, as a `{{ N }}` may size an array
+        self._read_extern_structs(texts)
         self._drop_failed()
         return self._plan_all({name: text for name, text in texts.items() if name in self._modules})
 
@@ -235,6 +239,13 @@ class TreePlanner:
                 at_fault = e.location.module if isinstance(e, TlangError) and e.location else name
                 if at_fault not in self.failures: self._fail(at_fault, e, 'substituting constants')
         return texts
+
+    def _read_extern_structs(self, texts: Mapping[str, str]) -> None:
+        for name, process in self._modules.items():
+            if name not in texts: continue
+            marked = process.funcs.extern_types
+            try: process.extern_structs = extern_structs(texts[name], marked, name)
+            except Exception as e: self._fail(name, e, 'reading its [extern] structs')
 
     def _plan_all(self, texts: dict[str, str]) -> dict[str, ShaderPlan]:
         # ranked over the whole tree, so that a block has the same binding in every kernel

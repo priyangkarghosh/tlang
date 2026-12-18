@@ -7,7 +7,7 @@
 
 import difflib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import regex as re
 
@@ -67,6 +67,7 @@ class EnumDecl:
     values: tuple[str, ...]
     module: str
     line: int
+    numbers: tuple[int | None, ...] = ()  # each value's, where Python can tell it
 
     @property
     def location(self) -> SourceLocation:
@@ -139,8 +140,9 @@ class _Declaration:
         items = self._items(name, open_brace + 1, close)
         values, where = tuple(item[0] for item in items), self._location
         enum = EnumDecl(name, underlying or 'int', values, where.module or '', where.line or 0)
-        edits = [(at, open_brace + 1, ''), *self._values(enum, items), (close, tail.end(), '')]
-        return enum, edits, tail.end()
+        constants, numbers = self._values(enum, items)
+        edits = [(at, open_brace + 1, ''), *constants, (close, tail.end(), '')]
+        return replace(enum, numbers=numbers), edits, tail.end()
 
     def _error(self, message: str) -> TlangSyntaxError:
         return TlangSyntaxError(message, self._location)
@@ -176,8 +178,10 @@ class _Declaration:
                           begins + len(part.rstrip())))
         return items
 
-    def _values(self, enum: EnumDecl, items: list[Item]) -> list[Edit]:
-        """The edits that make each value a constant."""
+    def _values(
+        self, enum: EnumDecl, items: list[Item],
+    ) -> tuple[list[Edit], tuple[int | None, ...]]:
+        """The edits that make each value a constant, and the number of each that can be told."""
         suffix = 'u' if enum.underlying == 'uint' else ''
         known: dict[str, int | None] = {}  # each value's number, where it can be told
         edits: list[Edit] = []
@@ -199,7 +203,7 @@ class _Declaration:
                 glsl = f'{number}{suffix}'
             known[name], previous = number, name
             edits.append((start, end, f'const {enum.underlying} {enum.constant(name)} = {glsl};'))
-        return edits
+        return edits, tuple(known.values())
 
 
 def _evaluate(

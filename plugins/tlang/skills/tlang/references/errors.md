@@ -28,6 +28,10 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `'mix' is used instead of GLSL's own function` | a warning. Rename yours unless that's meant |
 | `[extern] int SIZE is required but 'SIZE' was not supplied` | `ShaderManager('shaders', {'SIZE': 64})` |
 | `[include(lib)] failed to build, so 'demo' cannot either` | fix `lib` |
+| `enum 'Held' isn't an [extern], so Python can't read it` | write `[extern]` before it |
+| `'a' and 'b' declare enum 'Held' differently` | read it from one module: `shaders.a.enum('Held')` |
+| `[extern] enum 'E': Python can't tell the number of 'E.A'` | make the value a number |
+| `[extern] struct 'S': 'float w[N]': Python can't tell the size [N]` | size it by a number, or a const that is one |
 | `'Profile.RADAIL': enum 'Profile' has no value 'RADAIL'. Its values are ...` | use one of them |
 | `enum 'Profile' has the name of a struct at lib:1, so rename one` | an enum shares a name with what its file sees |
 | `an #if can't see 'Profile.AIR', as an enum's values aren't macros` | use an `if`, or a `#define` of the number |

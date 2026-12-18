@@ -1,6 +1,6 @@
 # -------------------------------------------------------------
 # @file          extern_structs.py
-# @description   `[extern] S name;` for a struct S: the host's mapping becomes
+# @description   `[extern] S name;` for a struct S: the host's mapping, or object, becomes
 #                `const S name = S(...);`.
 # @license       MIT
 # -------------------------------------------------------------
@@ -46,29 +46,56 @@ def module_structs(text: str) -> dict[str, StructDef]:
     return structs
 
 
-def struct_literal(type_name: str, value: Any, structs: Mapping[str, StructDef], path: str) -> str:
-    """`value` as a call of S. Raises ValueError with the member it doesn't fit."""
+def _member_of(value: Any, member: str, where: str) -> Any:
+    """A member of a mapping, or an attribute of any other object."""
+    if isinstance(value, Mapping):
+        if member not in value: raise ValueError(f"'{where}' is missing from the mapping given")
+        return value[member]
+    if not hasattr(value, member):
+        given = type(value).__name__
+        raise ValueError(f"'{where}' is missing: the {given} given has no attribute '{member}'")
+    return getattr(value, member)
+
+
+def struct_values(
+    type_name: str, value: Any, structs: Mapping[str, StructDef], path: str,
+) -> dict[str, Any]:
+    """S's members of `value`, as a dict. Raises ValueError with the member it doesn't fit.
+
+    `value` is a mapping, or an object with an attribute of each member, such as a dataclass.
+    What else it has is ignored.
+    """
     struct = structs[type_name]
+    scalars = ', '.join(sorted(EXTERN_TYPES))
     if struct.unsupported:
-        raise ValueError(f"struct {type_name} has members an [extern] can't fill: {'; '.join(struct.unsupported)} "
-                         f"(only {', '.join(sorted(EXTERN_TYPES))} and structs, one per name, no arrays)")
-    if not isinstance(value, Mapping):
-        raise ValueError(f"'{path}' expects a mapping of {type_name}'s members (a config's model_dump(), a "
-                         f"dataclass's asdict()), got {type(value).__name__}")
-    parts = []
+        raise ValueError(f"struct {type_name} has members an [extern] can't fill: "
+                         f"{'; '.join(struct.unsupported)} (only {scalars} and structs, one per "
+                         f"name, no arrays)")
+    values: dict[str, Any] = {}
     for member_type, member in struct.members:
         where = f'{path}.{member}'
-        if member not in value: raise ValueError(f"'{where}' is missing from the mapping given")
-        item = value[member]
+        item = _member_of(value, member, where)
         if member_type in EXTERN_TYPES:
             if (bad := check_extern_value(member_type, item)) is not None:
                 raise ValueError(f"'{where}' ({member_type}) expects {bad}")
-            parts.append(extern_literal(member_type, item))
+            values[member] = item
         elif member_type in structs and structs[member_type].offset < struct.offset:
-            parts.append(struct_literal(member_type, item, structs, where))
+            values[member] = struct_values(member_type, item, structs, where)
         else:
-            raise ValueError(f"'{where}' has type '{member_type}', which is neither {', '.join(sorted(EXTERN_TYPES))} "
-                             f"nor a struct declared earlier in this module")
+            raise ValueError(f"'{where}' has type '{member_type}', which is neither {scalars} nor "
+                             f"a struct declared earlier in this module")
+    return values
+
+
+def struct_literal(
+    type_name: str, values: Mapping[str, Any], structs: Mapping[str, StructDef],
+) -> str:
+    """The call of S, of the members that `struct_values` gave."""
+    parts = []
+    for member_type, member in structs[type_name].members:
+        item = values[member]
+        if member_type in EXTERN_TYPES: parts.append(extern_literal(member_type, item))
+        else: parts.append(struct_literal(member_type, item, structs))
     return f"{type_name}({', '.join(parts)})"
 
 

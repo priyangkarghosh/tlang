@@ -34,8 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shapeStart=s)`. A member may have a default, `uint _pad0 = 0u;`, which a call may leave out. Each call becomes
   GLSL's, with every member in order, and the default doesn't change the struct's layout. In such a constructor,
   `S(x = y)` names the member `x`, where GLSL would assign to a variable `x`.
+- Python reads what a shader marks `[extern]`, so it needn't declare it again. `[extern] enum Held { ... };` is
+  `shaders.enum('Held')`, an `IntEnum`. `[extern] struct CellHeader { ... };` is `shaders.struct('CellHeader')`, the
+  numpy dtype of an item of a buffer of it, as `shaders.layout(...)` gives. `shaders.constant('TILE')` is an `[extern]`
+  constant's value. A group reads the modules under it, those with no kernels too, and raises where two declare a
+  name differently.
+- An `[extern]` of a struct may be given as an object with an attribute of each member, such as a dataclass, as well
+  as a mapping.
 
 ### Changed
+- The value of an `[extern]` of a struct, in `shader.externs`, is a dict of its members, whatever it was given as.
 - tlang needs Python 3.13, and no longer needs `bitarray`.
 - A stage is an attribute of its own, with its settings: `[compute(16, 16)]`, `[vertex]`,
   `[fragment(early_tests=true)]`, `[geometry(in='points')]`, `[tess_control(vertices=3)]` and `[tess_eval]`.
