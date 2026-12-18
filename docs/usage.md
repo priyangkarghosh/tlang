@@ -194,10 +194,12 @@ graph.bind(lights=lights)
   `lights.capacity`.
 - `lights.count` is how many items the shaders wanted, which may be more than fit. Set it, or add to it as items are
   appended. Reset it each frame, before the first pass that adds to it.
-- A `Graph` whose passes write a list copies its count after them. When a graph that holds the list launches later,
-  once the GPU has made that copy, it grows the list to the largest such count, keeping what the list held. So a
-  frame that wants more than fits loses the rest for a frame or two. Growing never waits for the GPU.
-- Outside a graph, call `lights.grow()` once a frame, after the dispatches that write it.
+- A `Graph` whose passes write a list copies its count after them, as does one whose `graph.call()` names it in
+  `writes=`. When a graph that holds the list launches later, once the GPU has made that copy, it grows the list to
+  the largest such count. So a frame that wants more than fits loses the rest for a frame or two. Growing never waits
+  for the GPU, and keeps what the list held, with its count lowered to the items that fitted.
+- A graph takes only a `List` for a `[list]`. Outside a graph, call `lights.grow()` once a frame, after the dispatches
+  that write it.
 - A list doesn't shrink. `layout.offset('count')` is 0, `layout.dtype` is an item's, and `layout.size(n)` the bytes
   of the count and `n` items.
 

@@ -20,7 +20,7 @@ from tlang.frontend.attribute_registry import Diagnostics
 from tlang.errors import SourceLocation, TlangAttributeError, TlangSyntaxError
 from tlang.shader_stages import ShaderStage
 from tlang.shader_utils import (
-    list_count, mask_comments_and_strings, match_brace, split_top_level, statement_end,
+    LIST_COUNT, list_count, mask_comments_and_strings, match_brace, split_top_level, statement_end,
 )
 
 
@@ -359,6 +359,12 @@ def parse_declarator_at(
         )
     member = members[0]
 
+    if kind is InterfaceKind.LIST and member.name == LIST_COUNT:
+        raise TlangAttributeError(
+            f"[list] {member.type_name} {member.name}[]: '{LIST_COUNT}' is a list's own count, so "
+            f"name the list something else",
+            loc,
+        )
     if kind is InterfaceKind.LIST and ''.join(member.array.split()) != '[]':
         raise TlangAttributeError(
             f"[list] {member.type_name} {member.name}{member.array}: a list holds any number of "
@@ -514,7 +520,8 @@ class InterfaceTable:
     def add(self, decl: InterfaceDecl) -> None:
         if (existing := self._decls.get(decl.name)) is not None:
             def hint(d: InterfaceDecl) -> str:
-                return f" (the [{d.kind.value}] shorthand handle for member '{d.source_member}')" if d.source_member else ''
+                if not d.source_member: return ''
+                return f" (the [{d.kind.value}] shorthand handle for member '{d.source_member}')"
             raise TlangAttributeError(
                 f"interface '{decl.name}' is declared twice in this module "
                 f"(first at {existing.location}{hint(existing)}, again at {decl.location}{hint(decl)})",

@@ -4,30 +4,50 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+from functools import cache
+
+import moderngl as mgl
 from OpenGL import GL
 
 from tlang.errors import TlangError
+from tlang.runtime.binding_shadow import BUFFERS, shadow_for
 from tlang.runtime.buffer import MOST_BYTES, Buffer
 from tlang.runtime.buffer_layout import BufferLayout
 from tlang.runtime.graph_ops import gl_function
 from tlang.runtime.pinned_buffer import create_pinned_buffer
+from tlang.shader_utils import LIST_COUNT
 
 COUNT_BYTES = 4  # the uint count a [list] starts with
 MOST_PENDING = 4  # copies of the count that the GPU may not have made yet
 UPDATE_BARRIER = int(GL.GL_BUFFER_UPDATE_BARRIER_BIT)
 _COMMANDS_COMPLETE = int(GL.GL_SYNC_GPU_COMMANDS_COMPLETE)
 _EXPIRED, _FAILED = int(GL.GL_TIMEOUT_EXPIRED), int(GL.GL_WAIT_FAILED)
+_ALL_BARRIERS = int(GL.GL_ALL_BARRIER_BITS)
+_CLAMP = '''#version 430
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) buffer Counted { uint count; };
+uniform uint room;
+void main() { count = min(count, room); }
+'''
 
 
 def _is_list(layout: BufferLayout) -> bool:
     # a uint count, then items: what a [list] declares
-    try: return layout.offset('count') == 0 and layout.offset(layout.name) == layout.size(0)
+    try: return layout.offset(LIST_COUNT) == 0 and layout.offset(layout.name) == layout.size(0)
     except (KeyError, TypeError): return False
 
 
+@cache
+def _clamp(ctx: mgl.Context) -> mgl.ComputeShader:
+    # lowers a count to the items a list had room for
+    return ctx.compute_shader(_CLAMP)
+
+
 class _Counts:
-    """Copies of a list's count, each read once the GPU has made it. Calls GL directly, as a
-    graph's launch does."""
+    """Copies of a list's count, each read once the GPU has made it.
+
+    Calls GL directly, as a graph's launch does.
+    """
 
     def __init__(self, ctx) -> None:
         self._copies = create_pinned_buffer(ctx, COUNT_BYTES * MOST_PENDING, write=False)
@@ -35,7 +55,7 @@ class _Counts:
         self._free = list(range(MOST_PENDING))
 
     def copy(self, buffer: int) -> None:
-        """Copies the count in `buffer`, unless the GPU is too far behind to have made the others."""
+        """Copies the count in `buffer`, unless the GPU is too far behind with the others."""
         if not self._free: return
         slot = self._free.pop()
         at = slot * COUNT_BYTES
@@ -90,10 +110,10 @@ class List(Buffer):
         return (self.size - start) // (self._layout.size(1) - start)
 
     def grow(self) -> bool:
-        """Grows it to the count of an earlier call, and whether it had to. Doesn't wait for the GPU.
+        """Grows it to the count of an earlier call, and whether it had to. Never waits for the GPU.
 
-        A `Graph` does this itself. Call it only for a list that kernels use outside a graph, once a
-        frame after them.
+        A `Graph` does this itself. Call it only for a list that kernels use outside a graph, once
+        a frame after them.
         """
         gl_function('glMemoryBarrier')(UPDATE_BARRIER)
         self._copy_count()
@@ -111,7 +131,18 @@ class List(Buffer):
         if (size := self._layout.size(count)) > MOST_BYTES:
             raise TlangError(f"[list] '{name}' counted {count} items, more than a buffer holds. "
                              f"Reset {name}.count each frame, before the first pass adds to it")
+        room = self.capacity
+        gl_function('glMemoryBarrier')(_ALL_BARRIERS)
         self._resize(size, keep=True)
+        # what was read as items stays so, until a shader sets the count again: the items past
+        # the old room are zeros
+        clamp = _clamp(self._gl.ctx)
+        clamp['room'].value = room
+        self._gl.bind_to_storage_buffer(0)
+        clamp.run(1)
+        shadow_for(self._gl.ctx).slots.pop(0, None)  # a kernel that had 0 binds it again
+        BUFFERS.bump()
+        gl_function('glMemoryBarrier')(_ALL_BARRIERS)
         return True
 
     def release(self) -> None:

@@ -17,7 +17,7 @@ from tlang.errors import TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.reflection import block_variables, program_resources
 from tlang.runtime.resource_kinds import type_name
-from tlang.shader_utils import list_count
+from tlang.shader_utils import LIST_COUNT, list_count
 
 _PART = re.compile(r'[A-Za-z_]\w*|(?<=\[)\d+')
 _TYPE = re.compile(r'([a-z]*?)(vec|mat)(\d)(?:x(\d))?$')
@@ -134,7 +134,7 @@ def layout_of(artifact, name: str) -> BufferLayout:
 
     # a [list]'s count is `count` in Python, as in its shaders
     count = list_count(name)
-    variables = [v._replace(path=('count', *v.path[1:])) if v.path[0] == count else v for v in variables]
+    variables = [v._replace(path=(LIST_COUNT, *v.path[1:])) if v.path[0] == count else v for v in variables]
 
     # `[buffer] S name;` has the members of S
     if len({v.path[0] for v in variables}) == 1 and variables[0].path[0] == name \

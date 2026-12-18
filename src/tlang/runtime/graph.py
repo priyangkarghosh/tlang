@@ -24,7 +24,7 @@ from tlang.runtime.double import Double
 from tlang.runtime.draw_targets import Colour, Rect, targets_of
 from tlang.runtime.graph_ops import Op, SharedOps, gl_function, texture_runs
 from tlang.runtime.graph_passes import (
-    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, resources_of,
+    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, lists_of, resources_of,
 )
 from tlang.runtime.kernel import Kernel, invalidate_bindings
 from tlang.runtime.list import UPDATE_BARRIER, List
@@ -82,6 +82,17 @@ def _check_released(resources: Iterable[Any]) -> None:
         raise TlangBindingError(
             f'{resource!r} is in the graph and was released: clear() the graph and lay it out '
             f'again, or bind() another')
+
+
+def _check_lists(p: Shaded) -> None:
+    # a plain buffer would never grow
+    for name in lists_of(p.artifact):
+        value = p.buffers[name][0]
+        if isinstance(value, List): continue
+        k = p.artifact
+        raise TlangBindingError(
+            f"{k._KIND.lower()} '{k.name}' declares '{name}' a [list], so it takes a List, which "
+            f"grows, not {value!r}", SourceLocation(module=k.name))
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -316,6 +327,7 @@ class Graph:
             if isinstance(p, Shaded):
                 self._resolve(p)
                 p.accesses = p.find_accesses()
+                _check_lists(p)
 
         seen: dict[Resource, list[tuple[Access, Pass]]] = {}
         floor, last, merged = 0, -1, self._merged()
@@ -406,9 +418,16 @@ class Graph:
         self._held = list(held.values())
         self._sized = [r for r in self._held if isinstance(r, (Buffer, mgl.Buffer))]
         self._sizes = [(buffer.glo, buffer.size) for buffer in self._sized]
-        self._lists = [r for r in self._held if isinstance(r, List)]
+        # a list that only graph.call() uses grows too
+        called = [r for p in self._passes if isinstance(p, Call) for r in p.resources]
+        lists = {id(r): r for r in (*self._held, *called) if isinstance(r, List)}
+        self._lists = list(lists.values())
+        # a launch that writes one of a swapped pair may write either
         written = {a.resource for p in self._passes for a in p.accesses if a.write}
-        self._counted = [r for r in self._lists if resources_of(r)[0] in written]
+        partner = self._swapped()
+        counted = [r for r in self._lists if resources_of(r)[0] in written]
+        counted += [partner[id(r)] for r in counted if id(r) in partner]
+        self._counted = list({id(r): r for r in counted}.values())
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],

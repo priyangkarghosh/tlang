@@ -45,8 +45,10 @@ if (at < uint(lights.length())) lights[at] = light;
 
 - `count` is how many the shaders wanted, which may pass `length()`: read `min(count, length())` items. A shader
   sets it, or adds to it, and resets it each frame.
-- Python makes it with `tlang.List(shaders.layout('lights'), capacity=n)`. A `Graph` that launches with it grows it
-  to a recent count, a frame or two late, keeping what it held, without waiting for the GPU. It never shrinks.
+- Python makes it with `tlang.List(shaders.layout('lights'), capacity=n)`, and a graph takes nothing else for it.
+  A `Graph` that launches with it grows it to a recent count, a frame or two late, keeping what it held, without
+  waiting for the GPU. It never shrinks.
+- `graph.call(f, writes=[lights])` grows it too, for a list that a function's own dispatches write.
 - `[list]` takes `Type name[];` and memory qualifiers, which go on both members. No struct form, no layout.
 
 ## Varyings

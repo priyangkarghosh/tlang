@@ -21,6 +21,9 @@ def _blank(match: re.Match) -> str:
     return _NOT_NEWLINE.sub(' ', match.group())
 
 
+LIST_COUNT = 'count'  # what shaders and Python call a [list]'s count
+
+
 def list_count(name: str) -> str:
     """The GLSL name of the count of the `[list]` `name`, which shaders write as `name.count`."""
     # drivers reject a name with two underscores together

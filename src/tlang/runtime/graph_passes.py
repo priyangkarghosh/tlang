@@ -20,6 +20,7 @@ from tlang.runtime.draw_targets import screen, targets_of
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import TEXTURE_TYPES
+from tlang.shader_utils import list_count
 
 INDIRECT_BYTES = 16  # three uints, or a draw's four
 _REFERENCED = (
@@ -188,6 +189,7 @@ class _Usage:
         self.images = {artifact._image_names.get(name, name) for name in images}
         # per block, the byte ranges used and whether each may be written
         self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
+        self.lists: frozenset[str] = frozenset()
         handles = {binding: handle for handle, binding in artifact.bindings.items()}
 
         blocks = {b.index: b for b in map(artifact.mglo.__getitem__, artifact.mglo)
@@ -201,8 +203,10 @@ class _Usage:
             member = name.removeprefix(blocks[index].name + '.').split('.')[0].split('[')[0]
             held = members[index].setdefault(member, [offset, 0])
             held[0], held[1] = min(held[0], offset), held[1] | any(stages)
+        lists = set()
         for index, held in members.items():
             if (handle := handles.get(blocks[index].binding)) is None: continue
+            if list_count(handle) in held: lists.add(handle)
             starts = sorted(lo for lo, _ in held.values())
             self.blocks[handle] = [
                 # a member the scan didn't find counts as written
@@ -210,6 +214,12 @@ class _Usage:
                  writes.get(blocks[index].name, {}).get(member, True))
                 for member, (lo, used) in held.items() if used
             ]
+        self.lists = frozenset(lists)
+
+
+def lists_of(artifact: Artifact) -> frozenset[str]:
+    """The names of the `[list]`s it uses."""
+    return _usage(artifact).lists
 
 
 def _usage(artifact: Artifact) -> _Usage:

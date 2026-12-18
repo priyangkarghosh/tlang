@@ -1,18 +1,18 @@
 # -------------------------------------------------------------
 # @file          test_list.py
-# @description   `[list] Type name[];`: its GLSL, `name.count`, and a List that a Graph grows to its count.
+# @description   `[list] Type name[];`: its GLSL, `name.count`, and a List that a Graph grows.
 # -------------------------------------------------------------
 
 import numpy as np
 import pytest
 
-from tlang import Buffer, Graph, List
+from tlang import Buffer, Double, Graph, List
 from tlang.runtime import gl_raw
 from tlang.runtime.graph_ops import gl_function
 from tlang.compiler.access_scan import scan_writes
 from tlang.compiler.list_counts import rewrite_list_counts
 from tlang.compiler.shader_processor import ShaderProcessor
-from tlang.errors import TlangAttributeError, TlangError
+from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
 from tlang.frontend.interface_registry import InterfaceKind
 
 N = 1000  # items a frame appends, past the room a list starts with
@@ -65,6 +65,7 @@ def test_a_variable_of_a_lists_name_keeps_its_count():
     ("[list] struct S { uint a[]; };\n", "\\[list\\]: expected 'Type name\\[\\];' after it"),
     ("[list] uint a[], b[];\n", "declares 2 members"),
     ("[list] flat uint ids[];\n", "interpolation qualifier 'flat' is only legal"),
+    ("[list] uint count[];\n", "'count' is a list's own count, so name the list something else"),
 ])
 def test_a_list_that_isnt_one_name_of_any_number_is_refused(src, says):
     with pytest.raises(TlangAttributeError, match=says): ShaderProcessor('demo', src, strict=True)
@@ -121,7 +122,8 @@ def _held(held: List, k, name: str = 'ids') -> tuple[int, list[int]]:
     # its count, and those of its items that it has room for, as whole numbers
     layout = k.layout(name)
     count = int(np.frombuffer(held.read(4), np.uint32)[0])
-    items = np.frombuffer(held.read(), layout.dtype, offset=layout.size(0))[:min(count, held.capacity)]
+    items = np.frombuffer(held.read(), layout.dtype, offset=layout.size(0))
+    items = items[:min(count, held.capacity)]
     return count, sorted(int(item) for item in (items if items.ndim == 1 else items[:, 0]))
 
 
@@ -136,7 +138,8 @@ def _appending(k, held: List, points: List | None = None) -> Graph:
 @pytest.mark.gl
 def test_a_lists_layout_has_its_count_first(k):
     ids, points, pairs = k.layout('ids'), k.layout('points'), k.layout('pairs')
-    assert ids.offset('count') == 0 and ids.offset('ids') == ids.size(0) == 4 and ids.dtype == np.uint32
+    assert ids.offset('count') == 0 and ids.offset('ids') == ids.size(0) == 4
+    assert ids.dtype == np.uint32
     assert points.size(0) == 16 and points.dtype == np.dtype((np.float32, (4,)))
     assert pairs.size(0) == 16 and pairs.dtype.names == ('a', 'b')
 
@@ -165,7 +168,7 @@ def test_a_graph_grows_a_list_to_the_count_its_shaders_wrote(gl_ctx, k):
 
 
 @pytest.mark.gl
-def test_a_list_keeps_what_it_held_when_a_graph_that_reads_it_grows_it(gl_ctx, k):
+def test_a_graph_that_reads_a_list_and_grows_it_reads_what_it_held(gl_ctx, k):
     ids = List(k.layout('ids'), capacity=ROOM)
     plain = Buffer(8)
     writer = _appending(k, ids)
@@ -173,15 +176,17 @@ def test_a_list_keeps_what_it_held_when_a_graph_that_reads_it_grows_it(gl_ctx, k
     reader.bind(ids=ids, plain=plain)
     reader.dispatch(k.main.seen)
 
+    seen = []
     for _ in range(2):
         writer.launch(_wanted=N)
         gl_ctx.finish()
         reader.launch()
         gl_ctx.finish()
-        count, room = np.frombuffer(plain.read(), np.uint32).tolist()
-        assert count == N
-    # the reader grew it, as only the writer copies the count
-    assert room >= N
+        seen.append(np.frombuffer(plain.read(), np.uint32).tolist())
+        count, items = _held(ids, k)
+        assert len(set(items)) == count  # no zeros taken for items
+    # the reader grew it, as only the writer copies the count, and read the items that had fitted
+    assert seen[0][0] == ROOM and seen[0][1] >= N and seen[1][0] == N
 
 
 @pytest.mark.gl
@@ -192,6 +197,45 @@ def test_a_list_in_two_graphs_grows_once_either_sees_its_count(gl_ctx, k):
         for graph in graphs: graph.launch(_wanted=N)
         gl_ctx.finish()
     assert _held(ids, k) == (N, list(range(N)))
+
+
+@pytest.mark.gl
+def test_both_of_a_swapped_pair_of_lists_grow(gl_ctx, k):
+    pair = Double(lambda: List(k.layout('ids'), capacity=ROOM))
+    graph = Graph()
+    graph.bind(ids=pair.now, points=List(k.layout('points'), capacity=ROOM))
+    graph.swap(pair)
+    graph.dispatch(k.main.restart)
+    graph.dispatch_for(k.main.append, N)
+    for _ in range(4):
+        graph.launch(_wanted=N)
+        gl_ctx.finish()
+    assert [_held(ids, k) for ids in pair] == [(N, list(range(N)))] * 2
+
+
+@pytest.mark.gl
+def test_a_list_that_only_a_call_writes_grows(gl_ctx, k):
+    ids, points = List(k.layout('ids'), capacity=ROOM), List(k.layout('points'), capacity=ROOM)
+
+    def append() -> None:
+        k.main.restart.dispatch(ids=ids, points=points)
+        k.main.append.dispatch_for(N, ids=ids, points=points, _wanted=N)
+
+    graph = Graph()
+    graph.call(append, reads=[], writes=[ids])
+    for _ in range(3):
+        graph.launch()
+        gl_ctx.finish()
+    assert _held(ids, k) == (N, list(range(N)))
+
+
+@pytest.mark.gl
+def test_a_graph_refuses_a_plain_buffer_for_a_list(k):
+    graph = Graph()
+    graph.bind(ids=Buffer(k.layout('ids').size(ROOM)), plain=Buffer(8))
+    graph.dispatch(k.main.seen)
+    says = "kernel 'seen' declares 'ids' a \\[list\\], so it takes a List, which grows"
+    with pytest.raises(TlangBindingError, match=says): graph.launch()
 
 
 @pytest.mark.gl
@@ -210,7 +254,8 @@ def test_a_list_grows_without_a_graph_when_asked(gl_ctx, k):
 @pytest.mark.gl
 def test_a_list_grows_with_an_error_of_someone_elses_left_in_gl(gl_ctx, k):
     ids = List(k.layout('ids'), capacity=ROOM)
-    k.main.append.dispatch_for(N, ids=ids, points=List(k.layout('points'), capacity=ROOM), _wanted=N)
+    points = List(k.layout('points'), capacity=ROOM)
+    k.main.append.dispatch_for(N, ids=ids, points=points, _wanted=N)
     ids.grow()
     gl_ctx.finish()
     gl_function('glBindBuffer')(0xDEAD, 0)  # GL_INVALID_ENUM, left pending
@@ -235,7 +280,8 @@ def test_a_count_past_what_a_buffer_holds_says_how_to_fix_it(gl_ctx, k):
     graph.dispatch(k.main.runaway)
     graph.launch()
     gl_ctx.finish()
-    says = "\\[list\\] 'ids' counted 4294967280 items, more than a buffer holds. Reset ids.count each frame"
+    says = ("\\[list\\] 'ids' counted 4294967280 items, more than a buffer holds. "
+            "Reset ids.count each frame")
     with pytest.raises(TlangError, match=says): graph.launch()
 
 
