@@ -77,6 +77,8 @@ frame.launch(exposure=1.5)  # every frame
 - **Modules.** `[include(other)]` takes in another file, and what you call of it is all you get.
 - **Constants from Python.** `[extern] int SIZE;` is set by `ShaderManager(constants=...)`.
   `[extern(precompile=[...])]` builds a variant for each value.
+- **Declared once.** Python reads what a shader marks `[extern]`: `shaders.enum('Held')` is an
+  `IntEnum`, `shaders.struct('Cell')` a numpy dtype and `shaders.constant('SIZE')` a value.
 - **Textures and drawing.** `Texture(size, 'rgba16f')` is zeros until you fill it, and
   `pipeline.rasterize(3, to=texture)` draws to it, with the blending the shader asks for.
 - **printf.** `printf("depth %f\n", d)` in a shader prints from Python when built with `debug=True`,

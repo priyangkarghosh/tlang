@@ -98,6 +98,22 @@ tlang gets the layout from the driver, so don't count bytes, or write a dtype, b
   A buffer of a header and items is read as `np.frombuffer(buf.read(), layout.dtype, offset=layout.size(0))`.
 - A `vec3` in an array has 4 components, as in memory.
 
+## Enums, constants and structs
+
+```python
+Held = shaders.enum('Held')                    # an [extern] enum, as an IntEnum
+shaders.constant('SCALE')                      # an [extern] constant: the value given, else its default
+cells = np.zeros(n, shaders.struct('Cell'))    # an [extern] struct, laid out as an item of a buffer
+shaders.toaster.grid.enum('Held')              # only from the modules under toaster.grid
+```
+
+Python reads only what is `[extern]`, so declare it once, in the shader, and not again in Python. What each takes is
+in `resources.md`.
+
+- A name that two modules declare differently raises, so read it from one of them, as in the last line.
+- A module of declarations alone, with no kernels, counts.
+- A precompiled constant is read from a variant: `shaders.grid[2].constant('mode')`.
+
 ## Running a kernel
 
 ```python

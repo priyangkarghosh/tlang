@@ -1,6 +1,6 @@
 ---
 name: tlang
-description: Write, debug, and build .tlang shader files — a GLSL preprocessor for Python/ModernGL that keeps every pipeline stage in one file using [vertex], [fragment] and [compute(...)] attributes, with [varyings] and [buffer] declarations, cross-file [include], [extern] constants, and Texture, Buffer and Graph objects to run it all. Use this whenever you encounter a .tlang file, the tlang package, ShaderManager/Shader/Kernel/Pipeline/Graph, or are asked to write, fix, or compile GLSL compute/vertex/fragment/geometry/tessellation shaders in a project that has tlang as a dependency — including when the user just says "the shader" or "the compute kernel" and the repo contains .tlang files.
+description: Write, debug, and build .tlang shader files — a GLSL preprocessor for Python/ModernGL that keeps every pipeline stage in one file using [vertex], [fragment] and [compute(...)] attributes, with [varyings] and [buffer] declarations, cross-file [include], [extern] constants, enums and structs that Python reads, and Texture, Buffer and Graph objects to run it all. Use this whenever you encounter a .tlang file, the tlang package, ShaderManager/Shader/Kernel/Pipeline/Graph, or are asked to write, fix, or compile GLSL compute/vertex/fragment/geometry/tessellation shaders in a project that has tlang as a dependency — including when the user just says "the shader" or "the compute kernel" and the repo contains .tlang files.
 ---
 
 # tlang
@@ -87,6 +87,27 @@ void shine() {
 shaders.glow.glow.rasterize(4, instances=n, to=texture, clear=True, sparks=buf, tint=(1, 0.8, 0.4, 1))
 ```
 
+## Reading declarations from Python
+
+```glsl
+// shaders/grid.tlang
+[extern] enum Held { SPANS, MEDIUM };
+[extern] float SCALE = 0.5;
+
+[extern]
+struct Cell { int interior; uint start; Held held; };
+```
+
+```python
+Held = shaders.enum('Held')                    # an IntEnum: Held.MEDIUM == 1
+shaders.constant('SCALE')                      # 0.5, or the value ShaderManager was given
+cells = np.zeros(n, shaders.struct('Cell'))    # a numpy dtype, laid out as an item of a buffer
+cells['held'] = Held.MEDIUM
+```
+
+Python reads only what the shader marks `[extern]`, so declare it once, there, and not again in Python. Kernels and
+pipelines need no mark. The rules are in `references/resources.md`.
+
 ## Rules that prevent the frequent mistakes
 
 **Declaring**
@@ -97,9 +118,9 @@ shaders.glow.glow.rasterize(4, instances=n, to=texture, clear=True, sparks=buf, 
   `[buffer] struct Counts { uint a; uint b; };`, bound as `Counts`, whose members the shader names alone: `a`.
 - **`[extern] int SIZE;`** is a constant that Python gives, usable anywhere, as in `[compute(SIZE)]`. Prefer it to
   `#define SIZE {{ SIZE }}`.
-- **`[extern] enum Held { ... };` and `[extern] struct S { ... };`** let Python read them: `shaders.enum('Held')` is an
-  `IntEnum`, `shaders.struct('S')` a numpy dtype, and `shaders.constant('SIZE')` an `[extern]`'s value. Don't declare
-  them again in Python.
+- **Python reads only what is `[extern]`**: `[extern] enum Held { ... };`, `[extern] struct S { ... };` and
+  `[extern] int SIZE;` are `shaders.enum('Held')`, `shaders.struct('S')` and `shaders.constant('SIZE')`. Mark what
+  Python needs rather than copy it there. An enum's values must be plain numbers, and a struct's arrays need sizes.
 - **`enum Profile { AIR, RADIAL };`** at module scope gives `Profile.AIR`, always with the enum's name, and the type
   `Profile`, an `int` (or a `uint`, as `enum Tile : uint { ... }`) in structs, buffers and functions.
 - **A struct's constructor takes names**, as Python's calls do: `CellHeader(interior, shapeCount=n, shapeStart=s)`.
@@ -132,7 +153,7 @@ shaders.glow.glow.rasterize(4, instances=n, to=texture, clear=True, sparks=buf, 
 - **A dispatch already has the right barrier** for buffers, images and atomic counters. Pass `barrier=` only for
   another (indirect dispatches need `COMMAND_BARRIER_BIT`), or `False` for none.
 - **Size buffers with `shaders.layout('name')`**: `.size(n)` in bytes, `.offset('member')` and a numpy `.dtype`.
-  Don't count bytes by hand.
+  An `[extern] struct`'s is `shaders.struct('Name')`. Don't count bytes by hand.
 - **Make textures with `tlang.Texture(size, 'rgba16f')`** and buffers with `tlang.Buffer(size)`.
 - **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's `pipeline.render(vao)`, not
   `vao.render()`, which draws with whatever is bound.
@@ -164,8 +185,8 @@ It takes `%d`, `%u`, `%f`, `%x` and `%%`. Without `debug=True` it costs nothing,
 | Question | Read |
 |---|---|
 | Every attribute, its arguments and defaults | `references/attributes.md` (generated: don't edit) |
-| Declaring buffers, varyings and constants | `references/resources.md` |
-| `ShaderManager`, binding, `Texture`, `Buffer`, `rasterize`, `Graph`, `printf` | `references/runtime.md` |
+| Declaring buffers, varyings, constants and enums, and what Python reads of them | `references/resources.md` |
+| `ShaderManager`, binding, `Texture`, `Buffer`, `enum()`, `struct()`, `rasterize`, `Graph`, `printf` | `references/runtime.md` |
 | What an error means | `references/errors.md` |
 | Whole shaders to copy | `references/patterns.md` |
 

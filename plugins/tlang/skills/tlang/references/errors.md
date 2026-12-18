@@ -28,10 +28,12 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `'mix' is used instead of GLSL's own function` | a warning. Rename yours unless that's meant |
 | `[extern] int SIZE is required but 'SIZE' was not supplied` | `ShaderManager('shaders', {'SIZE': 64})` |
 | `[include(lib)] failed to build, so 'demo' cannot either` | fix `lib` |
-| `enum 'Held' isn't an [extern], so Python can't read it` | write `[extern]` before it |
-| `'a' and 'b' declare enum 'Held' differently` | read it from one module: `shaders.a.enum('Held')` |
-| `[extern] enum 'E': Python can't tell the number of 'E.A'` | make the value a number |
-| `[extern] struct 'S': 'float w[N]': Python can't tell the size [N]` | size it by a number, or a const that is one |
+| `[extern] enum 'E': Python can't tell the number of 'E.B'. Make it a number, or an earlier value of its own` | `B = A + 1` and `1 << 2` aren't read: write the number |
+| `[extern] struct 'S': 'float w[N * 2]': Python can't tell the size [N * 2]` | a number, a `{{ N }}`, an `[extern] int` or `const int N = 4;`. `w[]` belongs to the buffer |
+| `[extern] struct 'S': 'sampler2D t': numpy has no type for a 'sampler2D'` | leave it out of the struct |
+| `[extern] enum E: only a constant takes precompile=[...]` | drop `precompile` |
+| `[extern]: expected 'Type NAME;', 'enum Name { ... };' or 'struct Name { ... };' after it` | name the struct, on the attribute's line or the next |
+| `[extern] Optics optics: 'optics.trace.relax' is missing: the Trace given has no attribute 'relax'` | give every member, by key or attribute |
 | `'Profile.RADAIL': enum 'Profile' has no value 'RADAIL'. Its values are ...` | use one of them |
 | `enum 'Profile' has the name of a struct at lib:1, so rename one` | an enum shares a name with what its file sees |
 | `an #if can't see 'Profile.AIR', as an enum's values aren't macros` | use an `if`, or a `#define` of the number |
@@ -49,6 +51,20 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 
 `AttributeError: 'demo' is precompiled for each value of its constants (mode in [1, 2]): pick one` wants
 `shaders.demo[1].cs_go`.
+
+## Reading from Python
+
+What `shaders.enum()`, `constant()` and `struct()` raise. The first two are `TlangAttributeError`s at the line of the
+declaration, and the rest `KeyError`s.
+
+| Message | Do |
+|---|---|
+| `enum 'Shape' isn't an [extern], so Python can't read it: write '[extern] enum Shape { ... };'` | that |
+| `constant 'LANES' isn't an [extern], so Python can't read it: declare it as one, such as '[extern] int LANES = 4;'` | that |
+| `'a' and 'b' declare enum 'Held' differently: get it from one of them, as in shaders.a.enum('Held')` | that, or make them the same |
+| `no [extern] enum 'Hld' under 'toaster'. Did you mean 'Held'?` | check the name, and the group it's asked of |
+| `no [extern] struct 'Cell', as module 'grid' failed to build` | `strict=False` with an error in `grid`: fix it |
+| `'mode' is precompiled for each of [1, 2]: pick one, as in shaders.grid[1].constant('mode')` | that |
 
 ## Texels
 

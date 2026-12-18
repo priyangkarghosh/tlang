@@ -5,8 +5,10 @@
 | `[buffer] vec2 positions[];` | a buffer, that Python binds as `positions` |
 | `[buffer] struct Counts { uint a; uint b; };` | a buffer of several members, that Python binds as `Counts` |
 | `[varyings] struct VertexOut { vec3 color; };` | what one stage hands the next |
-| `[extern] int SIZE;` | a constant that Python gives |
+| `[extern] int SIZE;` | a constant that Python gives, and can read |
 | `enum Profile { AIR, RADIAL = 4 };` | named values, `Profile.AIR`, and a type, `Profile` |
+| `[extern] enum Held { SPANS, MEDIUM };` | an enum that Python reads too, as an `IntEnum` |
+| `[extern] struct Cell { int a; uint b; };` | a struct that Python reads too, as a numpy dtype |
 | `uniform float time;`, `shared uint total;` | plain GLSL, at module scope |
 | `layout(std140) uniform Lights { vec4 positions[16]; };` | a uniform block, plain GLSL too. Python binds it as a buffer |
 
@@ -85,9 +87,11 @@ shared vec3 found[optics.directions];
 
 ```python
 ShaderManager('shaders', {'optics': {'directions': 64, 'trace': {'steps': 256, 'relax': 1.6}}})
+ShaderManager('shaders', {'optics': Optics(directions=64, trace=Trace(steps=256, relax=1.6))})   # dataclasses
 ```
 
-Other keys and attributes are ignored. It takes no arrays and no defaults.
+Other keys and attributes are ignored, and a member that is missing raises. It takes no arrays and no defaults.
+`shaders.constant('optics')` gives it back as a dict.
 
 **Variants:** `precompile=[...]` builds the file once for each value, for a branch that the driver can then remove.
 
@@ -125,6 +129,7 @@ Profile next(Profile p) { return p == Profile.LINEAR ? Profile.AIR : Profile(p +
   a driver's message gives.
 - An `#if` can't see a value, and an attribute takes none but `[compute(...)]` and `[glsl(...)]`. An `[extern]` constant
   can't have an enum's type: make it an `int`.
+- `[extern] enum Held { ... };` is one that Python reads too. See below.
 
 ## Constructing structs
 
@@ -170,19 +175,62 @@ shader.externs['SIZE'].value
 kernel.bindings, kernel.uniform_blocks     # the buffers and uniform blocks a kernel uses, by name
 ```
 
-**What is `[extern]`, Python reads**, so don't declare it again in Python:
+## What Python reads: `[extern]`
+
+Python reads an enum, a struct or a constant only if the shader marks it `[extern]`, so declare it once, in the shader,
+and not again in Python. Kernels and pipelines need no mark. Asking for one that isn't `[extern]` raises at its line.
+
+**An enum**, as an `IntEnum`:
 
 ```glsl
-[extern] enum Held { SPANS, MEDIUM };
-[extern] struct CellHeader { int interiorShape; uint shapeStart; Held held; };
+[extern] enum Held { SPANS, MEDIUM, FLAT = 4, LEVEL };   // 0, 1, 4, 5
 ```
 
 ```python
-Held = shaders.enum('Held')                        # an IntEnum
-dtype = shaders.struct('CellHeader')               # as an item of a buffer (std430), as layout() gives
-shaders.constant('SIZE')                           # an [extern] constant: given, else its default
-shaders.toaster.grid.enum('Held')                  # from one module, where two declare it differently
+Held = shaders.enum('Held')
+Held.MEDIUM                                             # <Held.MEDIUM: 1>
 ```
 
-An enum's values are numbers, or earlier values of its own. A struct's arrays are sized by numbers, `{{ N }}`s or
-consts that are numbers. Asking for what isn't `[extern]` raises at its line.
+Its values must be plain: left out, a number (`-1`, `0x3`, `2u`), or an earlier value named alone (`B = A`). Python
+can't tell `B = A + 1` or `1 << 2`: write the number.
+
+**A constant**: the value given, else its default.
+
+```glsl
+[extern] int CELLS;
+[extern] float SCALE = 0.5;
+[extern(precompile=[1, 2])] int mode;
+```
+
+```python
+shaders = ShaderManager('shaders', {'CELLS': 64})
+shaders.constant('CELLS'), shaders.constant('SCALE')    # 64, 0.5
+shaders.grid[2].constant('mode')                        # a precompiled one, from its variant
+```
+
+A struct's is a dict of its members. A plain `const int LANES = 4;` isn't read: make it `[extern] int LANES = 4;`.
+
+**A struct**, as the numpy dtype of an item of a buffer (std430), which is what `layout('cells').dtype` gives for a
+`[buffer] Cell cells[];`:
+
+```glsl
+const int LANES = 4;
+
+[extern]
+struct Cell { int interior; uint start; Held held; float weights[LANES]; };
+```
+
+```python
+cells = np.zeros(n, shaders.struct('Cell'))
+cells['held'] = Held.MEDIUM
+buffer = tlang.Buffer(cells)
+```
+
+- An array's size is a number, a `{{ N }}`, an `[extern] int`, or a `const int` that is a number. Not `w[]`, nor
+  `w[N * 2]`. An array without a size belongs to the buffer: `[buffer] Cell cells[];`.
+- Its members are scalars, vectors, matrices, enums (an `int`, or a `uint`) and structs, which need no `[extern]` of
+  their own. A `bool` is read as a `uint`. No samplers or images.
+
+**Where they're read from.** `shaders.enum('Held')` looks in every module, and `shaders.toaster.grid.enum('Held')` only
+under `toaster.grid`. A module of declarations alone, with no kernels, counts too. Two modules that declare one name
+differently make it raise: read it from one of them.
