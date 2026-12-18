@@ -43,6 +43,8 @@ STALE_TEMP_SECONDS = 3600
 TEMP_PREFIX = '.tmp-'
 # packages that shape the GLSL or its reflection
 DEPENDENCIES = ('jinja2', 'regex', 'moderngl')
+# CPython's Py_TPFLAGS_HEAPTYPE: a class written in Python, not in C
+_HEAP_TYPE = 1 << 9
 
 
 @dataclass(frozen=True)
@@ -221,6 +223,13 @@ def dependency_versions() -> tuple[tuple[str, str], ...]:
     return _dependency_versions
 
 
+def _held_in_attributes(value: Any) -> bool:
+    """Whether all `value` holds is in its `__dict__`, as for a dataclass or a pydantic model."""
+    if callable(value) or isinstance(value, Enum) or not hasattr(value, '__dict__'): return False
+    # a base written in C, such as numpy's array, holds what it has outside the __dict__
+    return all(cls.__flags__ & _HEAP_TYPE for cls in type(value).__mro__[:-1])
+
+
 def _canonical(value: Any) -> str:
     """A value as text. Raises if it can't be told from another value."""
     kind = f'{type(value).__module__}.{type(value).__qualname__}'
@@ -232,6 +241,8 @@ def _canonical(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return f'{kind}:[{",".join(_canonical(v) for v in value)}]'
     if value is None or isinstance(value, (bool, int, float, str, bytes)): return f'{kind}:{value!r}'
+    # its pickle may differ between processes: a pydantic model's has a set of its fields
+    if _held_in_attributes(value): return f'{kind}:{_canonical(vars(value))}'
     # a repr may say less than the value: numpy's leaves out the middle of a long array
     return f'{kind}:{pickle.dumps(value).hex()}'
 

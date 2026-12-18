@@ -7,8 +7,10 @@
 
 import logging
 import os
+import pickle
 import struct
 import sys
+from enum import Enum
 from pathlib import Path
 
 import pytest
@@ -616,6 +618,8 @@ def test_a_build_still_logs_when_logging_is_not_configured(monkeypatch):
 
 def test_constants_whose_text_is_the_same_have_different_keys():
     class Opaque:
+        __slots__ = ()  # no attributes to key it by
+
         def __repr__(self): return 'Opaque()'
 
     import numpy as np
@@ -636,3 +640,83 @@ def test_constants_that_cannot_be_hashed_build_uncached(gl_ctx, make_shader_dir)
     directory = make_shader_dir({'m.tlang': "[compute(1)]\nvoid k() { int x = {{ f() }}; }\n"})
     sm = ShaderManager(ctx=gl_ctx, version='460 core', dir=str(directory), constants={'f': lambda: 1}, cache=True)
     assert sm.cache_status == 'off'
+
+
+# an object is keyed by its attributes, as its pickle may differ between processes
+
+_CFG_CLASS = '''\
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Cfg:
+    smoothing: float
+    band: int
+    # pickled in the order of its hashes, which change with PYTHONHASHSEED
+    fields_set: set = field(default_factory=lambda: {'smoothing', 'band', 'alpha', 'beta', 'gamma'})
+'''
+# the same text runs in a subprocess below
+exec(_CFG_CLASS, globals())
+
+
+class Mode(Enum):
+    A = 1
+
+
+def _key(value):
+    return build_cache.tree_key({}, {'LIGHT': value}, '460', {}, {})
+
+
+def test_an_object_is_keyed_by_its_attributes_values():
+    key = _key(Cfg(0.3, 4))
+    assert _key(Cfg(0.3, 4, fields_set={'gamma', 'beta', 'alpha', 'band', 'smoothing'})) == key
+    assert _key(Cfg(0.3, 5)) != key
+    assert _key(Cfg(0.3, 4, fields_set={'band'})) != key
+
+
+def test_a_pydantic_model_is_keyed_by_its_fields_not_which_were_set():
+    pydantic = pytest.importorskip('pydantic')
+
+    class LightCfg(pydantic.BaseModel):
+        smoothing: float = 0.25
+        band: int = 8
+
+    assert _key(LightCfg(smoothing=0.3)) == _key(LightCfg(smoothing=0.3, band=8))
+    assert _key(LightCfg(smoothing=0.3)) != _key(LightCfg(smoothing=0.3, band=9))
+
+
+def test_enums_arrays_and_functions_are_still_pickled():
+    import numpy as np
+
+    class Sub(np.ndarray):
+        pass
+
+    for value in (Mode.A, np.arange(3.0)):
+        assert build_cache._canonical(value).endswith(pickle.dumps(value).hex())
+    for value in (np.zeros(3).view(Sub), lambda: 1):  # a local class's can't be told apart
+        with pytest.raises(Exception): build_cache._canonical(value)
+
+
+_SEED_SCRIPT = _CFG_CLASS + '''
+import hashlib, pickle
+from tlang.compiler import build_cache
+cfg = Cfg(0.3, 4)
+print(build_cache.tree_key({}, {'LIGHT': cfg}, '460', {}, {}))
+print(hashlib.sha256(pickle.dumps(cfg)).hexdigest())
+'''
+
+
+def test_an_object_is_keyed_alike_whatever_the_hash_seed(tmp_path):
+    import subprocess
+
+    script = tmp_path / 'seed.py'
+    script.write_text(_SEED_SCRIPT, encoding='utf-8')
+    keys, pickles = set(), set()
+    for seed in ('1', '2', '3', '4'):
+        env = {**os.environ, 'PYTHONHASHSEED': seed}
+        run = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True,
+                             check=True)
+        key, pickled = run.stdout.split()
+        keys.add(key)
+        pickles.add(pickled)
+    assert len(keys) == 1 and len(pickles) > 1  # its pickle would differ

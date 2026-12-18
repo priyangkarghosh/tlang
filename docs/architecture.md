@@ -58,6 +58,11 @@ are in `tlang/__init__.py`.
 `TreePlanner` drives it as far as the plans, and `ShaderManager` links those. All of it happens
 when a `ShaderManager` is made. The cache keeps the plans, so a hit only links.
 
+The cache's key, `tree_key`, hashes all that a build reads: the files, the constants, the options and the driver's
+limits. `_canonical` writes a constant as text that is the same in every process. An object whose classes are all
+Python's, such as a dataclass or a pydantic model, is written as its `vars()`, as its pickle may not be the same: a
+pydantic model's holds a set. Anything else that isn't a plain value counts as its pickle.
+
 ## The core data structure
 
 The intermediate representation is `dict[int, ShaderSourceLine]` — a sparse map from

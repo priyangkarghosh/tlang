@@ -86,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Fixed
+- A constant given as an object, such as a pydantic model or a dataclass, counts in the build cache's key by its
+  attributes' values. Its pickle counted, which may differ between processes, so every run rebuilt.
 - Mistakes that passed silently are errors, in shaders and in Python: two stages of one name, an attribute that isn't
   just before its function, a struct member with no `;`, `#if` on an `[extern]`, a texture of the wrong kind, pixels of
   the wrong size or type, an offset that GL can't bind, anything released, and a size given by name.
