@@ -57,6 +57,10 @@ def forget_target(texture: Any) -> None:
         _framebuffers.pop(targets)[0].release()
 
 
+def _framebuffer(to: Any) -> mgl.Framebuffer:
+    return _framebuffer_and_srgb(to, mgl.get_context())[0]
+
+
 def _framebuffer_and_srgb(to: Any, ctx: mgl.Context) -> tuple[mgl.Framebuffer, bool]:
     if isinstance(to, mgl.Framebuffer): return to, False
     if to is screen:
