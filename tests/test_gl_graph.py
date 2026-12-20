@@ -785,9 +785,18 @@ def test_a_draw_sees_the_vertices_and_uniforms_a_pass_wrote(gl_ctx, k, buf):
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
     g.call(lambda: None, reads=[b])
     g.launch()
-    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is gl_function('glMemoryBarrier')]
+    barrier = gl_function('glMemoryBarrier')
     reads = GL.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL.GL_ELEMENT_ARRAY_BARRIER_BIT | GL.GL_UNIFORM_BARRIER_BIT
-    assert len(bits) == 2 and all(b & reads == reads for b in bits)
+    # the barrier before the read-only call already makes mix3 visible, so no second barrier is needed
+    bits = [args[0] for _, ops in g._plans[0] for fn, args in ops if fn is barrier]
+    assert len(bits) == 1 and bits[0] & reads == reads
+
+    # a graph ending with a write emits a trailing barrier covering vertex/element/uniform reads
+    g2 = Graph(gl_ctx)
+    g2.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g2.launch()
+    bits2 = [args[0] for _, ops in g2._plans[0] for fn, args in ops if fn is barrier]
+    assert len(bits2) == 1 and bits2[0] & reads == reads
 
 
 def test_the_narrow_go_first(gl_ctx, k, buf):
@@ -996,3 +1005,29 @@ void put() { dst[0] = uint(boxes[0].x + boxes[1].w); }
     assert calls == 0
     g.launch(boxes=((2, 2, 3, 4), (5, 6, 7, 10)))
     assert calls == 1 and held(b)[0] == 12
+
+
+def test_trailing_barrier_is_narrowed_to_what_the_graph_wrote(gl_ctx, k, buf, tex):
+    barrier = gl_function('glMemoryBarrier')
+
+    # SSBO-only graph omits image and texture barrier bits at the end
+    a, b, g_buf = buf(1), buf(0), Graph(gl_ctx)
+    g_buf.dispatch_for(k.mix3, N, src=a, dst=b, amount=2)
+    g_buf.launch()
+    end_buf = [args[0] for fn, args in g_buf._plans[0][-1][1] if fn is barrier][-1]
+    assert end_buf != int(GL.GL_ALL_BARRIER_BITS)
+    assert end_buf & int(gl_ctx.SHADER_STORAGE_BARRIER_BIT)
+    assert not (end_buf & int(gl_ctx.SHADER_IMAGE_ACCESS_BARRIER_BIT))
+    assert not (end_buf & int(gl_ctx.TEXTURE_FETCH_BARRIER_BIT))
+    assert held(b) == [5] * N
+
+    # image-only graph omits SSBO and command barrier bits at the end
+    t, g_img = tex(), Graph(gl_ctx)
+    g_img.dispatch_for(k.store, 8, 8, _out=t, amount=3)
+    g_img.launch()
+    end_img = [args[0] for fn, args in g_img._plans[0][-1][1] if fn is barrier][-1]
+    assert end_img != int(GL.GL_ALL_BARRIER_BITS)
+    assert end_img & int(gl_ctx.SHADER_IMAGE_ACCESS_BARRIER_BIT)
+    assert end_img & int(gl_ctx.TEXTURE_FETCH_BARRIER_BIT)
+    assert not (end_img & int(gl_ctx.SHADER_STORAGE_BARRIER_BIT))
+    assert not (end_img & int(gl_ctx.COMMAND_BARRIER_BIT))

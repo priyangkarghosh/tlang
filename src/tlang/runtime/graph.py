@@ -31,8 +31,9 @@ from tlang.runtime.graph_ops import (
 from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, lists_of, resources_of,
 )
-from tlang.runtime.kernel import Kernel, invalidate_bindings
+from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel, invalidate_bindings
 from tlang.runtime.list import _COMMANDS_COMPLETE, UPDATE_BARRIER, List, _SharedFence
+from tlang.runtime.pinned_buffer import PinnedBuffer
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
@@ -41,7 +42,17 @@ from tlang.runtime.resource_kinds import (
 )
 from tlang.runtime.texture import Texture
 
-END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # after a launch, and around a call
+END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # around an opaque call
+_BUFFER_END_BITS = (
+    int(mgl.SHADER_STORAGE_BARRIER_BIT)
+    | UPDATE_BARRIER
+    | int(mgl.COMMAND_BARRIER_BIT)
+    | int(mgl.VERTEX_ATTRIB_ARRAY_BARRIER_BIT)
+    | int(mgl.ELEMENT_ARRAY_BARRIER_BIT)
+    | int(mgl.UNIFORM_BARRIER_BIT)
+)
+_PINNED_END_BIT = int(GL.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT)
+_IMAGE_END_BITS = int(IMAGE_WRITE_BARRIER_BITS)
 # what a kernel's dispatch takes by name and a graph's doesn't
 KERNEL_OPTIONS = {'barrier', 'allow_unbound'}
 _IMAGE_ACCESS = {
@@ -178,6 +189,7 @@ class Graph:
         self._sized_raw: list[tuple[mgl.Buffer, int, int]] = []
         self._lists: list[List] = []
         self._counted: list[List] = []  # the lists its passes write
+        self._end_barrier_bits = 0
         self._poll_id = 0
         self._flush: Callable[[], None] = gl_function('glFlush')
         self._barrier: Callable[[int], None] = gl_function('glMemoryBarrier')
@@ -471,12 +483,6 @@ class Graph:
         artifact_of = {id(k): k for k in used}
         self._settled = [(artifact_of[k], name, value) for (k, name), value in last.items()
                          if name not in names]
-        swaps = ({}, self._swapped()) if self._swaps else ({},)
-        made = SharedOps()
-        self._plans = [self._emit(swapped, changing, last, artifact_of, made) for swapped in swaps]
-        self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
-        self._writes = -1
-
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in shaded: held |= {id(r): r for r in p.resources}
         for p in self._passes:
@@ -502,14 +508,31 @@ class Graph:
         counted = [r for r in self._lists if resources_of(r)[0] in written]
         counted += [partner[id(r)] for r in counted if id(r) in partner]
         self._counted = list({id(r): r for r in counted}.values())
+        has_pinned_write = any(
+            isinstance(r, PinnedBuffer) and resources_of(r)[0] in written for r in self._held
+        )
 
-    def _epoch_barriers(self) -> list[int]:
-        # minimal barrier bits before each epoch for unresolved RAW, WAW and WAR hazards
+        epoch_bits, self._end_barrier_bits = self._epoch_barriers(has_pinned_write=has_pinned_write)
+        swaps = ({}, self._swapped()) if self._swaps else ({},)
+        made = SharedOps()
+        self._plans = [
+            self._emit(swapped, changing, last, artifact_of, made, epoch_bits,
+                       self._end_barrier_bits)
+            for swapped in swaps
+        ]
+        self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
+        self._writes = -1
+
+    def _epoch_barriers(self, *, has_pinned_write: bool = False) -> tuple[list[int], int]:
+        # minimal barrier bits before each epoch, and the trailing barrier for external readers
         merged = self._merged_map
         # per resource: [lo, hi, write, bits, synced_bits] from earlier epochs
         prior: dict[Resource, list[list[Any]]] = {}
         all_dirty = False
         cmd_bit = int(mgl.COMMAND_BARRIER_BIT)
+        img_bit = int(mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT)
+        fb_bit = int(mgl.FRAMEBUFFER_BARRIER_BIT)
+        buf_end = _BUFFER_END_BITS | (_PINNED_END_BIT if has_pinned_write else 0)
         out: list[int] = []
         for epoch, passes in enumerate(self._epochs):
             bits = 0
@@ -542,11 +565,21 @@ class Graph:
                 for a in p.accesses:
                     res = merged.get(a.resource, a.resource)
                     prior.setdefault(res, []).append([a.lo, a.hi, a.write, a.bits, 0])
-        return out
+
+        if all_dirty: return out, END_BARRIER_BITS
+        end_bits = 0
+        for entries in prior.values():
+            for _, _, write, access_bits, synced_bits in entries:
+                if not write: continue
+                if access_bits == END_BARRIER_BITS: return out, END_BARRIER_BITS
+                if access_bits == fb_bit: continue
+                need = _IMAGE_END_BITS if access_bits & img_bit else buf_end
+                end_bits |= need & ~synced_bits
+        return out, end_bits
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], artifact_of: Mapping[int, Artifact],
-              made: 'SharedOps') -> list[tuple[Pass, list[Op]]]:
+              made: 'SharedOps', epoch_bits: list[int], end_bits: int) -> list[tuple[Pass, list[Op]]]:
         bound: dict[Any, Any] = {}  # what is bound so far
         values, cached = dict(last), dict(last)  # per uniform: in the program, in the artifact's cache
         plan: list[tuple[Pass, list[Op]]] = []
@@ -565,7 +598,7 @@ class Graph:
             cached.update(values)
             return missed
 
-        for passes, bits in zip(self._epochs, self._epoch_barriers(), strict=True):
+        for passes, bits in zip(self._epochs, epoch_bits, strict=True):
             for p in passes:
                 ops: list[Op] = []
                 if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
@@ -638,7 +671,7 @@ class Graph:
                         args = (to, pipe._state, clear, area, pipe._empty.glo, mode, buffer.glo,
                                 offset, bind_vao, bind_buf, draw_fn)
                         ops.append((self._draw_indirect, args))
-        plan[-1][1].append((gl_function('glMemoryBarrier'), (END_BARRIER_BITS,)))
+        if end_bits: plan[-1][1].append((gl_function('glMemoryBarrier'), (end_bits,)))
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
 
@@ -740,7 +773,7 @@ class Graph:
     def _count_lists(self) -> None:
         # copies what this launch counted, with one fence for all of them
         if not self._counted: return
-        self._barrier(UPDATE_BARRIER)
+        if not (self._end_barrier_bits & UPDATE_BARRIER): self._barrier(UPDATE_BARRIER)
         copied = []
         for held in self._counted:
             if (slot := held._counts.copy_only(held._gl.glo)) is not None:
@@ -825,7 +858,12 @@ class Graph:
         """The epochs, their barrier bits, and the hazards that kept each pass from moving earlier."""
         if not self._passes: return ''
         if not self._epochs: self._order()
-        barriers = self._epoch_barriers()
+        written = {a.resource for p in self._passes for a in p.accesses if a.write}
+        has_pinned = any(
+            isinstance(r, PinnedBuffer) and resources_of(r)[0] in written
+            for p in self._passes for r in p.resources
+        )
+        barriers, end_bits = self._epoch_barriers(has_pinned_write=has_pinned)
         names = self._resource_names()
         merged = self._merged_map
         lines: list[str] = []
@@ -837,6 +875,7 @@ class Graph:
             for p in passes:
                 reasons = self._blocking_reasons(p, prev, merged, names)
                 if reasons: lines.append(f'       {p.name} <- {"; ".join(reasons)}')
+        if end_bits: lines.append(f'end [{_barrier_names(end_bits)}]')
         return '\n'.join(lines)
 
     def __str__(self) -> str:
