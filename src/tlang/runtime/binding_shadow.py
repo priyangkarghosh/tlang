@@ -33,13 +33,19 @@ TABLES = BUFFERS, TEXTURES, IMAGES, COUNTERS, UNIFORM_BLOCKS
 
 
 class BindingShadow:
-    """What one context's shader-storage table holds. Stale once `gen` is behind `BUFFERS`."""
-    __slots__ = ('slots', 'gen')
+    """What one context's binding tables hold. Stale once a table's gen moves ahead."""
+    __slots__ = ('slots', 'gen', 'textures', 'tex_gen', 'images', 'img_gen')
 
     def __init__(self) -> None:
         # binding index -> (buffer, offset, size)
         self.slots: dict[int, tuple[Any, int, int]] = {}
         self.gen: int = -1
+        # texture unit -> texture
+        self.textures: dict[int, Any] = {}
+        self.tex_gen: int = -1
+        # image unit -> (texture, read, write, level, format)
+        self.images: dict[int, tuple[Any, bool, bool, int, int]] = {}
+        self.img_gen: int = -1
 
 
 _shadows: dict[int, BindingShadow] = {}
@@ -82,4 +88,7 @@ def is_released(raw: Any) -> bool:
 
 def forget_all(ctx: Any = None) -> None:
     for key, shadow in _shadows.items():
-        if ctx is None or key == id(ctx): shadow.slots.clear()
+        if ctx is None or key == id(ctx):
+            shadow.slots.clear()
+            shadow.textures.clear()
+            shadow.images.clear()

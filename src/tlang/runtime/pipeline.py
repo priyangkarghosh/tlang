@@ -45,7 +45,7 @@ class Pipeline(Artifact):
         a colour. `area` is the (x, y, width, height) drawn to, all of it by default.
         """
         vao = self._prepared(bindings)
-        with drawing(to, self._state, clear, area):
+        with drawing(to, self._state, clear, area, self._ctx):
             vao.render(SHAPES[self._state.shape], vertices, 0, instances)
 
     def rasterize_indirect(
@@ -58,7 +58,7 @@ class Pipeline(Artifact):
         """
         self._check_counts(buffer, offset, 4)
         vao = self._prepared(bindings)
-        with drawing(to, self._state, clear, area):
+        with drawing(to, self._state, clear, area, self._ctx):
             # moderngl draws with index counts
             gl_raw.clear_stale_errors('draw')
             GL.glUseProgram(self.glo)

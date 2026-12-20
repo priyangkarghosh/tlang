@@ -27,6 +27,7 @@ from tlang.runtime.binding_shadow import (
     BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, is_released, shadow_for,
 )
 from tlang.runtime.double import Double
+from tlang.runtime.graph_ops import UniformWriter, uniform_writer
 from tlang.runtime.resource_kinds import (
     BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, Declaration,
     declarations, fits_declared, glsl_type, mismatch_error, read_and_written, use_texture,
@@ -103,7 +104,7 @@ class Artifact:
         '_texture_bindings', '_image_bindings', '_counter_bindings', '_ubo_bindings',
         '_bound_generation', '_bound_texture_generation', '_bound_image_generation',
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
-        '_sourced', '_declarations', '_plan',
+        '_sourced', '_declarations', '_plan', '_uniform_writers',
         '_defaults', '_complete', '_doubles', '_image_names',
         '_scan_writes', '_usage',
     )
@@ -163,6 +164,7 @@ class Artifact:
         # found on first use
         self._declarations: dict[str, Declaration] | None = None
         self._plan: dict[str, tuple[str, Uniform | None]] = {}  # each name's kind and uniform
+        self._uniform_writers: dict[str, UniformWriter | None] = {}
 
     @property
     def ctx(self) -> Context: return self._ctx
@@ -211,6 +213,11 @@ class Artifact:
             )
             self._plan = {name: (kind, self._mglo[name] if kind == UNIFORM else None)
                           for name, (kind, _) in declared.items()}
+            glo = self._mglo.glo
+            self._uniform_writers = {
+                name: uniform_writer(glo, u) for name, (kind, u) in self._plan.items()
+                if kind == UNIFORM and u is not None
+            }
         return self._declarations
 
     @property
@@ -243,30 +250,42 @@ class Artifact:
 
     def _bind(self, given: Mapping[str, Any]) -> None:
         # bind() without copying a dict that many kernels share
-        declared, plan = self.resource_declarations, self._plan
-        self._check_names(given)
+        declared = self._declarations
+        if declared is None: declared = self.resource_declarations
+        plan = self._plan
+        if self._names is not None: self._names.check(given, self)
         if self._buffer_source is not None: given = self._with_sourced(given)
 
-        changed: list[tuple[str, str, Uniform | None, Any]] = []
-        for name in given.keys() & plan.keys():
-            value = given[name]
-            kind, uniform = plan[name]
+        changed: list[tuple[str, str, Uniform | None, Any]] | None = None
+        uniform_cache = self._uniform_cache
+        ssbos = self._ssbo_bindings
+        textures = self._texture_bindings
+        images = self._image_bindings
+        for name, value in given.items():
+            entry = plan.get(name)
+            if entry is None: continue
+            kind, uniform = entry
             if kind == UNIFORM:
-                if type(value) in _SCALARS: same = self._uniform_cache.get(name, _NOT_SET) == value
+                if type(value) in _SCALARS:
+                    prev = uniform_cache.get(name, _NOT_SET)
+                    same = type(prev) in _SCALARS and prev == value
                 else: same = self._is_set(name, value)
             elif kind == BUFFER:
-                held = self._ssbo_bindings.get(name)
-                same = held is not None and held[0] is value and held[1:3] == (0, -1)
-            elif kind == SAMPLER: same = self._texture_bindings.get(name) is value
+                held = ssbos.get(name)
+                same = held is not None and held[0] is value and held[1] == 0 and held[2] == -1
+            elif kind == SAMPLER: same = textures.get(name) is value
             elif kind == IMAGE:
-                image = self._image_bindings.get(name)
-                same = image is not None and image[0] is value and image[1:] == IMAGE_DEFAULTS
+                image = images.get(name)
+                same = (image is not None and image[0] is value and image[1] is True
+                        and image[2] is True and image[3] == 0 and image[4] == 0)
             else: same = False
             if same: continue
             if not fits_declared(declared[name], value):
                 raise mismatch_error(self._KIND, self._name, name, declared[name], value)
+            if changed is None: changed = []
             changed.append((name, kind, uniform, value))
 
+        if changed is None: return
         # every value fits, so none is left half bound
         for name, kind, uniform, value in changed:
             if uniform is not None: self._write_uniform(name, uniform, value)
@@ -274,10 +293,20 @@ class Artifact:
 
     def _with_sourced(self, given: Mapping[str, Any]) -> Mapping[str, Any]:
         source, sourced = self._buffer_source, self._sourced
-        sourced.difference_update(given)
-        sourced.update(n for n in self._bindings
-                       if n not in given and n not in self._ssbo_bindings and n in source)
-        return {n: source[n] for n in sourced if n in source} | given
+        if given: sourced.difference_update(given)
+        ssbos = self._ssbo_bindings
+        for n in self._bindings:
+            if n not in given and n not in ssbos and n in source: sourced.add(n)
+        if not sourced: return given
+        extra: dict[str, Any] | None = None
+        for n in sourced:
+            if n not in source: continue
+            buf = source[n]
+            held = ssbos.get(n)
+            if held is not None and held[0] is buf and held[1] == 0 and held[2] == -1: continue
+            if extra is None: extra = {}
+            extra[n] = buf
+        return given if extra is None else extra | given
 
     def _check_names(self, given: Mapping[str, Any]) -> None:
         # one that no shader mentions is misspelt
@@ -288,13 +317,22 @@ class Artifact:
         else: self._doubles.pop(name, None)
 
         read, value = read_and_written(value)
-        if kind in (SAMPLER, TARGET): self._hold_texture(name, value if kind == SAMPLER else read)
-        if kind == SAMPLER: return
-        hold = {BUFFER: self._hold_buffer, IMAGE: self._hold_image, TARGET: self._hold_image,
-                COUNTER: self._hold_counter,
-                UNIFORM_BLOCK: self._hold_uniform_block}[kind]
-        if isinstance(value, tuple): hold(name, *value)
-        else: hold(name, value)
+        if kind == SAMPLER:
+            self._hold_texture(name, value)
+            return
+        if kind == TARGET: self._hold_texture(name, read)
+        if kind == BUFFER:
+            if isinstance(value, tuple): self._hold_buffer(name, *value)
+            else: self._hold_buffer(name, value)
+        elif kind == IMAGE or kind == TARGET:
+            if isinstance(value, tuple): self._hold_image(name, *value)
+            else: self._hold_image(name, value)
+        elif kind == COUNTER:
+            if isinstance(value, tuple): self._hold_counter(name, *value)
+            else: self._hold_counter(name, value)
+        else:
+            if isinstance(value, tuple): self._hold_uniform_block(name, *value)
+            else: self._hold_uniform_block(name, value)
 
     def _set_uniform(self, name: str, value: Any) -> None:
         if self._is_set(name, value): return
@@ -307,7 +345,9 @@ class Artifact:
         return prev is not _NOT_SET and _is_immutable(value) and values_equal(prev, value)
 
     def _write_uniform(self, name: str, uniform: Uniform, value: Any) -> None:
-        self._send(name, uniform, value)  # goes first, as it raises on a value that doesn't fit
+        fast = self._uniform_writers.get(name)
+        if fast is None or not fast(value):
+            self._send(name, uniform, value)  # goes first, as it raises on a value that doesn't fit
         self._uniform_cache[name] = value
         uniform_writes[0] += 1
 
@@ -420,15 +460,44 @@ class Artifact:
 
     def _assert_texture_bindings(self) -> None:
         if self._bound_texture_generation != TEXTURES.generation:
-            TEXTURES.bump()  # first, in case binding fails halfway
-            for name, texture in self._texture_bindings.items():
-                use_texture(texture, self._texture_units[name])
+            shadow, slots, wrote = self._shadow, self._shadow.textures, False
+            if shadow.tex_gen != TEXTURES.generation: slots.clear()
+            units = self._texture_units
+            try:
+                for name, texture in self._texture_bindings.items():
+                    u = units[name]
+                    if isinstance(u, tuple):
+                        for tex, unit in zip(texture, u, strict=True):
+                            if slots.get(unit) is tex and not is_released(tex): continue
+                            wrote = True
+                            tex.use(unit)
+                            slots[unit] = tex
+                    else:
+                        if slots.get(u) is texture and not is_released(texture): continue
+                        wrote = True
+                        texture.use(u)
+                        slots[u] = texture
+            finally:
+                if wrote: shadow.tex_gen = TEXTURES.bump()
             self._bound_texture_generation = TEXTURES.generation
 
     def _assert_image_bindings(self) -> None:
         if self._bound_image_generation != IMAGES.generation:
-            IMAGES.bump()
-            for name in self._image_bindings: self._write_image(name)
+            shadow, slots, wrote = self._shadow, self._shadow.images, False
+            if shadow.img_gen != IMAGES.generation: slots.clear()
+            units = self._image_units
+            try:
+                for name, rec in self._image_bindings.items():
+                    unit = units[name]
+                    held = slots.get(unit)
+                    if held is not None and held[0] is rec[0] and held[1:] == rec[1:] \
+                            and not is_released(rec[0]): continue
+                    wrote = True
+                    image, read, write, level, fmt = rec
+                    image.bind_to_image(unit, read=read, write=write, level=level, format=fmt)
+                    slots[unit] = rec
+            finally:
+                if wrote: shadow.img_gen = IMAGES.bump()
             self._bound_image_generation = IMAGES.generation
 
     def _write_image(self, name: str) -> None:

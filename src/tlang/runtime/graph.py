@@ -576,14 +576,14 @@ class Graph:
     def _draw_arrays(self, to: Any, state: Any, clear: Any, area: Any, vao_glo: int, mode: int,
                      vertices: int, instances: int, bind_vao: Callable[..., Any],
                      draw_fn: Callable[..., Any]) -> None:
-        with drawing(to, state, clear, area):
+        with drawing(to, state, clear, area, self.ctx):
             bind_vao(vao_glo)
             draw_fn(mode, 0, vertices, instances)
 
     def _draw_indirect(self, to: Any, state: Any, clear: Any, area: Any, vao_glo: int, mode: int,
                        buf_glo: int, offset: int, bind_vao: Callable[..., Any],
                        bind_buf: Callable[..., Any], draw_fn: Callable[..., Any]) -> None:
-        with drawing(to, state, clear, area):
+        with drawing(to, state, clear, area, self.ctx):
             bind_vao(vao_glo)
             bind_buf(GL.GL_DRAW_INDIRECT_BUFFER, buf_glo)
             draw_fn(mode, offset)

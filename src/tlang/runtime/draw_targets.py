@@ -4,8 +4,7 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from typing import Any
 
 import moderngl as mgl
@@ -43,8 +42,8 @@ class Screen:
 
 screen = Screen()
 
-# by the textures drawn to
-_framebuffers: dict[tuple[Any, ...], mgl.Framebuffer] = {}
+# by the textures drawn to: (framebuffer, is_srgb)
+_framebuffers: dict[tuple[Any, ...], tuple[mgl.Framebuffer, bool]] = {}
 
 
 def targets_of(to: Any) -> tuple[Any, ...]:
@@ -54,18 +53,22 @@ def targets_of(to: Any) -> tuple[Any, ...]:
 
 def forget_target(texture: Any) -> None:
     """Drops what draws to a texture, as it is about to be released."""
-    for targets in [t for t in _framebuffers if texture in t]: _framebuffers.pop(targets).release()
+    for targets in [t for t in _framebuffers if texture in t]:
+        _framebuffers.pop(targets)[0].release()
 
 
-def _framebuffer(to: Any) -> mgl.Framebuffer:
-    if isinstance(to, mgl.Framebuffer): return to
+def _framebuffer_and_srgb(to: Any, ctx: mgl.Context) -> tuple[mgl.Framebuffer, bool]:
+    if isinstance(to, mgl.Framebuffer): return to, False
     if to is screen:
-        if (window := mgl.get_context().screen) is None:
+        if (window := ctx.screen) is None:
             raise TlangError("there's no window, so no screen to draw to")
-        return window
+        return window, False
     targets = targets_of(to)
-    if targets not in _framebuffers: _framebuffers[targets] = _make(targets)
-    return _framebuffers[targets]
+    entry = _framebuffers.get(targets)
+    if entry is None:
+        srgb = any(getattr(t, 'format', '').startswith('srgb') for t in targets)
+        entry = _framebuffers[targets] = _make(targets), srgb
+    return entry
 
 
 def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
@@ -87,38 +90,62 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
     return made
 
 
-@contextmanager
-def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None) -> Iterator[None]:
+class _Drawing:
     """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    ctx, framebuffer = mgl.get_context(), _framebuffer(to)
-    before = ctx.fbo
-    # else this one would stay in use, and moderngl would use it once it's released
-    if gone := before is None or is_released(before): before = ctx.detect_framebuffer(0)
-    used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
-    blend, depth = _BLENDS.get(state.blend), _DEPTHS.get(state.depth)
-    srgb = any(getattr(t, 'format', '').startswith('srgb') for t in targets_of(to))
-    try:
-        framebuffer.use()
-        framebuffer.scissor = None
-        if clear is not False:
-            farthest = 0.0 if state.depth.startswith('greater') else 1.0
-            framebuffer.clear(color=() if clear is True else clear, depth=farthest)
-        if area is not None: framebuffer.scissor = area
-        # GL's own aren't kept, as reading them makes the driver finish its work
-        ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
-        if blend:
-            ctx.enable(mgl.BLEND)
-            ctx.blend_func, ctx.blend_equation = blend, mgl.FUNC_ADD
-        if depth:
-            ctx.enable(mgl.DEPTH_TEST)
-            ctx.depth_func = depth
-        if srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        yield
-    finally:
-        ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
-        if blend: ctx.blend_func = mgl.DEFAULT_BLENDING
-        if depth: ctx.depth_func = '<'
-        if srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        framebuffer.scissor = None
-        ctx.fbo = before
-        used.use()
+    __slots__ = ('_ctx', '_fb', '_before', '_used', '_blend', '_depth', '_srgb', '_area', '_clear',
+                 '_state')
+
+    def __init__(self, to: Any, state: DrawState, clear: bool | Colour, area: Rect | None,
+                 ctx: mgl.Context | None = None) -> None:
+        self._ctx = ctx or mgl.get_context()
+        self._fb, self._srgb = _framebuffer_and_srgb(to, self._ctx)
+        self._state = state
+        self._clear = clear
+        self._area = area
+        self._blend = _BLENDS.get(state.blend)
+        self._depth = _DEPTHS.get(state.depth)
+        self._before: Any = None
+        self._used: Any = None
+
+    def __enter__(self) -> None:
+        ctx, fb = self._ctx, self._fb
+        before = ctx.fbo
+        # else this one would stay in use, and moderngl would use it once it's released
+        if gone := before is None or is_released(before): before = ctx.detect_framebuffer(0)
+        self._before = before
+        self._used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
+        try:
+            fb.use()
+            fb.scissor = None
+            if self._clear is not False:
+                farthest = 0.0 if self._state.depth.startswith('greater') else 1.0
+                fb.clear(color=() if self._clear is True else self._clear, depth=farthest)
+            if self._area is not None: fb.scissor = self._area
+            # GL's own aren't kept, as reading them makes the driver finish its work
+            ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
+            if self._blend:
+                ctx.enable(mgl.BLEND)
+                ctx.blend_func, ctx.blend_equation = self._blend, mgl.FUNC_ADD
+            if self._depth:
+                ctx.enable(mgl.DEPTH_TEST)
+                ctx.depth_func = self._depth
+            if self._srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def __exit__(self, *_: Any) -> None:
+        ctx = self._ctx
+        if self._blend or self._depth: ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
+        if self._blend: ctx.blend_func = mgl.DEFAULT_BLENDING
+        if self._depth: ctx.depth_func = '<'
+        if self._srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        if self._area is not None: self._fb.scissor = None
+        ctx.fbo = self._before
+        self._used.use()
+
+
+def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None,
+            ctx: mgl.Context | None = None) -> _Drawing:
+    """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
+    return _Drawing(to, state, clear, area, ctx)

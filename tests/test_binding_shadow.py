@@ -304,3 +304,53 @@ def test_size_minus_one_with_an_offset_records_the_bound_range(gl_ctx, shader):
     index = a.bindings['Shared']
     assert _gl_bound_size(index) == 3 * align
     assert shadow_for(gl_ctx).slots[index][2] == 3 * align
+
+
+def test_texture_and_image_shadows_skip_redundant_binds_across_kernels(
+    gl_ctx, make_shader_dir, monkeypatch,
+):
+    src = '''\
+uniform usampler2D tex;
+layout(r32ui) uniform uimage2D img;
+
+[compute(1)]
+void k_a() { imageStore(img, ivec2(0), texelFetch(tex, ivec2(0), 0) + uvec4(1u)); }
+
+[compute(1)]
+void k_b() { imageStore(img, ivec2(0), imageLoad(img, ivec2(0)) + texelFetch(tex, ivec2(0), 0)); }
+'''
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='460 core', dir=str(make_shader_dir({'ti.tlang': src})))
+    ka, kb = sm.ti.k_a, sm.ti.k_b
+    tex = gl_ctx.texture((1, 1), 1, data=struct.pack('I', 10), dtype='u4')
+    img = gl_ctx.texture((1, 1), 1, data=bytes(4), dtype='u4')
+
+    tex_calls, img_calls = [], []
+    orig_use = moderngl.Texture.use
+    orig_bind = moderngl.Texture.bind_to_image
+
+    def spy_use(self, location=0):
+        tex_calls.append((location, self.glo))
+        return orig_use(self, location)
+
+    def spy_bind(self, unit, read=True, write=True, level=0, format=0):
+        img_calls.append((unit, self.glo))
+        return orig_bind(self, unit, read=read, write=write, level=level, format=format)
+
+    monkeypatch.setattr(moderngl.Texture, 'use', spy_use)
+    monkeypatch.setattr(moderngl.Texture, 'bind_to_image', spy_bind)
+
+    ka.bind(tex=tex, img=img)
+    kb.bind(tex=tex, img=img)
+    for _ in range(4):
+        ka.dispatch(1, 1, 1)
+        kb.dispatch(1, 1, 1)
+
+    assert len(tex_calls) == 1
+    assert len(img_calls) == 1
+    assert struct.unpack('I', img.read())[0] == 21
+
+    tlang.invalidate_bindings(gl_ctx)
+    ka.dispatch(1, 1, 1)
+    assert len(tex_calls) == 2
+    assert len(img_calls) == 2
+    assert struct.unpack('I', img.read())[0] == 11
