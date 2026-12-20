@@ -11,7 +11,7 @@ from OpenGL import GL
 import tlang
 from tlang import Buffer, Double, Graph, Texture
 from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
-from tlang.runtime import draw_targets, texture
+from tlang.runtime import draw_targets, gl_raw, texture
 from tlang.runtime.gl_raw import get_integer
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 from tlang.runtime.texture import FORMATS
@@ -241,6 +241,28 @@ def test_late_reads_come_in_order(gl_ctx):
         seen.append(b.read_late())
     assert seen[:2] == [None] * 2
     assert [int.from_bytes(s, 'little') for s in seen[2:]] == [0, 1, 2, 3, 4, 5]
+
+
+def test_repeated_launch_and_late_copy_avoid_driver_error_queries(k, monkeypatch):
+    b, graph = Buffer(8), Graph()
+    graph.dispatch(k.fill, items=b)
+
+    def checked_call(*args):
+        pytest.fail('a checked GL call can stall submission')
+
+    # warm the graph and allocate all three staging buffers
+    values = np.random.default_rng(71).integers(1, 256, size=20)
+    with monkeypatch.context() as patch:
+        for i, value in enumerate(values):
+            if i == 3:
+                patch.setattr(gl_raw, 'clear_stale_errors', checked_call)
+                patch.setattr(GL, 'glCopyNamedBufferSubData', checked_call)
+                patch.setattr(GL, 'glFlush', checked_call)
+            graph.launch(_colour=(float(value), 0, 0, 0))
+            result = b.read_late(4)
+            if i < 2: assert result is None
+            else: assert np.frombuffer(result, np.float32)[0] == values[i - 2]
+    b.release()
 
 
 def test_drawing_to_a_texture(k):

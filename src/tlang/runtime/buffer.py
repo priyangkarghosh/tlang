@@ -15,6 +15,7 @@ from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import (
     COUNTERS, UNIFORM_BLOCKS, Released, forget_buffer, is_released,
 )
+from tlang.runtime.graph_ops import gl_function
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 
 FRAMES_LATE = 2  # how far behind the CPU the GPU may be
@@ -148,7 +149,7 @@ class _LateCopies:
         copy = self._copies.pop(0) if full else create_pinned_buffer(buffer.ctx, size)
         self._copies.append(copy)
 
-        gl_raw.call(GL.glCopyNamedBufferSubData, buffer.glo, copy.glo, offset, 0, size)
+        gl_function('glCopyNamedBufferSubData')(buffer.glo, copy.glo, offset, 0, size)
         copy.fence()
         return self._copies[0].read() if len(self._copies) > FRAMES_LATE else None
 

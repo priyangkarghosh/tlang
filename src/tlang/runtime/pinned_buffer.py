@@ -15,7 +15,6 @@ from OpenGL.GL import (
     glGenBuffers, glBindBuffer, glDeleteBuffers, glMapBufferRange, glUnmapBuffer,
     glBindBufferRange, GL_SHADER_STORAGE_BUFFER,
     GL_MAP_READ_BIT, GL_MAP_WRITE_BIT, GL_MAP_PERSISTENT_BIT, GL_MAP_COHERENT_BIT,
-    glFenceSync, glClientWaitSync, glDeleteSync,
     GL_SYNC_GPU_COMMANDS_COMPLETE, GL_SYNC_FLUSH_COMMANDS_BIT,
     GL_TIMEOUT_EXPIRED, GL_WAIT_FAILED,
 )
@@ -24,6 +23,7 @@ from OpenGL.GL.ARB.buffer_storage import glBufferStorage
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import forget_buffer
+from tlang.runtime.graph_ops import gl_function
 
 logger = logging.getLogger(__name__)
 
@@ -121,23 +121,25 @@ class PinnedBuffer:
     def fence(self) -> None:
         """Has the next `read()`, `write()` or `wait()` wait for all GL work so far."""
         self._check_alive()
-        gl_raw.clear_stale_errors('glFenceSync')
-        if self._fence is not None: glDeleteSync(self._fence)
-        self._fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        # querying GL errors here can drain the driver's queue before the fence is even sent
+        fence = gl_function('glFenceSync')(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if not fence: raise TlangError('glFenceSync failed on a pinned buffer')
+        if self._fence is not None: gl_function('glDeleteSync')(self._fence)
+        self._fence = fence
 
     def wait(self, timeout_ns: int = _DEFAULT_WAIT_TIMEOUT_NS) -> None:
         """Waits for the GL work before the last `fence()`."""
         self._check_alive()
         if self._fence is None: return
-        gl_raw.clear_stale_errors('glClientWaitSync')
-        status = glClientWaitSync(self._fence, GL_SYNC_FLUSH_COMMANDS_BIT, timeout_ns)
+        wait = gl_function('glClientWaitSync')
+        status = wait(self._fence, GL_SYNC_FLUSH_COMMANDS_BIT, timeout_ns)
         if status == GL_WAIT_FAILED:
             raise TlangError("glClientWaitSync failed while waiting on a pinned buffer's fence")
         if status == GL_TIMEOUT_EXPIRED:
             raise TlangError(
                 f"Timed out after {timeout_ns}ns waiting for the GPU to finish with a pinned "
                 f"buffer")
-        glDeleteSync(self._fence)
+        gl_function('glDeleteSync')(self._fence)
         self._fence = None
 
     def read(self, size: int = -1, offset: int = 0, *, sync: bool = True) -> bytes:
@@ -170,7 +172,7 @@ class PinnedBuffer:
         forget_buffer(self)
         gl_raw.clear_stale_errors('glDeleteBuffers')
         if self._fence is not None:
-            glDeleteSync(self._fence)
+            gl_function('glDeleteSync')(self._fence)
             self._fence = None
         self._mv.release()
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, self._glo)
@@ -268,8 +270,9 @@ def is_busy(buffer: PinnedBuffer | PinnedBufferFallback) -> bool:
     """Whether a `wait()` would wait."""
     fence = getattr(buffer, '_fence', None)
     if fence is None: return False
-    gl_raw.clear_stale_errors('glClientWaitSync')
-    return glClientWaitSync(fence, 0, 0) == GL_TIMEOUT_EXPIRED
+    status = gl_function('glClientWaitSync')(fence, 0, 0)
+    if status == GL_WAIT_FAILED: raise TlangError('glClientWaitSync failed on a pinned buffer')
+    return status == GL_TIMEOUT_EXPIRED
 
 
 __all__ = [
