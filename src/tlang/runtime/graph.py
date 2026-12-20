@@ -24,7 +24,7 @@ from tlang.runtime.artifact import (
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
-from tlang.runtime.draw_targets import SHAPES, Colour, Rect, drawing, targets_of
+from tlang.runtime.draw_targets import Colour, Rect, _framebuffer_and_srgb, targets_of
 from tlang.runtime.graph_ops import (
     Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
 )
@@ -191,6 +191,9 @@ class Graph:
         self._counted: list[List] = []  # the lists its passes write
         self._end_barrier_bits = 0
         self._poll_id = 0
+        self._draw_saved: tuple[Any, Any] | None = None
+        self._draw_scissor: Any = None
+        self._draw_flags = 0
         self._flush: Callable[[], None] = gl_function('glFlush')
         self._barrier: Callable[[int], None] = gl_function('glMemoryBarrier')
         self._fence_fn: Callable[[int, int], Any] = gl_function('glFenceSync')
@@ -598,6 +601,13 @@ class Graph:
             cached.update(values)
             return missed
 
+        in_draw = False
+        cur_fb: Any = None
+        cur_blend: Any = None
+        cur_depth: Any = None
+        cur_srgb = False
+        cur_area: Any = None
+
         for passes, bits in zip(self._epochs, epoch_bits, strict=True):
             for p in passes:
                 ops: list[Op] = []
@@ -611,6 +621,11 @@ class Graph:
                         else: texel = GL.GL_R8UI, GL.GL_RED_INTEGER, GL.GL_UNSIGNED_BYTE
                         ops.append((gl_function('glClearNamedBufferData'), (buf.glo, *texel, None)))
                         continue
+                    if in_draw:
+                        ops.append((self._end_draws, ()))
+                        in_draw = False
+                        cur_fb = cur_blend = cur_depth = cur_area = None
+                        cur_srgb = False
                     held = [(artifact_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
                     ops.append((self._run, (p.run, behind(), held)))
@@ -655,40 +670,121 @@ class Graph:
                 elif isinstance(p, Draw):
                     pipe: Pipeline = k  # type: ignore[assignment]
                     if pipe._empty is None: pipe._empty = self.ctx.vertex_array(pipe._mglo, [])
+                    resolved = pipe._draw_state()
                     to = _swapped_in(p.to, swapped) if swapped else p.to
-                    mode = SHAPES[pipe._state.shape]
+                    fb, srgb = _framebuffer_and_srgb(to, self.ctx)
                     clear, area = p.options['clear'], p.options['area']
-                    bind_vao = gl_function('glBindVertexArray')
+                    if not in_draw:
+                        ops.append((self._begin_draws, ()))
+                        in_draw = True
+                    if fb is not cur_fb:
+                        if cur_area is not None and cur_fb is not None:
+                            ops.append((self._set_scissor, (cur_fb.mglo, None)))
+                        ops.append((self._use_fb, (fb, fb.mglo)))
+                        cur_fb, cur_area = fb, None
+                    elif cur_area is not None and clear is not False:
+                        ops.append((self._set_scissor, (fb.mglo, None)))
+                        cur_area = None
+                    if clear is not False:
+                        color = () if clear is True else clear
+                        ops.append((self._clear_fb, (fb, color, resolved.farthest)))
+                    if area != cur_area:
+                        sc = None if area is None else tuple(int(v) for v in area)
+                        ops.append((self._set_scissor, (fb.mglo, sc)))
+                        cur_area = area
+                    if resolved.blend != cur_blend:
+                        ops.append((self._set_blend, (resolved.blend,)))
+                        cur_blend = resolved.blend
+                    if resolved.depth != cur_depth:
+                        ops.append((self._set_depth, (resolved.depth,)))
+                        cur_depth = resolved.depth
+                    if srgb != cur_srgb:
+                        ops.append((self._set_srgb, (srgb,)))
+                        cur_srgb = srgb
+                    put('vao', pipe._empty.glo, 'glBindVertexArray', pipe._empty.glo)
                     if p.indirect is None:
-                        draw_fn = gl_function('glDrawArraysInstanced')
-                        args = (to, pipe._state, clear, area, pipe._empty.glo, mode, p.size[0],
-                                p.options['instances'], bind_vao, draw_fn)
-                        ops.append((self._draw_arrays, args))
+                        ops.append((
+                            gl_function('glDrawArraysInstanced'),
+                            (resolved.mode, 0, p.size[0], p.options['instances']),
+                        ))
                     else:
                         buffer, offset = take(p.indirect[0]), p.indirect[1]
-                        bind_buf = gl_function('glBindBuffer')
-                        draw_fn = gl_function('glDrawArraysIndirect')
-                        args = (to, pipe._state, clear, area, pipe._empty.glo, mode, buffer.glo,
-                                offset, bind_vao, bind_buf, draw_fn)
-                        ops.append((self._draw_indirect, args))
+                        target = GL.GL_DRAW_INDIRECT_BUFFER
+                        put('draw_indirect', buffer.glo, 'glBindBuffer', target, buffer.glo)
+                        ops.append((gl_function('glDrawArraysIndirect'), (resolved.mode, offset)))
+        if in_draw: plan[-1][1].append((self._end_draws, ()))
         if end_bits: plan[-1][1].append((gl_function('glMemoryBarrier'), (end_bits,)))
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
 
-    def _draw_arrays(self, to: Any, state: Any, clear: Any, area: Any, vao_glo: int, mode: int,
-                     vertices: int, instances: int, bind_vao: Callable[..., Any],
-                     draw_fn: Callable[..., Any]) -> None:
-        with drawing(to, state, clear, area, self.ctx):
-            bind_vao(vao_glo)
-            draw_fn(mode, 0, vertices, instances)
+    def _begin_draws(self) -> None:
+        ctx = self.ctx
+        before = ctx.fbo
+        if gone := before is None or before.mglo.__class__ is InvalidObject:
+            before = ctx.detect_framebuffer(0)
+        self._draw_saved = before, before.mglo if gone else ctx.mglo.fbo
+        self._draw_scissor = None
+        self._draw_flags = 0
+        ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
 
-    def _draw_indirect(self, to: Any, state: Any, clear: Any, area: Any, vao_glo: int, mode: int,
-                       buf_glo: int, offset: int, bind_vao: Callable[..., Any],
-                       bind_buf: Callable[..., Any], draw_fn: Callable[..., Any]) -> None:
-        with drawing(to, state, clear, area, self.ctx):
-            bind_vao(vao_glo)
-            bind_buf(GL.GL_DRAW_INDIRECT_BUFFER, buf_glo)
-            draw_fn(mode, offset)
+    def _use_fb(self, fb: mgl.Framebuffer, fb_mglo: Any) -> None:
+        self.ctx.fbo = fb
+        fb_mglo.use()
+        if fb_mglo.scissor is not None: fb_mglo.scissor = None
+
+    def _clear_fb(self, fb: mgl.Framebuffer, color: Any, depth: float) -> None:
+        fb.clear(color=color, depth=depth)
+
+    def _set_scissor(self, fb_mglo: Any, area: Any) -> None:
+        fb_mglo.scissor = area
+        self._draw_scissor = None if area is None else fb_mglo
+
+    def _set_blend(self, blend: tuple[int, int] | None) -> None:
+        ctx = self.ctx
+        if blend is None:
+            ctx.disable(mgl.BLEND)
+            ctx.blend_func = mgl.DEFAULT_BLENDING
+            self._draw_flags &= ~1
+        else:
+            ctx.enable(mgl.BLEND)
+            ctx.blend_func, ctx.blend_equation = blend, mgl.FUNC_ADD
+            self._draw_flags |= 1
+
+    def _set_depth(self, depth: str | None) -> None:
+        ctx = self.ctx
+        if depth is None:
+            ctx.disable(mgl.DEPTH_TEST)
+            ctx.depth_func = '<'
+            self._draw_flags &= ~2
+        else:
+            ctx.enable(mgl.DEPTH_TEST)
+            ctx.depth_func = depth
+            self._draw_flags |= 2
+
+    def _set_srgb(self, on: bool) -> None:
+        if on:
+            self.ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
+            self._draw_flags |= 4
+        else:
+            self.ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
+            self._draw_flags &= ~4
+
+    def _end_draws(self) -> None:
+        if self._draw_saved is None: return
+        ctx = self.ctx
+        before, used = self._draw_saved
+        self._draw_saved = None
+        flags = self._draw_flags
+        self._draw_flags = 0
+        if flags & 3: ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
+        if flags & 1: ctx.blend_func = mgl.DEFAULT_BLENDING
+        if flags & 2: ctx.depth_func = '<'
+        if flags & 4: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        if self._draw_scissor is not None:
+            self._draw_scissor.scissor = None
+            self._draw_scissor = None
+        ctx.fbo = before
+        used.use()
 
     def _cache(self, uniforms: list[tuple[Artifact, str, Any]]) -> None:
         for k, name, value in uniforms: k._record_uniform(name, value)
@@ -783,6 +879,7 @@ class Graph:
         for counts, slot in copied: counts.attach(slot, fence)
 
     def _done(self) -> None:
+        self._end_draws()
         invalidate_bindings(self.ctx)
 
     def launch(self, **values: Any) -> None:

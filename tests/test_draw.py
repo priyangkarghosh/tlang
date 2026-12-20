@@ -438,3 +438,20 @@ def test_a_wrong_setting_is_refused(build_manager, make_shader_dir, setting, say
 
 def test_the_screen_prints():
     assert repr(tlang.screen) == '<the screen>'
+
+
+def test_consecutive_draws_in_a_graph_reuse_framebuffer_and_state(gl_ctx, k):
+    other = gl_ctx.framebuffer([gl_ctx.texture((4, 4), 4)])
+    other.use()
+    t, g = light(), Graph(gl_ctx)
+    g.rasterize(k.added, 4, to=t, clear=True, _colour=(1, 2, 3, 4))
+    g.rasterize(k.added, 4, to=t, _colour=(10, 20, 30, 40))
+    g.rasterize(k.added, 4, to=t, _colour=(100, 200, 300, 400))
+    g.launch()
+
+    use_fb_ops = [op for op in g._ops[0] if op[0] == g._use_fb]
+    blend_ops = [op for op in g._ops[0] if op[0] == g._set_blend]
+    assert len(use_fb_ops) == 1
+    assert len(blend_ops) == 1
+    assert gl_ctx.fbo is other
+    assert np.allclose(pixels(t), (111, 222, 333, 444))

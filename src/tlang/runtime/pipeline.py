@@ -15,7 +15,9 @@ from OpenGL import GL
 from tlang.draw_state import DrawState
 from tlang.runtime import gl_raw
 from tlang.runtime.artifact import Artifact
-from tlang.runtime.draw_targets import SHAPES, Colour, Rect, drawing
+from tlang.runtime.draw_targets import (
+    SHAPES, Colour, Rect, ResolvedDrawState, drawing, rasterize_into, resolve_state,
+)
 
 
 class Pipeline(Artifact):
@@ -24,7 +26,7 @@ class Pipeline(Artifact):
     Example:
         shaders.present.rasterize(3, to=tlang.screen, _image=texture, exposure=1.5)
     """
-    __slots__ = ('_state', '_empty')
+    __slots__ = ('_state', '_resolved_for', '_resolved', '_empty')
 
     _KIND = 'Pipeline'
     _RAN = 'rendered'
@@ -33,7 +35,15 @@ class Pipeline(Artifact):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._state = DrawState()
+        self._resolved_for: DrawState | None = None
+        self._resolved: ResolvedDrawState | None = None
         self._empty: VertexArray | None = None  # a vertex array of no buffers
+
+    def _draw_state(self) -> ResolvedDrawState:
+        if self._resolved_for is not self._state:
+            self._resolved = resolve_state(self._state)
+            self._resolved_for = self._state
+        return self._resolved  # type: ignore[return-value]
 
     def rasterize(
         self, vertices: int, /, *, to: Any, instances: int = 1, clear: bool | Colour = False,
@@ -45,8 +55,7 @@ class Pipeline(Artifact):
         a colour. `area` is the (x, y, width, height) drawn to, all of it by default.
         """
         vao = self._prepared(bindings)
-        with drawing(to, self._state, clear, area, self._ctx):
-            vao.render(SHAPES[self._state.shape], vertices, 0, instances)
+        rasterize_into(self._ctx, to, self._draw_state(), clear, area, vao.mglo, vertices, instances)
 
     def rasterize_indirect(
         self, buffer: Any, offset: int = 0, /, *, to: Any, clear: bool | Colour = False,

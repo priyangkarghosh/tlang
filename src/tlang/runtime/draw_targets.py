@@ -5,6 +5,8 @@
 # -------------------------------------------------------------
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
 from _moderngl import InvalidObject
@@ -28,6 +30,29 @@ _BLENDS = {
     'alpha': (mgl.SRC_ALPHA, mgl.ONE_MINUS_SRC_ALPHA),
 }
 _DEPTHS = {'less': '<', 'less_equal': '<=', 'greater': '>', 'greater_equal': '>='}
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedDrawState:
+    """Pre-resolved GL settings for a `DrawState`."""
+    mode: int
+    blend: tuple[int, int] | None
+    depth: str | None
+    farthest: float
+    disable_mask: int
+    enable_mask: int
+
+
+@cache
+def resolve_state(state: DrawState) -> ResolvedDrawState:
+    blend = _BLENDS.get(state.blend)
+    depth = _DEPTHS.get(state.depth)
+    disable_mask = (0 if blend else mgl.BLEND) | (0 if depth else mgl.DEPTH_TEST)
+    enable_mask = (mgl.BLEND if blend else 0) | (mgl.DEPTH_TEST if depth else 0)
+    farthest = 0.0 if state.depth.startswith('greater') else 1.0
+    return ResolvedDrawState(
+        SHAPES[state.shape], blend, depth, farthest, disable_mask, enable_mask,
+    )
 
 
 class Screen:
@@ -106,60 +131,100 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
     return made
 
 
+def rasterize_into(
+    ctx: mgl.Context, to: Any, resolved: ResolvedDrawState, clear: bool | Colour, area: Rect | None,
+    vao_mglo: Any, vertices: int, instances: int,
+) -> None:
+    """Sets target and draw state, renders `vao_mglo`, and restores previous FBO and GL defaults."""
+    fb, srgb = _framebuffer_and_srgb(to, ctx)
+    before = ctx.fbo
+    # else this one would stay in use, and moderngl would use it once it's released
+    if gone := before is None or before.mglo.__class__ is InvalidObject:
+        before = ctx.detect_framebuffer(0)
+    used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
+    fb_mglo = fb.mglo
+    same_fb = not gone and used is fb_mglo
+    blend, depth = resolved.blend, resolved.depth
+    try:
+        if not same_fb:
+            ctx.fbo = fb
+            fb_mglo.use()
+        if fb_mglo.scissor is not None: fb_mglo.scissor = None
+        if clear is not False:
+            fb.clear(color=() if clear is True else clear, depth=resolved.farthest)
+        if area is not None: fb.scissor = area
+        # GL's own aren't kept, as reading them makes the driver finish its work
+        if resolved.disable_mask: ctx.disable(resolved.disable_mask)
+        if resolved.enable_mask: ctx.enable(resolved.enable_mask)
+        if blend: ctx.blend_func, ctx.blend_equation = blend, mgl.FUNC_ADD
+        if depth: ctx.depth_func = depth
+        if srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        vao_mglo.render(resolved.mode, vertices, 0, instances)
+    finally:
+        if resolved.enable_mask: ctx.disable(resolved.enable_mask)
+        if blend: ctx.blend_func = mgl.DEFAULT_BLENDING
+        if depth: ctx.depth_func = '<'
+        if srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        if area is not None: fb_mglo.scissor = None
+        if not same_fb:
+            ctx.fbo = before
+            used.use()
+
+
 class _Drawing:
     """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    __slots__ = ('_ctx', '_fb', '_before', '_used', '_blend', '_depth', '_srgb', '_area', '_clear',
-                 '_state')
+    __slots__ = ('_ctx', '_fb', '_before', '_used', '_same_fb', '_resolved', '_srgb', '_area',
+                 '_clear')
 
     def __init__(self, to: Any, state: DrawState, clear: bool | Colour, area: Rect | None,
                  ctx: mgl.Context | None = None) -> None:
         self._ctx = ctx or mgl.get_context()
         self._fb, self._srgb = _framebuffer_and_srgb(to, self._ctx)
-        self._state = state
+        self._resolved = resolve_state(state)
         self._clear = clear
         self._area = area
-        self._blend = _BLENDS.get(state.blend)
-        self._depth = _DEPTHS.get(state.depth)
         self._before: Any = None
         self._used: Any = None
+        self._same_fb = False
 
     def __enter__(self) -> None:
-        ctx, fb = self._ctx, self._fb
+        ctx, fb, resolved = self._ctx, self._fb, self._resolved
         before = ctx.fbo
         # else this one would stay in use, and moderngl would use it once it's released
         if gone := before is None or before.mglo.__class__ is InvalidObject:
             before = ctx.detect_framebuffer(0)
         self._before = before
         self._used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
+        fb_mglo = fb.mglo
+        self._same_fb = not gone and self._used is fb_mglo
         try:
-            fb.use()
-            fb.scissor = None
+            if not self._same_fb:
+                ctx.fbo = fb
+                fb_mglo.use()
+            if fb_mglo.scissor is not None: fb_mglo.scissor = None
             if self._clear is not False:
-                farthest = 0.0 if self._state.depth.startswith('greater') else 1.0
-                fb.clear(color=() if self._clear is True else self._clear, depth=farthest)
+                fb.clear(color=() if self._clear is True else self._clear, depth=resolved.farthest)
             if self._area is not None: fb.scissor = self._area
             # GL's own aren't kept, as reading them makes the driver finish its work
-            ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
-            if self._blend:
-                ctx.enable(mgl.BLEND)
-                ctx.blend_func, ctx.blend_equation = self._blend, mgl.FUNC_ADD
-            if self._depth:
-                ctx.enable(mgl.DEPTH_TEST)
-                ctx.depth_func = self._depth
+            if resolved.disable_mask: ctx.disable(resolved.disable_mask)
+            if resolved.enable_mask: ctx.enable(resolved.enable_mask)
+            if resolved.blend: ctx.blend_func, ctx.blend_equation = resolved.blend, mgl.FUNC_ADD
+            if resolved.depth: ctx.depth_func = resolved.depth
             if self._srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
         except BaseException:
             self.__exit__()
             raise
 
     def __exit__(self, *_: Any) -> None:
-        ctx = self._ctx
-        if self._blend or self._depth: ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
-        if self._blend: ctx.blend_func = mgl.DEFAULT_BLENDING
-        if self._depth: ctx.depth_func = '<'
+        ctx, resolved = self._ctx, self._resolved
+        if resolved.enable_mask: ctx.disable(resolved.enable_mask)
+        if resolved.blend: ctx.blend_func = mgl.DEFAULT_BLENDING
+        if resolved.depth: ctx.depth_func = '<'
         if self._srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        if self._area is not None: self._fb.scissor = None
-        ctx.fbo = self._before
-        self._used.use()
+        if self._area is not None: self._fb.mglo.scissor = None
+        if not self._same_fb:
+            ctx.fbo = self._before
+            self._used.use()
 
 
 def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None,
