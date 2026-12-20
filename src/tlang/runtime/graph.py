@@ -153,6 +153,7 @@ class Graph:
     def _changed(self) -> None:
         # the next launch rebuilds
         self._epochs: list[list[Pass]] = []
+        self._merged_map: dict[Resource, Resource] = {}
         self._plans: list[list[tuple[Pass, list[Op]]]] = []
         self._ops: list[list[Op]] = []
         self._writes = -1
@@ -343,6 +344,7 @@ class Graph:
 
         seen: dict[Resource, list[tuple[Access, Pass]]] = {}
         floor, last, merged = 0, -1, self._merged()
+        self._merged_map = merged
         for p in self._passes:
             p.epoch = floor
             for a in p.accesses:
@@ -468,14 +470,33 @@ class Graph:
             cached.update(values)
             return missed
 
+        merged = self._merged_map
+        # per resource: [lo, hi, write, bits, synced_bits] from earlier epochs
+        prior: dict[Resource, list[list[Any]]] = {}
+        all_dirty = False
         for epoch, passes in enumerate(self._epochs):
             bits = 0
             if epoch:
                 for p in passes:
-                    bits |= END_BARRIER_BITS if isinstance(p, Call) and p.everything else 0
-                    for a in p.accesses: bits |= a.bits
-                if any(isinstance(p, (Call, Draw)) for p in self._epochs[epoch - 1]):
-                    bits |= END_BARRIER_BITS
+                    if isinstance(p, Call) and p.everything:
+                        bits = END_BARRIER_BITS
+                        break
+                    for a in p.accesses:
+                        if all_dirty:
+                            bits |= a.bits
+                            continue
+                        res = merged.get(a.resource, a.resource)
+                        for entry in prior.get(res, ()):
+                            if (a.write or entry[2]) and a.lo < entry[1] and entry[0] < a.hi:
+                                need = a.bits | (entry[3] if a.write and not entry[2] else 0)
+                                if (entry[4] & need) != need: bits |= need
+                if bits:
+                    if bits == END_BARRIER_BITS:
+                        prior.clear()
+                        all_dirty = False
+                    else:
+                        for entries in prior.values():
+                            for entry in entries: entry[4] |= bits
             for p in passes:
                 ops: list[Op] = []
                 if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
@@ -523,6 +544,11 @@ class Graph:
                     target = GL.GL_DISPATCH_INDIRECT_BUFFER
                     put('indirect', buffer.glo, 'glBindBuffer', target, buffer.glo)
                     ops.append((gl_function('glDispatchComputeIndirect'), (offset,)))
+            for p in passes:
+                if isinstance(p, Call) and p.everything: all_dirty = True
+                for a in p.accesses:
+                    res = merged.get(a.resource, a.resource)
+                    prior.setdefault(res, []).append([a.lo, a.hi, a.write, a.bits, 0])
         plan[-1][1].append((gl_function('glMemoryBarrier'), (END_BARRIER_BITS,)))
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan

@@ -874,3 +874,20 @@ def test_random_graphs_of_textures_calls_and_swaps(gl_ctx, k, buf, tex, seed):
         g.launch()
         assert [held(b) for b in bufs] == [held(b) for b in all_bufs]
         assert [t.read() for t in texs] == [t.read() for t in all_texs]
+
+
+def test_barrier_skips_unwritten_read_only_resources(gl_ctx, k, buf, tex):
+    # pass 1 writes SSBO a; pass 2 reads a and a static read-only texture t
+    a, b, t = buf(1), buf(0), tex()
+    t.write(np.full(64, 5, np.uint32).tobytes())
+    g = Graph(gl_ctx)
+    g.dispatch_for(k.bump, N, dst=a, amount=2)
+    g.dispatch_for(k.sampled, 8, 8, _tex=t, dst=a)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.launch()
+
+    barrier = gl_function('glMemoryBarrier')
+    # epoch 1 (sampled) only conflicts with epoch 0 on SSBO a, not on unwritten texture t
+    epoch1_barriers = [args[0] for fn, args in g._plans[0][1][1] if fn is barrier]
+    assert epoch1_barriers == [int(gl_ctx.SHADER_STORAGE_BARRIER_BIT)]
+    assert held(b) == [16] * N
