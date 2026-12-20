@@ -137,9 +137,11 @@ def test_struct_buffer_fields_are_told_apart():
     assert writes('reset(args);', head, before=fill) == {'args'}
 
 
-def test_local_variable_shadowing_a_buffer_member_is_not_a_write():
+def test_local_variable_shadowing_a_buffer_member_is_not_a_write(caplog):
     # multi-declarator local with the buffer's name
-    assert writes('int e = 1, data = 2; data += e;') == set()
+    with caplog.at_level('WARNING', logger='tlang.compiler.access_scan'):
+        assert writes('int e = 1, data = 2; data += e;') == set()
+    assert any("shadows buffer member 'data'" in r.message for r in caplog.records)
     # function parameter with the buffer's name
     helper = 'int f(int data) { data += 1; return data; }\n'
     assert writes('int x = f(int(data[0]));', before=helper) == set()
@@ -147,5 +149,13 @@ def test_local_variable_shadowing_a_buffer_member_is_not_a_write():
     assert writes('{ int data = 1; data += 2; } data[0] = 3u;') == {'data'}
     # writing the buffer inside a local's initializer still counts
     assert writes('int x = (data[0] = 1u);') == {'data'}
-    # for-loop header shadow never leaks past the loop
+    # for-loop header shadow covers the loop body, never leaking past it
+    assert writes('for (int data = 0; data < 2; data++) { data += 1; }') == set()
     assert writes('for (int data = 0; data < 2; data++) {} data[0] = 1u;') == {'data'}
+
+
+def test_local_shadowing_an_image_warns_and_is_not_a_write(caplog):
+    head = 'layout(rgba8) uniform image2D a;\n'
+    with caplog.at_level('WARNING', logger='tlang.compiler.access_scan'):
+        assert images(head, 'vec4 x = imageLoad(a, p); { int a = 1; a += 2; }') == set()
+    assert any("shadows image 'a'" in r.message for r in caplog.records)

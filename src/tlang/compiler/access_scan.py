@@ -5,6 +5,8 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import logging
+
 import regex as re
 
 from tlang.compiler.declarations import BLOCK_PATTERN, OPAQUE_PATTERN, OPAQUE_PREFIX_PATTERN
@@ -12,6 +14,8 @@ from tlang.compiler.dead_code import INSTANCE_TAIL_PATTERN
 from tlang.compiler.glsl_scan import (
     macro_bodies, mask, match_brace, statements, statement_field_names,
 )
+
+logger = logging.getLogger(__name__)
 
 _ASSIGN = re.compile(r'\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)')
 _WORD = re.compile(r'\s*[A-Za-z_]')
@@ -157,6 +161,32 @@ def _declared_in_statement(text: str, start: int, end: int, macros: set[str]) ->
     return declared
 
 
+def _for_scope_end(text: str, lparen: int) -> int | None:
+    # end of a `for (...)` loop's header and body, or None if `(` isn't a `for`
+    m = _CALLEE.search(text, max(0, lparen - 16), lparen)
+    if not m or m.group(1) != 'for': return None
+    depth = 1
+    pos = lparen + 1
+    n = len(text)
+    while pos < n and depth:
+        c = text[pos]
+        if c == '(': depth += 1
+        elif c == ')': depth -= 1
+        pos += 1
+    if depth: return None
+    while pos < n and text[pos].isspace(): pos += 1
+    if pos >= n: return None
+    if text[pos] == '{': return match_brace(text, pos)
+    depth = 0
+    while pos < n:
+        c = text[pos]
+        if c in '([': depth += 1
+        elif c in ')]' and depth: depth -= 1
+        elif c == ';' and not depth: return pos + 1
+        pos += 1
+    return None
+
+
 def _local_shadow_spans(text: str, member: str, pos: int, macros: set[str]) -> list[tuple[int, int]]:
     """`(start, end)` ranges where a local declaration or parameter shadows `member`."""
     spans: list[tuple[int, int]] = []
@@ -181,29 +211,32 @@ def _local_shadow_spans(text: str, member: str, pos: int, macros: set[str]) -> l
                     if name == member: spans.append((body_start, body_end))
                 seg = i + 1
 
-    # local declarations inside blocks: `Type ..., member = ...;`
+    # local declarations inside blocks or `for (...)` headers: `Type ..., member = ...;`
     for use in re.finditer(rf'(?<!\.\s*)\b{member}\b', text, pos=pos):
         start = use.start()
         if any(lo <= start < hi for lo, hi in spans): continue
         brace_end = _enclosing_brace_end(text, start)
         if brace_end is None: continue
-        # walk back to the start of the enclosing statement; ignore `for (...)` headers
         depth = 0
         stmt_start: int | None = None
+        scope_end = brace_end
         for i in range(start - 1, -1, -1):
             c = text[i]
             if c in ')]': depth += 1
             elif c in '([':
                 if depth: depth -= 1
-                else: break
+                else:
+                    if c == '(' and (for_end := _for_scope_end(text, i)) is not None:
+                        stmt_start = i + 1
+                        scope_end = for_end
+                    break
             elif c in ';{}' and not depth:
                 stmt_start = i + 1
                 break
         if stmt_start is None: continue
-        # find end of this statement so multi-declarator statements parse completely
         depth = 0
         stmt_end = use.end()
-        for i in range(use.end(), brace_end):
+        for i in range(use.end(), scope_end):
             c = text[i]
             if c in '([': depth += 1
             elif c in ')]' and depth: depth -= 1
@@ -212,7 +245,7 @@ def _local_shadow_spans(text: str, member: str, pos: int, macros: set[str]) -> l
                 break
         for name, decl_pos in _declared_in_statement(text, stmt_start, stmt_end, macros):
             if name == member and decl_pos == start:
-                spans.append((start, brace_end))
+                spans.append((start, scope_end))
                 break
     return spans
 
@@ -246,6 +279,11 @@ def _written_members(source: _Source) -> dict[str, dict[str, bool]]:
                     continue
                 shadows = () if instance else _local_shadow_spans(
                     source.text, member, tail.end(), macro_names)
+                if shadows:
+                    logger.warning(
+                        "local variable or parameter '%s' shadows buffer member '%s' of block '%s'",
+                        member, member, block.group(3),
+                    )
                 written.setdefault(member, False)
                 for use in re.finditer(name, source.text, pos=tail.end()):
                     if shadows and any(lo <= use.start() < hi for lo, hi in shadows): continue
@@ -258,10 +296,15 @@ def _written_members(source: _Source) -> dict[str, dict[str, bool]]:
 
 def _written_images(source: _Source) -> set[str]:
     found: set[str] = set()
+    macro_names = set(source.macros)
     for m in OPAQUE_PATTERN['image'].finditer(source.text):
         prefix, name = OPAQUE_PREFIX_PATTERN.search(source.text, 0, m.start()), m.group(2)
         if _READONLY.search((prefix.group() if prefix else '') + m.group()): continue
-        uses = re.finditer(rf'\b{name}\b', source.text, pos=m.end())
+        shadows = _local_shadow_spans(source.text, name, m.end(), macro_names)
+        if shadows:
+            logger.warning("local variable or parameter '%s' shadows image '%s'", name, name)
+        uses = (u for u in re.finditer(rf'(?<!\.\s*)\b{name}\b', source.text, pos=m.end())
+                if not (shadows and any(lo <= u.start() < hi for lo, hi in shadows)))
         calls = (_call_around(source.text, use.start()) for use in uses)
         reads = all(call is not None and call[0] in _IMAGE_READS for call in calls)
         if source.in_macro(name) or not reads: found.add(name)
