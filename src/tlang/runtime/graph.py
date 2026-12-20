@@ -11,18 +11,21 @@ from copy import copy
 from math import inf
 from typing import Any
 
+from _moderngl import InvalidObject
 import moderngl as mgl
 import numpy as np
 from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
-from tlang.runtime.artifact import IMAGE_DEFAULTS, uniform_writes, values_equal
+from tlang.runtime.artifact import _NOT_SET, _SCALARS, IMAGE_DEFAULTS, uniform_writes, values_equal
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
 from tlang.runtime.draw_targets import Colour, Rect, targets_of
-from tlang.runtime.graph_ops import Op, SharedOps, gl_function, texture_runs
+from tlang.runtime.graph_ops import (
+    Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
+)
 from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, lists_of, resources_of,
 )
@@ -45,8 +48,10 @@ _IMAGE_ACCESS = {
 
 def _is_set(held: Any, value: Any) -> bool:
     # a list that changed in place is still equal to itself
-    fixed = all(isinstance(v, (int, float)) for v in (value if type(value) is tuple else (value,)))
-    return fixed and values_equal(held, value)
+    if type(value) in _SCALARS: return type(held) in _SCALARS and held == value
+    if type(value) is tuple:
+        return all(isinstance(v, (int, float)) for v in value) and values_equal(held, value)
+    return isinstance(value, (int, float)) and values_equal(held, value)
 
 
 def _kept(value: Any) -> Any:
@@ -130,16 +135,19 @@ class Graph:
         self._swaps: list[tuple[Any, Any]] = []  # what they hold
         self._turned = False  # whether they are the other way round in this launch
         # the uniforms each launch argument sets
-        self._uniforms: dict[str, list[tuple[Kernel, Any]]] = {}
+        self._uniforms: dict[str, list[tuple[Kernel, Any, UniformWriter | None]]] = {}
         # uniforms that are the same every launch
         self._settled: list[tuple[Kernel, str, Any]] = []
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer used
-        self._sized: list[Buffer | mgl.Buffer] = []
-        self._sizes: list[tuple[int, int]] = []
+        self._held_mglo: list[Any] = []
+        self._held_flag: list[Any] = []
+        self._sized: list[tuple[Buffer | mgl.Buffer, int, int]] = []
         self._lists: list[List] = []
         self._counted: list[List] = []  # the lists its passes write
+        self._flush: Callable[[], None] = gl_function('glFlush')
+        self._barrier: Callable[[int], None] = gl_function('glMemoryBarrier')
         self._changed()
 
     def _changed(self) -> None:
@@ -155,7 +163,11 @@ class Graph:
         A pass's own bindings override these.
         """
         held = self._bindings
-        if all(n in held and _same(held[n], v) for n, v in values.items()): return
+        for n, v in values.items():
+            prev = held.get(n, _NOT_SET)
+            if prev is v or (prev is not _NOT_SET and _same(prev, v)): continue
+            break
+        else: return
         self._bindings |= {n: _kept(v) for n, v in values.items()}
         self._changed()
 
@@ -232,16 +244,16 @@ class Graph:
 
     def _take_turns(self) -> None:
         # swaps the doubles for a launch
-        turned = set()
+        normal = swapped = False
         for double, now, last in self._doubles:
-            if double.now is now and double.last is last: turned.add(True)
-            elif double.now is last and double.last is now: turned.add(False)
-            else: turned |= {True, False}
-        if len(turned) > 1:
+            if double.now is now and double.last is last: normal = True
+            elif double.now is last and double.last is now: swapped = True
+            else: normal = swapped = True
+        if normal and swapped:
             raise TlangError("the graph's Doubles were swapped or filled since they were added: "
                              "let it swap them, or clear() it and lay it out again")
         for double, *_ in self._doubles: double.swap()
-        self._turned = True in turned
+        self._turned = normal
 
     def _swapped(self) -> dict[int, Any]:
         return {id(x): y for a, b in self._swaps for x, y in ((a, b), (b, a))}
@@ -377,7 +389,10 @@ class Graph:
                     f"launch() takes uniforms, and '{name}' is a {others.pop()}: bind() another, "
                     f"or swap() it")
         self._uniforms = {
-            name: [(k, k._plan[name][1]) for k in used if k._plan.get(name, ('',))[0] == UNIFORM]
+            name: [
+                (k, u := k._plan[name][1], uniform_writer(k.glo, u))
+                for k in used if k._plan.get(name, ('',))[0] == UNIFORM
+            ]
             for name in names
         }
 
@@ -416,8 +431,11 @@ class Graph:
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in shaded: held |= {id(r): r for r in p.resources}
         self._held = list(held.values())
-        self._sized = [r for r in self._held if isinstance(r, (Buffer, mgl.Buffer))]
-        self._sizes = [(buffer.glo, buffer.size) for buffer in self._sized]
+        self._held_mglo = [r for r in self._held if hasattr(r, 'mglo')]
+        self._held_flag = [r for r in self._held if not hasattr(r, 'mglo')]
+        self._sized = [
+            (b, b.glo, b.size) for b in self._held if isinstance(b, (Buffer, mgl.Buffer))
+        ]
         # a list that only graph.call() uses grows too
         called = [r for p in self._passes if isinstance(p, Call) for r in p.resources]
         lists = {id(r): r for r in (*self._held, *called) if isinstance(r, List)}
@@ -541,17 +559,24 @@ class Graph:
 
     def _set_launched(self) -> None:
         for name, targets in self._uniforms.items():
-            for k, _ in targets: k._set_uniform(name, self._values[name])
+            value = self._values[name]
+            for k, _, _ in targets: k._set_uniform(name, value)
 
     def _ready(self, values: Mapping[str, Any]) -> int:
         # rebuilds if needed, sets the uniforms, returns the plan to run
         if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
-        _check_released(self._held)
+        for r in self._held_mglo:
+            if r.mglo.__class__ is InvalidObject: _check_released((r,))
+        for r in self._held_flag:
+            if getattr(r, '_released', False): _check_released((r,))
         for held in self._lists: held._grow()
 
         # orphan(), fit() and grow() resize a buffer in place
-        if [(b.glo, b.size) for b in self._sized] != self._sizes: self._build(self._names)
+        for b, glo, size in self._sized:
+            if b.glo != glo or b.size != size:
+                self._build(self._names)
+                break
 
         # something else set uniforms since the last launch
         if self._writes != uniform_writes[0]:
@@ -560,14 +585,17 @@ class Graph:
             self._set_launched()
             uniform_writes[0] += 1
             self._writes = uniform_writes[0]
-        for name, value in values.items():
-            if _is_set(self._values.get(name), value): continue
-            for k, uniform in self._uniforms[name]:
-                k._send(name, uniform, value)  # first, as it raises on a value that doesn't fit
-                k._uniform_cache[name] = value
-            self._values[name] = value
+        elif values:
+            held_values = self._values
+            uniforms = self._uniforms
+            for name, value in values.items():
+                if _is_set(held_values.get(name), value): continue
+                for k, uniform, fast in uniforms[name]:
+                    if fast is None or not fast(value): k._send(name, uniform, value)
+                    k._uniform_cache[name] = value
+                held_values[name] = value
 
-        self._take_turns()
+        if self._doubles: self._take_turns()
         return int(self._turned)
 
     @contextmanager
@@ -583,7 +611,7 @@ class Graph:
     def _count_lists(self) -> None:
         # copies what this launch counted, for a later one to grow its lists by
         if not self._counted: return
-        gl_function('glMemoryBarrier')(UPDATE_BARRIER)
+        self._barrier(UPDATE_BARRIER)
         for held in self._counted: held._copy_count()
 
     def _done(self) -> None:
@@ -591,9 +619,16 @@ class Graph:
 
     def launch(self, **values: Any) -> None:
         """Runs the passes with these uniforms."""
-        with self._launching(values) as due:
+        due = self._ready(values)
+        try:
             for fn, args in self._ops[due]: fn(*args)
-        GL.glFlush()  # else the driver may not send so few calls to the GPU yet
+        except BaseException:
+            self._writes = -1  # the uniforms are midway
+            raise
+        else: self._count_lists()
+        finally: self._done()
+        # submit even small graphs without querying driver errors
+        self._flush()
 
     def profile(self, **values: Any) -> list[tuple[str, float]]:
         """Launches one pass at a time, and returns each one's name and GPU ms.

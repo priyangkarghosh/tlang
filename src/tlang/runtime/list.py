@@ -53,26 +53,30 @@ class _Counts:
         self._copies = create_pinned_buffer(ctx, COUNT_BYTES * MOST_PENDING, write=False)
         self._pending: list[tuple[int, int]] = []  # slots and their fences, the oldest first
         self._free = list(range(MOST_PENDING))
+        self._copy_fn = gl_function('glCopyNamedBufferSubData')
+        self._fence_fn = gl_function('glFenceSync')
+        self._wait_fn = gl_function('glClientWaitSync')
+        self._delete_fn = gl_function('glDeleteSync')
 
     def copy(self, buffer: int) -> None:
         """Copies the count in `buffer`, unless the GPU is too far behind with the others."""
         if not self._free: return
         slot = self._free.pop()
         at = slot * COUNT_BYTES
-        gl_function('glCopyNamedBufferSubData')(buffer, self._copies.glo, 0, at, COUNT_BYTES)
-        self._pending.append((slot, gl_function('glFenceSync')(_COMMANDS_COMPLETE, 0)))
+        self._copy_fn(buffer, self._copies.glo, 0, at, COUNT_BYTES)
+        self._pending.append((slot, self._fence_fn(_COMMANDS_COMPLETE, 0)))
 
     def largest(self) -> int | None:
         """The largest of the copies that the GPU has made since the last call, or None."""
         largest = None
         while self._pending:
             slot, fence = self._pending[0]
-            status = gl_function('glClientWaitSync')(fence, 0, 0)
+            status = self._wait_fn(fence, 0, 0)
             if status == _FAILED: raise TlangError("glClientWaitSync failed on a [list]'s count")
             if status == _EXPIRED: break
 
             self._pending.pop(0)
-            gl_function('glDeleteSync')(fence)
+            self._delete_fn(fence)
             self._free.append(slot)
             at = slot * COUNT_BYTES
             count = int.from_bytes(self._copies.read(COUNT_BYTES, at, sync=False), 'little')
@@ -80,7 +84,7 @@ class _Counts:
         return largest
 
     def release(self) -> None:
-        for _, fence in self._pending: gl_function('glDeleteSync')(fence)
+        for _, fence in self._pending: self._delete_fn(fence)
         self._pending, self._free = [], []
         self._copies.release()
 
