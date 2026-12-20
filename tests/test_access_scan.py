@@ -122,3 +122,30 @@ def test_a_macro_that_names_an_image_is_a_write():
     head = 'layout(rgba8) uniform image2D a;\n#define PUT(x) imageStore(a, p, x)\n'
     assert images(head, 'x = imageLoad(a, p); PUT(x);') == {'a'}
     assert images('#define PUT(p, x) imageStore(a, p, x)\n' + head.split('\n')[0] + '\n', 'PUT(p, x);') == {'a'}
+
+
+def test_struct_buffer_fields_are_told_apart():
+    head = (
+        'struct Args { uvec4 a; uvec4 b; uint count; };\n'
+        'layout(std430, binding = 0) buffer ArgsBlk { Args args; };\n'
+    )
+    assert writes('args.b.y = args.a.x + float(args.count);', head) == {'args.b.y'}
+    assert writes('atomicAdd(args.count, 1u);', head) == {'args.count'}
+    assert writes('x = args.a.x + args.b.x;', head) == set()
+    # whole-struct write marks the root member
+    fill = 'void reset(out Args a) { a.count = 0u; }\n'
+    assert writes('reset(args);', head, before=fill) == {'args'}
+
+
+def test_local_variable_shadowing_a_buffer_member_is_not_a_write():
+    # multi-declarator local with the buffer's name
+    assert writes('int e = 1, data = 2; data += e;') == set()
+    # function parameter with the buffer's name
+    helper = 'int f(int data) { data += 1; return data; }\n'
+    assert writes('int x = f(int(data[0]));', before=helper) == set()
+    # inner-block shadow ends at its closing brace
+    assert writes('{ int data = 1; data += 2; } data[0] = 3u;') == {'data'}
+    # writing the buffer inside a local's initializer still counts
+    assert writes('int x = (data[0] = 1u);') == {'data'}
+    # for-loop header shadow never leaks past the loop
+    assert writes('for (int data = 0; data < 2; data++) {} data[0] = 1u;') == {'data'}

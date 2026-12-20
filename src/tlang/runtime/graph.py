@@ -282,13 +282,22 @@ class Graph:
         for values in (reads or (), writes):
             if not isinstance(values, Iterable):
                 raise TlangError(f'reads= and writes= are lists, not {values!r}')
+        reads_list = () if reads is None else tuple(reads)
+        writes_list = tuple(writes)
+        clear_buf: Buffer | None = None
+        if not reads_list and len(writes_list) == 1:
+            target = writes_list[0]
+            if type(target) in (Buffer, List) and getattr(run, '__func__', None) is Buffer.clear \
+                    and getattr(run, '__self__', None) is target:
+                clear_buf = target
         name = getattr(run, '__name__', 'call')
-        node = Call(name, part=self._part, run=run, everything=reads is None)
-        for values, write in ((reads or (), False), (writes, True)):
+        node = Call(name, part=self._part, run=run, everything=reads is None,
+                    clear_buffer=clear_buf)
+        bits = UPDATE_BARRIER if clear_buf is not None else END_BARRIER_BITS
+        for values, write in ((reads_list, False), (writes_list, True)):
             for value in values:
                 node.resources.append(value)
-                node.accesses += [Access(r, 0, inf, write, END_BARRIER_BITS)
-                                  for r in resources_of(value)]
+                node.accesses += [Access(r, 0, inf, write, bits) for r in resources_of(value)]
         self._passes.append(node)
         self._changed()
 
@@ -343,6 +352,11 @@ class Graph:
                 self._resolve(p)
                 p.accesses = p.find_accesses()
                 _check_lists(p)
+            elif isinstance(p, Call) and p.clear_buffer is not None:
+                _check_released((p.clear_buffer,))
+                p.accesses = [
+                    Access(r, 0, inf, True, UPDATE_BARRIER) for r in resources_of(p.clear_buffer)
+                ]
 
         seen: dict[Resource, list[tuple[Access, Pass]]] = {}
         floor, last, merged = 0, -1, self._merged()
@@ -433,6 +447,9 @@ class Graph:
 
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in shaded: held |= {id(r): r for r in p.resources}
+        for p in self._passes:
+            if isinstance(p, Call) and p.clear_buffer is not None:
+                held[id(p.clear_buffer)] = p.clear_buffer
         self._held = list(held.values())
         self._held_mglo = [r for r in self._held if hasattr(r, 'mglo')]
         self._held_flag = [r for r in self._held if not hasattr(r, 'mglo')]
@@ -489,7 +506,9 @@ class Graph:
                         res = merged.get(a.resource, a.resource)
                         for entry in prior.get(res, ()):
                             if (a.write or entry[2]) and a.lo < entry[1] and entry[0] < a.hi:
-                                need = a.bits | (entry[3] if a.write and not entry[2] else 0)
+                                # indirect commands read before the shader runs, so WAR needs no CMD
+                                war = entry[3] & ~int(mgl.COMMAND_BARRIER_BIT)
+                                need = a.bits | (war if a.write and not entry[2] else 0)
                                 if (entry[4] & need) != need: bits |= need
                 if bits:
                     if bits == END_BARRIER_BITS:
@@ -504,6 +523,12 @@ class Graph:
                 bits = 0
                 plan.append((p, ops))
                 if isinstance(p, Call):
+                    if (buf := p.clear_buffer) is not None:
+                        if buf.size % 16 == 0:
+                            texel = GL.GL_RGBA32UI, GL.GL_RGBA_INTEGER, GL.GL_UNSIGNED_INT
+                        else: texel = GL.GL_R8UI, GL.GL_RED_INTEGER, GL.GL_UNSIGNED_BYTE
+                        ops.append((gl_function('glClearNamedBufferData'), (buf.glo, *texel, None)))
+                        continue
                     held = [(artifact_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
                     ops.append((self._run, (p.run, behind(), held)))

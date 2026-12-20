@@ -15,12 +15,20 @@ from tlang.compiler.glsl_scan import (
 
 _ASSIGN = re.compile(r'\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)')
 _WORD = re.compile(r'\s*[A-Za-z_]')
+_IDENT = re.compile(r'[A-Za-z_]\w*')
 _CALLEE = re.compile(r'([A-Za-z_]\w*)\s*$')
 _MEMBER = re.compile(r'\s*\.\s*\w+')
 _INDEX = re.compile(r'\s*(?P<ix>\[(?:[^\[\]]|(?&ix))*\])')
 _CLOSE = re.compile(r'\s*\)')
 _READONLY = re.compile(r'\breadonly\b')
 _IMAGE_READS = frozenset({'imageLoad', 'imageSize'})
+_CONTROL_WORDS = frozenset({
+    'return', 'else', 'do', 'case', 'break', 'continue', 'discard', 'struct', 'layout',
+})
+_DECL_QUALIFIERS = frozenset({
+    'const', 'in', 'out', 'inout', 'highp', 'mediump', 'lowp', 'precise', 'invariant',
+    'flat', 'smooth', 'noperspective', 'centroid', 'sample', 'patch', 'shared',
+})
 
 _OUT = re.compile(r'\b(?:out|inout)\b')
 _PARAMS = re.compile(r'\b(\w+)\s*(?P<args>\((?:[^()]|(?&args))*\))')
@@ -97,8 +105,133 @@ def _call_around(text: str, pos: int) -> tuple[str, int] | None:
     return None
 
 
+def _enclosing_brace_end(text: str, pos: int) -> int | None:
+    # matching `}` of the `{` that encloses `pos`, or None at file scope
+    depth = 0
+    for i in range(pos - 1, -1, -1):
+        c = text[i]
+        if c == '}': depth += 1
+        elif c == '{':
+            if depth: depth -= 1
+            else: return match_brace(text, i)
+    return None
+
+
+def _declared_in_statement(text: str, start: int, end: int, macros: set[str]) -> list[tuple[str, int]]:
+    # `(name, pos)` of each variable declared by `text[start:end]`, or empty if not a declaration
+    pos = start
+    n = end
+    while pos < n and text[pos].isspace(): pos += 1
+    while m := _IDENT.match(text, pos):
+        word = m.group()
+        if word not in _DECL_QUALIFIERS: break
+        pos = m.end()
+        while pos < n and text[pos].isspace(): pos += 1
+    type_m = _IDENT.match(text, pos)
+    if not type_m: return []
+    type_name = type_m.group()
+    if type_name in _CONTROL_WORDS or type_name in macros: return []
+    pos = type_m.end()
+    while m := _INDEX.match(text, pos): pos = m.end()
+    if pos >= n or (pos == type_m.end() and not text[pos].isspace()): return []
+    while pos < n and text[pos].isspace(): pos += 1
+    first = _IDENT.match(text, pos)
+    if not first: return []
+
+    declared: list[tuple[str, int]] = []
+    depth = 0
+    expect_name = True
+    while pos < n:
+        if expect_name:
+            while pos < n and text[pos].isspace(): pos += 1
+            if (m := _IDENT.match(text, pos)) is not None:
+                declared.append((m.group(), m.start()))
+                pos = m.end()
+            expect_name = False
+            continue
+        c = text[pos]
+        if c in '([': depth += 1
+        elif c in ')]' and depth: depth -= 1
+        elif c == ',' and not depth: expect_name = True
+        pos += 1
+    return declared
+
+
+def _local_shadow_spans(text: str, member: str, pos: int, macros: set[str]) -> list[tuple[int, int]]:
+    """`(start, end)` ranges where a local declaration or parameter shadows `member`."""
+    spans: list[tuple[int, int]] = []
+    # function parameters: `Type member` inside a function's `(...) {` header
+    for m in _PARAMS.finditer(text, pos):
+        body_start = m.end()
+        while body_start < len(text) and text[body_start].isspace(): body_start += 1
+        if body_start >= len(text) or text[body_start] != '{': continue
+        body_end = match_brace(text, body_start)
+        if body_end is None: continue
+        params = m.group('args')[1:-1]
+        if not re.search(rf'\b{member}\b', params): continue
+        p0 = m.start('args') + 1
+        depth = 0
+        seg = p0
+        for i in range(p0, m.end('args')):
+            c = text[i] if i < m.end('args') - 1 else ','
+            if c in '([': depth += 1
+            elif c in ')]' and depth: depth -= 1
+            elif c == ',' and not depth:
+                for name, _ in _declared_in_statement(text, seg, i, macros):
+                    if name == member: spans.append((body_start, body_end))
+                seg = i + 1
+
+    # local declarations inside blocks: `Type ..., member = ...;`
+    for use in re.finditer(rf'(?<!\.\s*)\b{member}\b', text, pos=pos):
+        start = use.start()
+        if any(lo <= start < hi for lo, hi in spans): continue
+        brace_end = _enclosing_brace_end(text, start)
+        if brace_end is None: continue
+        # walk back to the start of the enclosing statement; ignore `for (...)` headers
+        depth = 0
+        stmt_start: int | None = None
+        for i in range(start - 1, -1, -1):
+            c = text[i]
+            if c in ')]': depth += 1
+            elif c in '([':
+                if depth: depth -= 1
+                else: break
+            elif c in ';{}' and not depth:
+                stmt_start = i + 1
+                break
+        if stmt_start is None: continue
+        # find end of this statement so multi-declarator statements parse completely
+        depth = 0
+        stmt_end = use.end()
+        for i in range(use.end(), brace_end):
+            c = text[i]
+            if c in '([': depth += 1
+            elif c in ')]' and depth: depth -= 1
+            elif c in ';{}' and not depth:
+                stmt_end = i
+                break
+        for name, decl_pos in _declared_in_statement(text, stmt_start, stmt_end, macros):
+            if name == member and decl_pos == start:
+                spans.append((start, brace_end))
+                break
+    return spans
+
+
+def _field_path(text: str, pos: int, macros: set[str]) -> list[str]:
+    # consecutive `.field` accesses before any `[` or macro expansion
+    fields: list[str] = []
+    while m := _MEMBER.match(text, pos):
+        field = m.group().lstrip().lstrip('.').lstrip()
+        if field in macros: break
+        fields.append(field)
+        pos = m.end()
+    return fields
+
+
 def _written_members(source: _Source) -> dict[str, dict[str, bool]]:
     found: dict[str, dict[str, bool]] = {}
+    has_paste = '##' in source.macro_text
+    macro_names = set(source.macros)
     for block in BLOCK_PATTERN['buffer'].finditer(source.text):
         close = match_brace(source.text, block.end() - 1)
         tail = close and INSTANCE_TAIL_PATTERN.match(source.text, close + 1)
@@ -108,9 +241,18 @@ def _written_members(source: _Source) -> dict[str, dict[str, bool]]:
             for member in statement_field_names(stmt):
                 if instance: name = rf'\b{instance}(?:{_INDEX.pattern})?\s*\.\s*{member}\b'
                 else: name = rf'(?<!\.\s*)\b{member}\b'
-                uses = re.finditer(name, source.text, pos=tail.end())
-                written[member] = source.in_macro(instance or member) or any(
-                    source.is_write(*use.span()) for use in uses)
+                if source.in_macro(instance or member) or (instance and source.in_macro(member)):
+                    written[member] = True
+                    continue
+                shadows = () if instance else _local_shadow_spans(
+                    source.text, member, tail.end(), macro_names)
+                written.setdefault(member, False)
+                for use in re.finditer(name, source.text, pos=tail.end()):
+                    if shadows and any(lo <= use.start() < hi for lo, hi in shadows): continue
+                    if not source.is_write(*use.span()): continue
+                    fields = () if has_paste else _field_path(source.text, use.end(), macro_names)
+                    key = '.'.join((member, *fields)) if fields else member
+                    written[key] = True
     return found
 
 

@@ -23,6 +23,7 @@ _SIGNATURES = {
     'glBindTextureUnit': (_U, _U), 'glBindTextures': (_U, _I, _V),
     'glBindImageTexture': (_U, _U, _I, ctypes.c_ubyte, _I, _U, _U),
     'glCopyNamedBufferSubData': (_U, _U, _P, _P, _P),
+    'glClearNamedBufferData': (_U, _U, _U, _U, _V),
     'glFenceSync': (_U, _U), 'glClientWaitSync': (_V, _U, ctypes.c_uint64), 'glDeleteSync': (_V,),
     'glProgramUniform1f': (_U, _I, _F),
     'glProgramUniform2f': (_U, _I, _F, _F),

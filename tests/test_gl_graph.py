@@ -891,3 +891,65 @@ def test_barrier_skips_unwritten_read_only_resources(gl_ctx, k, buf, tex):
     epoch1_barriers = [args[0] for fn, args in g._plans[0][1][1] if fn is barrier]
     assert epoch1_barriers == [int(gl_ctx.SHADER_STORAGE_BARRIER_BIT)]
     assert held(b) == [16] * N
+
+
+def test_fixed_struct_buffer_fields_overlap_and_local_shadow_is_not_a_write(
+    gl_ctx, make_shader_dir, build_manager, buf,
+):
+    src = """
+struct Fixed { uvec4 a; uvec4 b; };
+[buffer] Fixed fixed_args;
+[buffer] uint items[];
+
+[compute(1)]
+void write_a() { fixed_args.a = uvec4(1u, 1u, 1u, 0u); }
+
+[compute(1)]
+void write_b() { fixed_args.b = uvec4(1u, 1u, 1u, 0u); }
+
+[compute(1)]
+void read_items_with_shadow() {
+    uint v = items[0];
+    uint e = v, items = 9u;
+    items += e;
+    fixed_args.a.x = items;
+}
+
+[compute(1)]
+void read_items() { fixed_args.b.x = items[0]; }
+"""
+    sm = build_manager(make_shader_dir({'s.tlang': src}), version='460 core')
+    f, it, g = buf(0), buf(7), Graph(gl_ctx)
+    g.dispatch(sm.s.write_a, fixed_args=f)
+    g.dispatch(sm.s.write_b, fixed_args=f)
+    assert epochs(g) == [['write_a', 'write_b']]
+
+    # read_items_with_shadow only reads `items[]` (its `items = 9u` is a shadowed local),
+    # so read_items can overlap with it in the same epoch
+    g2 = Graph(gl_ctx)
+    g2.dispatch(sm.s.read_items_with_shadow, fixed_args=f, items=it)
+    g2.dispatch(sm.s.read_items, fixed_args=f, items=it)
+    assert epochs(g2) == [['read_items_with_shadow', 'read_items']]
+    g2.launch()
+    assert held(f)[0] == 16 and held(f)[4] == 7
+
+
+def test_graph_call_buffer_clear_emits_native_clear(gl_ctx, k):
+    from tlang import Buffer
+
+    b, out, g = Buffer(N * 4), Buffer(N * 4), Graph(gl_ctx)
+    b.write(np.full(N, 9, np.uint32).tobytes())
+    g.call(b.clear, reads=[], writes=[b])
+    g.dispatch_for(k.mix3, N, src=b, dst=out, amount=5)
+    g.launch()
+
+    clear_fn = gl_function('glClearNamedBufferData')
+    assert any(fn is clear_fn for fn, _ in g._ops[0])
+    assert not any(fn == g._run for fn, _ in g._ops[0])
+    assert held(out) == [5] * N
+
+    # growing the buffer rebuilds the native clear with the new glo/size
+    b.fit(N * 8)
+    b.write(np.full(N * 2, 9, np.uint32).tobytes())
+    g.launch()
+    assert held(out) == [5] * N

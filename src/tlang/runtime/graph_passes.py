@@ -5,7 +5,7 @@
 # -------------------------------------------------------------
 
 import ctypes
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from math import inf
@@ -114,6 +114,7 @@ class Call(Pass):
     """A function of the caller's."""
     run: Callable[[], None] = lambda: None
     everything: bool = False  # it may touch anything
+    clear_buffer: Any = None  # a Buffer cleared natively via glClearNamedBufferData
 
 
 @dataclass(eq=False)
@@ -181,6 +182,19 @@ class Draw(Shaded):
             Access(r, 0, inf, True, mgl.FRAMEBUFFER_BARRIER_BIT) for r in drawn]
 
 
+def _is_written(block_writes: Mapping[str, bool] | None, path: str) -> bool:
+    # a block or root member the scan didn't find counts as written
+    root = path.split('.', 1)[0]
+    if block_writes is None or root not in block_writes: return True
+    if block_writes[root]: return True
+    prefix = path + '.'
+    for written, is_w in block_writes.items():
+        if not is_w: continue
+        if written == path or path.startswith(written + '.') or written.startswith(prefix):
+            return True
+    return False
+
+
 class _Usage:
     """What a kernel or pipeline reads and writes."""
 
@@ -200,7 +214,8 @@ class _Usage:
             artifact.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET,
             *_REFERENCED)
         for name, index, offset, *stages in variables:
-            member = name.removeprefix(blocks[index].name + '.').split('.')[0].split('[')[0]
+            # keep struct field paths intact, but collapse at the first array dimension
+            member = name.removeprefix(blocks[index].name + '.').split('[')[0]
             held = members[index].setdefault(member, [offset, 0])
             held[0], held[1] = min(held[0], offset), held[1] | any(stages)
         lists = set()
@@ -208,10 +223,9 @@ class _Usage:
             if (handle := handles.get(blocks[index].binding)) is None: continue
             if list_count(handle) in held: lists.add(handle)
             starts = sorted(lo for lo, _ in held.values())
+            block_writes = writes.get(blocks[index].name)
             self.blocks[handle] = [
-                # a member the scan didn't find counts as written
-                (lo, next((s for s in starts if s > lo), inf),
-                 writes.get(blocks[index].name, {}).get(member, True))
+                (lo, next((s for s in starts if s > lo), inf), _is_written(block_writes, member))
                 for member, (lo, used) in held.items() if used
             ]
         self.lists = frozenset(lists)
