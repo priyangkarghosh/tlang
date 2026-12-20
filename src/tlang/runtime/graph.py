@@ -18,11 +18,13 @@ from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
-from tlang.runtime.artifact import _NOT_SET, _SCALARS, IMAGE_DEFAULTS, uniform_writes, values_equal
+from tlang.runtime.artifact import (
+    _NOT_SET, _SCALARS, IMAGE_DEFAULTS, Artifact, uniform_writes, values_equal,
+)
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
-from tlang.runtime.draw_targets import Colour, Rect, targets_of
+from tlang.runtime.draw_targets import SHAPES, Colour, Rect, drawing, targets_of
 from tlang.runtime.graph_ops import (
     Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
 )
@@ -135,9 +137,9 @@ class Graph:
         self._swaps: list[tuple[Any, Any]] = []  # what they hold
         self._turned = False  # whether they are the other way round in this launch
         # the uniforms each launch argument sets
-        self._uniforms: dict[str, list[tuple[Kernel, Any, UniformWriter | None]]] = {}
+        self._uniforms: dict[str, list[tuple[Artifact, Any, UniformWriter | None]]] = {}
         # uniforms that are the same every launch
-        self._settled: list[tuple[Kernel, str, Any]] = []
+        self._settled: list[tuple[Artifact, str, Any]] = []
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer used
@@ -379,9 +381,8 @@ class Graph:
         self._plans = []  # one that fails is tried again
         self._order()
         self._names = names
-        dispatches = [p for p in self._passes if isinstance(p, Dispatch)]
-        used = {id(p.kernel): p.kernel for p in dispatches}.values()
         shaded = [p for p in self._passes if isinstance(p, Shaded)]
+        used = {id(p.artifact): p.artifact for p in shaded}.values()
         for name in names:
             kinds = {p.artifact._plan[name][0] for p in shaded if name in p.artifact._plan}
             if not kinds:
@@ -410,23 +411,23 @@ class Graph:
 
         # a uniform one pass leaves out would keep another's value
         for k in used:
-            given = [names | p.uniforms.keys() for p in dispatches if p.kernel is k]
+            given = [names | p.uniforms.keys() for p in shaded if p.artifact is k]
             if partly := set.union(*map(set, given)) - set.intersection(*map(set, given)):
                 raise TlangBindingError(
-                    f"kernel '{k.name}' is in the graph {len(given)} times, and not each gives the "
-                    f"uniform '{min(partly)}'", SourceLocation(module=k.name))
+                    f"{k._KIND.lower()} '{k.name}' is in the graph {len(given)} times, and not "
+                    f"each gives the uniform '{min(partly)}'", SourceLocation(module=k.name))
 
         # only uniforms that change within a launch are set in it
-        order = [p for passes in self._epochs for p in passes if isinstance(p, Dispatch)]
-        last = {(id(p.kernel), name): value for p in order for name, value in p.uniforms.items()}
-        changing = {(id(p.kernel), name) for p in order for name, value in p.uniforms.items()
-                    if not values_equal(value, last[id(p.kernel), name])}
-        kernel_of = {id(k): k for k in used}
-        self._settled = [(kernel_of[k], name, value) for (k, name), value in last.items()
+        order = [p for passes in self._epochs for p in passes if isinstance(p, Shaded)]
+        last = {(id(p.artifact), name): value for p in order for name, value in p.uniforms.items()}
+        changing = {(id(p.artifact), name) for p in order for name, value in p.uniforms.items()
+                    if not values_equal(value, last[id(p.artifact), name])}
+        artifact_of = {id(k): k for k in used}
+        self._settled = [(artifact_of[k], name, value) for (k, name), value in last.items()
                          if name not in names]
         swaps = ({}, self._swapped()) if self._swaps else ({},)
         made = SharedOps()
-        self._plans = [self._emit(swapped, changing, last, kernel_of, made) for swapped in swaps]
+        self._plans = [self._emit(swapped, changing, last, artifact_of, made) for swapped in swaps]
         self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
         self._writes = -1
 
@@ -450,10 +451,10 @@ class Graph:
         self._counted = list({id(r): r for r in counted}.values())
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
-              last: Mapping[tuple[int, str], Any], kernel_of: Mapping[int, Kernel],
+              last: Mapping[tuple[int, str], Any], artifact_of: Mapping[int, Artifact],
               made: 'SharedOps') -> list[tuple[Pass, list[Op]]]:
         bound: dict[Any, Any] = {}  # what is bound so far
-        values, cached = dict(last), dict(last)  # per uniform: in the program, in the kernel's cache
+        values, cached = dict(last), dict(last)  # per uniform: in the program, in the artifact's cache
         plan: list[tuple[Pass, list[Op]]] = []
 
         def take(value: Any) -> Any: return swapped.get(id(value), value)
@@ -463,9 +464,9 @@ class Graph:
             bound[slot] = value
             ops.append((gl_function(fn), args))
 
-        def behind() -> list[tuple[Kernel, str, Any]]:
-            # what the kernels' caches have missed
-            missed = [(kernel_of[k], n, values[k, n]) for k, n in changing
+        def behind() -> list[tuple[Artifact, str, Any]]:
+            # what the artifacts' caches have missed
+            missed = [(artifact_of[k], n, values[k, n]) for k, n in changing
                       if not values_equal(values[k, n], cached[k, n])]
             cached.update(values)
             return missed
@@ -502,15 +503,14 @@ class Graph:
                 if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
                 bits = 0
                 plan.append((p, ops))
-                if isinstance(p, (Call, Draw)):
-                    run = p.run if isinstance(p, Call) else self._drawer(p, swapped)
-                    held = [(kernel_of[k], n, v) for (k, n), v in values.items()
+                if isinstance(p, Call):
+                    held = [(artifact_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
-                    ops.append((self._run, (run, behind(), held)))
+                    ops.append((self._run, (p.run, behind(), held)))
                     bound.clear()
                     continue
 
-                k = p.kernel
+                k = p.artifact
                 units = {u: take(t).glo for u, t in p.textures.items()}
                 known = {u: bound.get(('texture', u)) for u in range(max(units, default=-1) + 1)}
                 for run in texture_runs(known | units, [u for u in units if known[u] != units[u]]):
@@ -538,12 +538,32 @@ class Graph:
                     values[key] = value
                     ops.append(made.uniform_op(p, n, value))
                 put('program', k.glo, 'glUseProgram', k.glo)
-                if p.groups is not None: ops.append((gl_function('glDispatchCompute'), p.groups))
-                else:
-                    buffer, offset = take(p.indirect[0]), p.indirect[1]
-                    target = GL.GL_DISPATCH_INDIRECT_BUFFER
-                    put('indirect', buffer.glo, 'glBindBuffer', target, buffer.glo)
-                    ops.append((gl_function('glDispatchComputeIndirect'), (offset,)))
+                if isinstance(p, Dispatch):
+                    if p.groups is not None: ops.append((gl_function('glDispatchCompute'), p.groups))
+                    else:
+                        buffer, offset = take(p.indirect[0]), p.indirect[1]
+                        target = GL.GL_DISPATCH_INDIRECT_BUFFER
+                        put('indirect', buffer.glo, 'glBindBuffer', target, buffer.glo)
+                        ops.append((gl_function('glDispatchComputeIndirect'), (offset,)))
+                elif isinstance(p, Draw):
+                    pipe: Pipeline = k  # type: ignore[assignment]
+                    if pipe._empty is None: pipe._empty = self.ctx.vertex_array(pipe._mglo, [])
+                    to = _swapped_in(p.to, swapped) if swapped else p.to
+                    mode = SHAPES[pipe._state.shape]
+                    clear, area = p.options['clear'], p.options['area']
+                    bind_vao = gl_function('glBindVertexArray')
+                    if p.indirect is None:
+                        draw_fn = gl_function('glDrawArraysInstanced')
+                        args = (to, pipe._state, clear, area, pipe._empty.glo, mode, p.size[0],
+                                p.options['instances'], bind_vao, draw_fn)
+                        ops.append((self._draw_arrays, args))
+                    else:
+                        buffer, offset = take(p.indirect[0]), p.indirect[1]
+                        bind_buf = gl_function('glBindBuffer')
+                        draw_fn = gl_function('glDrawArraysIndirect')
+                        args = (to, pipe._state, clear, area, pipe._empty.glo, mode, buffer.glo,
+                                offset, bind_vao, bind_buf, draw_fn)
+                        ops.append((self._draw_indirect, args))
             for p in passes:
                 if isinstance(p, Call) and p.everything: all_dirty = True
                 for a in p.accesses:
@@ -553,25 +573,26 @@ class Graph:
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
 
-    def _drawer(self, p: Draw, swapped: Mapping[int, Any]) -> Callable[[], None]:
-        # what runs a draw, in a launch with these swapped
-        k = p.artifact
-        given = {n: v for n, v in (self._bindings | p.bindings).items() if n in k._plan}
-        given = {n: _swapped_in(v, swapped) if swapped else v for n, v in given.items()}
-        launched = [n for n in self._names if k._plan.get(n, ('',))[0] == UNIFORM]
-        to = _swapped_in(p.to, swapped)
-        if p.indirect is None: size = p.size
-        else: size = swapped.get(id(p.indirect[0]), p.indirect[0]), p.indirect[1]
+    def _draw_arrays(self, to: Any, state: Any, clear: Any, area: Any, vao_glo: int, mode: int,
+                     vertices: int, instances: int, bind_vao: Callable[..., Any],
+                     draw_fn: Callable[..., Any]) -> None:
+        with drawing(to, state, clear, area):
+            bind_vao(vao_glo)
+            draw_fn(mode, 0, vertices, instances)
 
-        def run() -> None:
-            p.draw(*size, to=to, **p.options, **given | {n: self._values[n] for n in launched})
-        return run
+    def _draw_indirect(self, to: Any, state: Any, clear: Any, area: Any, vao_glo: int, mode: int,
+                       buf_glo: int, offset: int, bind_vao: Callable[..., Any],
+                       bind_buf: Callable[..., Any], draw_fn: Callable[..., Any]) -> None:
+        with drawing(to, state, clear, area):
+            bind_vao(vao_glo)
+            bind_buf(GL.GL_DRAW_INDIRECT_BUFFER, buf_glo)
+            draw_fn(mode, offset)
 
-    def _cache(self, uniforms: list[tuple[Kernel, str, Any]]) -> None:
+    def _cache(self, uniforms: list[tuple[Artifact, str, Any]]) -> None:
         for k, name, value in uniforms: k._uniform_cache[name] = value
 
-    def _run(self, run: Callable[[], None], missed: list[tuple[Kernel, str, Any]],
-             held: list[tuple[Kernel, str, Any]]) -> None:
+    def _run(self, run: Callable[[], None], missed: list[tuple[Artifact, str, Any]],
+             held: list[tuple[Artifact, str, Any]]) -> None:
         # a call may use the graph's kernels, so each gets the state it expects
         self._cache(missed)
         self._done()

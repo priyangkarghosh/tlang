@@ -12,11 +12,13 @@ from typing import TYPE_CHECKING, Any
 from OpenGL import GL, platform
 
 if TYPE_CHECKING:
-    from tlang.runtime.graph_passes import Dispatch
+    from tlang.runtime.graph_passes import Shaded
 
 _U, _I, _F, _P, _V = ctypes.c_uint, ctypes.c_int, ctypes.c_float, ctypes.c_ssize_t, ctypes.c_void_p
 _SIGNATURES = {
     'glUseProgram': (_U,), 'glDispatchCompute': (_U, _U, _U), 'glDispatchComputeIndirect': (_P,),
+    'glBindVertexArray': (_U,), 'glDrawArraysInstanced': (_U, _I, _I, _I),
+    'glDrawArraysIndirect': (_U, _P),
     'glMemoryBarrier': (_U,), 'glBindBuffer': (_U, _U), 'glBindBufferRange': (_U, _U, _U, _P, _P),
     'glBindTextureUnit': (_U, _U), 'glBindTextures': (_U, _I, _V),
     'glBindImageTexture': (_U, _U, _I, ctypes.c_ubyte, _I, _U, _U),
@@ -171,12 +173,12 @@ class SharedOps:
             self._formats[key] = value.value
         return self._formats[key]
 
-    def uniform_op(self, p: 'Dispatch', name: str, value: Any) -> Op:
+    def uniform_op(self, p: 'Shaded', name: str, value: Any) -> Op:
         key = id(p), name
         if key not in self._uniforms:
-            uniform = p.kernel._plan[name][1]
+            uniform = p.artifact._plan[name][1]
             packed = _Packed(uniform)
-            p.kernel._send(name, packed, value)
+            p.artifact._send(name, packed, value)
             self._uniforms[key] = uniform.ctx._write_uniform, (
                 uniform.program_obj, uniform.location, uniform.gl_type, uniform.array_length,
                 uniform.element_size, packed.data)
