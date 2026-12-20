@@ -7,13 +7,13 @@
 from collections.abc import Sequence
 from typing import Any
 
+from _moderngl import InvalidObject
 import moderngl as mgl
 from OpenGL import GL
 
 from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
-from tlang.runtime.binding_shadow import is_released
 
 Colour = tuple[float, ...]
 Rect = tuple[int, int, int, int]
@@ -44,6 +44,8 @@ screen = Screen()
 
 # by the textures drawn to: (framebuffer, is_srgb)
 _framebuffers: dict[tuple[Any, ...], tuple[mgl.Framebuffer, bool]] = {}
+# fast path for a single Texture target, avoiding a 1-tuple allocation per draw
+_single_fb: dict[Any, tuple[mgl.Framebuffer, bool]] = {}
 
 
 def targets_of(to: Any) -> tuple[Any, ...]:
@@ -53,6 +55,7 @@ def targets_of(to: Any) -> tuple[Any, ...]:
 
 def forget_target(texture: Any) -> None:
     """Drops what draws to a texture, as it is about to be released."""
+    _single_fb.pop(texture, None)
     for targets in [t for t in _framebuffers if texture in t]:
         _framebuffers.pop(targets)[0].release()
 
@@ -62,12 +65,21 @@ def _framebuffer(to: Any) -> mgl.Framebuffer:
 
 
 def _framebuffer_and_srgb(to: Any, ctx: mgl.Context) -> tuple[mgl.Framebuffer, bool]:
-    if isinstance(to, mgl.Framebuffer): return to, False
-    if to is screen:
-        if (window := ctx.screen) is None:
-            raise TlangError("there's no window, so no screen to draw to")
-        return window, False
-    targets = targets_of(to)
+    if not isinstance(to, (tuple, list)):
+        if (entry := _single_fb.get(to)) is not None: return entry
+        if isinstance(to, mgl.Framebuffer): return to, False
+        if to is screen:
+            if (window := ctx.screen) is None:
+                raise TlangError("there's no window, so no screen to draw to")
+            return window, False
+        targets = (to,)
+        entry = _framebuffers.get(targets)
+        if entry is None:
+            srgb = getattr(to, 'format', '').startswith('srgb')
+            entry = _framebuffers[targets] = _make(targets), srgb
+        _single_fb[to] = entry
+        return entry
+    targets = tuple(to)
     entry = _framebuffers.get(targets)
     if entry is None:
         srgb = any(getattr(t, 'format', '').startswith('srgb') for t in targets)
@@ -115,7 +127,8 @@ class _Drawing:
         ctx, fb = self._ctx, self._fb
         before = ctx.fbo
         # else this one would stay in use, and moderngl would use it once it's released
-        if gone := before is None or is_released(before): before = ctx.detect_framebuffer(0)
+        if gone := before is None or before.mglo.__class__ is InvalidObject:
+            before = ctx.detect_framebuffer(0)
         self._before = before
         self._used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
         try:

@@ -953,3 +953,46 @@ def test_graph_call_buffer_clear_emits_native_clear(gl_ctx, k):
     b.write(np.full(N * 2, 9, np.uint32).tobytes())
     g.launch()
     assert held(out) == [5] * N
+
+
+def test_explain_shows_barriers_and_blocking_hazards(gl_ctx, k, buf):
+    assert Graph(gl_ctx).explain() == ''
+    a, b, c, g = buf(1), buf(), buf(), Graph(gl_ctx)
+    g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
+    g.dispatch_for(k.bump, N, dst=b, amount=2)
+    g.dispatch_for(k.mix3, N, src=b, dst=c, amount=3)
+
+    text = g.explain()
+    assert '  0  mix3' in text
+    assert '  1 [SSBO]  bump' in text
+    assert 'bump <- mix3: dst (WAW)' in text
+    assert '  2 [SSBO]  mix3' in text
+    assert 'mix3 <- bump: dst (RAW)' in text
+
+
+def test_nested_tuple_launch_uniform_is_cached(
+    gl_ctx, make_shader_dir, build_manager, buf, monkeypatch,
+):
+    sm = build_manager(make_shader_dir({'t.tlang': """
+[buffer] uint dst[];
+uniform ivec4 boxes[2];
+[compute(1)]
+void put() { dst[0] = uint(boxes[0].x + boxes[1].w); }
+"""}), version='460 core')
+    b, g = buf(), Graph(gl_ctx)
+    g.dispatch(sm.t.put, dst=b)
+    boxes = ((1, 2, 3, 4), (5, 6, 7, 8))
+    g.launch(boxes=boxes)
+    assert held(b)[0] == 9
+
+    calls = 0
+    orig = type(sm.t.put)._send
+    def spy(self, *a, **kw):
+        nonlocal calls
+        calls += 1
+        return orig(self, *a, **kw)
+    monkeypatch.setattr(type(sm.t.put), '_send', spy)
+    g.launch(boxes=boxes)
+    assert calls == 0
+    g.launch(boxes=((2, 2, 3, 4), (5, 6, 7, 10)))
+    assert calls == 1 and held(b)[0] == 12

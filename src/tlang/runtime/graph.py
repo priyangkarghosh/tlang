@@ -32,13 +32,14 @@ from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, lists_of, resources_of,
 )
 from tlang.runtime.kernel import Kernel, invalidate_bindings
-from tlang.runtime.list import UPDATE_BARRIER, List
+from tlang.runtime.list import _COMMANDS_COMPLETE, UPDATE_BARRIER, List, _SharedFence
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
     BUFFER, IMAGE, SAMPLER, TARGET, UNIFORM, fits_declared, mismatch_error,
     read_and_written,
 )
+from tlang.runtime.texture import Texture
 
 END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # after a launch, and around a call
 # what a kernel's dispatch takes by name and a graph's doesn't
@@ -46,13 +47,40 @@ KERNEL_OPTIONS = {'barrier', 'allow_unbound'}
 _IMAGE_ACCESS = {
     (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
 }
+_BARRIER_LABELS = (
+    (int(mgl.SHADER_STORAGE_BARRIER_BIT), 'SSBO'),
+    (int(mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT), 'IMG'),
+    (int(mgl.TEXTURE_FETCH_BARRIER_BIT), 'TEX'),
+    (int(mgl.COMMAND_BARRIER_BIT), 'CMD'),
+    (int(mgl.FRAMEBUFFER_BARRIER_BIT), 'FB'),
+    (UPDATE_BARRIER, 'BUF_UPD'),
+    (int(mgl.TEXTURE_UPDATE_BARRIER_BIT), 'TEX_UPD'),
+)
+
+
+def _barrier_names(bits: int) -> str:
+    if bits == END_BARRIER_BITS: return 'ALL'
+    labels = [label for bit, label in _BARRIER_LABELS if bits & bit]
+    rest = bits
+    for bit, _ in _BARRIER_LABELS: rest &= ~bit
+    if rest: labels.append(hex(rest))
+    return '|'.join(labels) or '0'
+
+
+def _range_label(lo: float, hi: float) -> str:
+    if lo == 0 and hi == inf: return ''
+    end = 'inf' if hi == inf else str(int(hi))
+    return f'[{int(lo)}:{end}]'
 
 
 def _is_set(held: Any, value: Any) -> bool:
     # a list that changed in place is still equal to itself
     if type(value) in _SCALARS: return type(held) in _SCALARS and held == value
     if type(value) is tuple:
-        return all(isinstance(v, (int, float)) for v in value) and values_equal(held, value)
+        if held is None: return False
+        try: hash(value)  # rejects nested lists or numpy arrays
+        except TypeError: return False
+        return held is value or values_equal(held, value)
     return isinstance(value, (int, float)) and values_equal(held, value)
 
 
@@ -143,13 +171,17 @@ class Graph:
         self._values: dict[str, Any] = {}
         self._names: frozenset[str] = frozenset()
         self._held: list[Any] = []  # every texture and buffer used
+        self._held_tlang: list[Buffer | Texture] = []
         self._held_mglo: list[Any] = []
         self._held_flag: list[Any] = []
-        self._sized: list[tuple[Buffer | mgl.Buffer, int, int]] = []
+        self._sized_tlang: list[tuple[Buffer, int, int]] = []
+        self._sized_raw: list[tuple[mgl.Buffer, int, int]] = []
         self._lists: list[List] = []
         self._counted: list[List] = []  # the lists its passes write
+        self._poll_id = 0
         self._flush: Callable[[], None] = gl_function('glFlush')
         self._barrier: Callable[[int], None] = gl_function('glMemoryBarrier')
+        self._fence_fn: Callable[[int, int], Any] = gl_function('glFenceSync')
         self._changed()
 
     def _changed(self) -> None:
@@ -451,11 +483,15 @@ class Graph:
             if isinstance(p, Call) and p.clear_buffer is not None:
                 held[id(p.clear_buffer)] = p.clear_buffer
         self._held = list(held.values())
-        self._held_mglo = [r for r in self._held if hasattr(r, 'mglo')]
-        self._held_flag = [r for r in self._held if not hasattr(r, 'mglo')]
-        self._sized = [
-            (b, b.glo, b.size) for b in self._held if isinstance(b, (Buffer, mgl.Buffer))
+        self._held_tlang = [r for r in self._held if isinstance(r, (Buffer, Texture))]
+        self._held_mglo = [
+            r for r in self._held if not isinstance(r, (Buffer, Texture)) and hasattr(r, 'mglo')
         ]
+        self._held_flag = [
+            r for r in self._held if not isinstance(r, (Buffer, Texture)) and not hasattr(r, 'mglo')
+        ]
+        self._sized_tlang = [(b, b._gl.glo, b._gl.size) for b in self._held if isinstance(b, Buffer)]
+        self._sized_raw = [(b, b.glo, b.size) for b in self._held if isinstance(b, mgl.Buffer)]
         # a list that only graph.call() uses grows too
         called = [r for p in self._passes if isinstance(p, Call) for r in p.resources]
         lists = {id(r): r for r in (*self._held, *called) if isinstance(r, List)}
@@ -466,6 +502,47 @@ class Graph:
         counted = [r for r in self._lists if resources_of(r)[0] in written]
         counted += [partner[id(r)] for r in counted if id(r) in partner]
         self._counted = list({id(r): r for r in counted}.values())
+
+    def _epoch_barriers(self) -> list[int]:
+        # minimal barrier bits before each epoch for unresolved RAW, WAW and WAR hazards
+        merged = self._merged_map
+        # per resource: [lo, hi, write, bits, synced_bits] from earlier epochs
+        prior: dict[Resource, list[list[Any]]] = {}
+        all_dirty = False
+        cmd_bit = int(mgl.COMMAND_BARRIER_BIT)
+        out: list[int] = []
+        for epoch, passes in enumerate(self._epochs):
+            bits = 0
+            if epoch:
+                for p in passes:
+                    if isinstance(p, Call) and p.everything:
+                        bits = END_BARRIER_BITS
+                        break
+                    for a in p.accesses:
+                        if all_dirty:
+                            bits |= a.bits
+                            continue
+                        res = merged.get(a.resource, a.resource)
+                        for entry in prior.get(res, ()):
+                            if (a.write or entry[2]) and a.lo < entry[1] and entry[0] < a.hi:
+                                # indirect commands read before the shader runs, so WAR needs no CMD
+                                war = entry[3] & ~cmd_bit
+                                need = a.bits | (war if a.write and not entry[2] else 0)
+                                if (entry[4] & need) != need: bits |= need
+                if bits:
+                    if bits == END_BARRIER_BITS:
+                        prior.clear()
+                        all_dirty = False
+                    else:
+                        for entries in prior.values():
+                            for entry in entries: entry[4] |= bits
+            out.append(bits)
+            for p in passes:
+                if isinstance(p, Call) and p.everything: all_dirty = True
+                for a in p.accesses:
+                    res = merged.get(a.resource, a.resource)
+                    prior.setdefault(res, []).append([a.lo, a.hi, a.write, a.bits, 0])
+        return out
 
     def _emit(self, swapped: Mapping[int, Any], changing: set[tuple[int, str]],
               last: Mapping[tuple[int, str], Any], artifact_of: Mapping[int, Artifact],
@@ -488,35 +565,7 @@ class Graph:
             cached.update(values)
             return missed
 
-        merged = self._merged_map
-        # per resource: [lo, hi, write, bits, synced_bits] from earlier epochs
-        prior: dict[Resource, list[list[Any]]] = {}
-        all_dirty = False
-        for epoch, passes in enumerate(self._epochs):
-            bits = 0
-            if epoch:
-                for p in passes:
-                    if isinstance(p, Call) and p.everything:
-                        bits = END_BARRIER_BITS
-                        break
-                    for a in p.accesses:
-                        if all_dirty:
-                            bits |= a.bits
-                            continue
-                        res = merged.get(a.resource, a.resource)
-                        for entry in prior.get(res, ()):
-                            if (a.write or entry[2]) and a.lo < entry[1] and entry[0] < a.hi:
-                                # indirect commands read before the shader runs, so WAR needs no CMD
-                                war = entry[3] & ~int(mgl.COMMAND_BARRIER_BIT)
-                                need = a.bits | (war if a.write and not entry[2] else 0)
-                                if (entry[4] & need) != need: bits |= need
-                if bits:
-                    if bits == END_BARRIER_BITS:
-                        prior.clear()
-                        all_dirty = False
-                    else:
-                        for entries in prior.values():
-                            for entry in entries: entry[4] |= bits
+        for passes, bits in zip(self._epochs, self._epoch_barriers(), strict=True):
             for p in passes:
                 ops: list[Op] = []
                 if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
@@ -589,11 +638,6 @@ class Graph:
                         args = (to, pipe._state, clear, area, pipe._empty.glo, mode, buffer.glo,
                                 offset, bind_vao, bind_buf, draw_fn)
                         ops.append((self._draw_indirect, args))
-            for p in passes:
-                if isinstance(p, Call) and p.everything: all_dirty = True
-                for a in p.accesses:
-                    res = merged.get(a.resource, a.resource)
-                    prior.setdefault(res, []).append([a.lo, a.hi, a.write, a.bits, 0])
         plan[-1][1].append((gl_function('glMemoryBarrier'), (END_BARRIER_BITS,)))
         if missed := behind(): plan[-1][1].append((self._cache, (missed,)))
         return plan
@@ -614,7 +658,7 @@ class Graph:
             draw_fn(mode, offset)
 
     def _cache(self, uniforms: list[tuple[Artifact, str, Any]]) -> None:
-        for k, name, value in uniforms: k._uniform_cache[name] = value
+        for k, name, value in uniforms: k._record_uniform(name, value)
 
     def _run(self, run: Callable[[], None], missed: list[tuple[Artifact, str, Any]],
              held: list[tuple[Artifact, str, Any]]) -> None:
@@ -638,17 +682,30 @@ class Graph:
         # rebuilds if needed, sets the uniforms, returns the plan to run
         if not self._passes: raise TlangError('the graph has no passes')
         if not self._plans or self._names != values.keys(): self._build(frozenset(values))
+        for r in self._held_tlang:
+            if r._gl.mglo.__class__ is InvalidObject: _check_released((r,))
         for r in self._held_mglo:
             if r.mglo.__class__ is InvalidObject: _check_released((r,))
         for r in self._held_flag:
             if getattr(r, '_released', False): _check_released((r,))
-        for held in self._lists: held._grow()
+        if self._lists:
+            self._poll_id += 1
+            poll_id = self._poll_id
+            for held in self._lists: held._grow(poll_id)
 
         # orphan(), fit() and grow() resize a buffer in place
-        for b, glo, size in self._sized:
-            if b.glo != glo or b.size != size:
-                self._build(self._names)
+        resized = False
+        for b, glo, size in self._sized_tlang:
+            raw = b._gl
+            if raw.glo != glo or raw.size != size:
+                resized = True
                 break
+        if not resized:
+            for b, glo, size in self._sized_raw:
+                if b.glo != glo or b.size != size:
+                    resized = True
+                    break
+        if resized: self._build(self._names)
 
         # something else set uniforms since the last launch
         if self._writes != uniform_writes[0]:
@@ -664,7 +721,7 @@ class Graph:
                 if _is_set(held_values.get(name), value): continue
                 for k, uniform, fast in uniforms[name]:
                     if fast is None or not fast(value): k._send(name, uniform, value)
-                    k._uniform_cache[name] = value
+                    k._record_uniform(name, value)
                 held_values[name] = value
 
         if self._doubles: self._take_turns()
@@ -681,10 +738,16 @@ class Graph:
         finally: self._done()
 
     def _count_lists(self) -> None:
-        # copies what this launch counted, for a later one to grow its lists by
+        # copies what this launch counted, with one fence for all of them
         if not self._counted: return
         self._barrier(UPDATE_BARRIER)
-        for held in self._counted: held._copy_count()
+        copied = []
+        for held in self._counted:
+            if (slot := held._counts.copy_only(held._gl.glo)) is not None:
+                copied.append((held._counts, slot))
+        if not copied: return
+        fence = _SharedFence(self._fence_fn(_COMMANDS_COMPLETE, 0), len(copied))
+        for counts, slot in copied: counts.attach(slot, fence)
 
     def _done(self) -> None:
         invalidate_bindings(self.ctx)
@@ -716,6 +779,65 @@ class Graph:
                     self.ctx.memory_barrier()
                 queries.append((p.name, query))
         return [(name, query.elapsed / 1e6) for name, query in queries]
+
+    def _resource_names(self) -> dict[Resource, str]:
+        # readable names for resources in `explain()`, preferring bound shader names
+        names: dict[Resource, str] = {}
+        for name, value in self._bindings.items():
+            for part in _parts(value):
+                try:
+                    for res in resources_of(part): names.setdefault(res, name)
+                except TlangError: pass
+        for p in self._passes:
+            if not isinstance(p, Shaded): continue
+            for name, (buf, *_) in p.buffers.items():
+                for res in resources_of(buf): names.setdefault(res, name)
+            for name, (tex, *_) in p.images.items():
+                for res in resources_of(tex): names.setdefault(res, name)
+            for name, units in p.artifact.texture_units.items():
+                for unit in (units if isinstance(units, tuple) else (units,)):
+                    if (tex := p.textures.get(unit)) is not None:
+                        for res in resources_of(tex): names.setdefault(res, name)
+        return names
+
+    def _blocking_reasons(
+        self, p: Pass, prev: list[Pass], merged: Mapping[Resource, Resource],
+        names: Mapping[Resource, str],
+    ) -> list[str]:
+        if isinstance(p, Call) and p.everything: return ['opaque call']
+        if any(isinstance(q, Call) and q.everything for q in prev): return ['opaque call']
+        by_prev: dict[str, set[str]] = {}
+        for a in p.accesses:
+            ra = merged.get(a.resource, a.resource)
+            for q in prev:
+                if p.part and p.part == q.part: continue
+                for b in q.accesses:
+                    rb = merged.get(b.resource, b.resource)
+                    if ra != rb or not (a.write or b.write): continue
+                    if not (a.lo < b.hi and b.lo < a.hi): continue
+                    kind = 'WAW' if (a.write and b.write) else ('RAW' if b.write else 'WAR')
+                    rname = names.get(ra, f'{ra[0]}#{ra[1]}')
+                    span = _range_label(max(a.lo, b.lo), min(a.hi, b.hi))
+                    by_prev.setdefault(q.name, set()).add(f'{rname}{span} ({kind})')
+        return [f'{q}: {", ".join(sorted(items))}' for q, items in sorted(by_prev.items())]
+
+    def explain(self) -> str:
+        """The epochs, their barrier bits, and the hazards that kept each pass from moving earlier."""
+        if not self._passes: return ''
+        if not self._epochs: self._order()
+        barriers = self._epoch_barriers()
+        names = self._resource_names()
+        merged = self._merged_map
+        lines: list[str] = []
+        for epoch, passes in enumerate(self._epochs):
+            tag = f' [{_barrier_names(barriers[epoch])}]' if barriers[epoch] else ''
+            lines.append(f'{epoch:3d}{tag}  {"  ".join(p.name for p in passes)}')
+            if not epoch: continue
+            prev = self._epochs[epoch - 1]
+            for p in passes:
+                reasons = self._blocking_reasons(p, prev, merged, names)
+                if reasons: lines.append(f'       {p.name} <- {"; ".join(reasons)}')
+        return '\n'.join(lines)
 
     def __str__(self) -> str:
         if not self._epochs and self._passes: self._order()

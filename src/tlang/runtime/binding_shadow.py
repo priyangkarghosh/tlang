@@ -80,9 +80,13 @@ class Released:
         raise TlangError(f'{self._what} was released')
 
 
+_NO_MGLO = object()
+
+
 def is_released(raw: Any) -> bool:
     """Whether `raw` was released outside tlang."""
-    if hasattr(raw, 'mglo'): return raw.mglo.__class__ is InvalidObject
+    mglo = getattr(raw, 'mglo', _NO_MGLO)
+    if mglo is not _NO_MGLO: return mglo.__class__ is InvalidObject
     return getattr(raw, '_released', False)
 
 

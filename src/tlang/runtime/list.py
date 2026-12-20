@@ -4,7 +4,9 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import struct
 from functools import cache
+from typing import Any
 
 import moderngl as mgl
 from OpenGL import GL
@@ -43,6 +45,17 @@ def _clamp(ctx: mgl.Context) -> mgl.ComputeShader:
     return ctx.compute_shader(_CLAMP)
 
 
+class _SharedFence:
+    """One GL fence shared by every list a Graph launch copied together."""
+    __slots__ = ('sync', 'ready', 'refs', 'polled_at')
+
+    def __init__(self, sync: Any, refs: int) -> None:
+        self.sync = sync
+        self.ready = False
+        self.refs = refs
+        self.polled_at = -1
+
+
 class _Counts:
     """Copies of a list's count, each read once the GPU has made it.
 
@@ -51,41 +64,71 @@ class _Counts:
 
     def __init__(self, ctx) -> None:
         self._copies = create_pinned_buffer(ctx, COUNT_BYTES * MOST_PENDING, write=False)
-        self._pending: list[tuple[int, int]] = []  # slots and their fences, the oldest first
+        self._pending: list[tuple[int, Any]] = []  # slots and their fences, the oldest first
         self._free = list(range(MOST_PENDING))
         self._copy_fn = gl_function('glCopyNamedBufferSubData')
         self._fence_fn = gl_function('glFenceSync')
         self._wait_fn = gl_function('glClientWaitSync')
         self._delete_fn = gl_function('glDeleteSync')
+        self._mv = self._copies.mapping if self._copies.is_pinned else None
 
     def copy(self, buffer: int) -> None:
         """Copies the count in `buffer`, unless the GPU is too far behind with the others."""
-        if not self._free: return
-        slot = self._free.pop()
-        at = slot * COUNT_BYTES
-        self._copy_fn(buffer, self._copies.glo, 0, at, COUNT_BYTES)
-        self._pending.append((slot, self._fence_fn(_COMMANDS_COMPLETE, 0)))
+        if (slot := self.copy_only(buffer)) is not None:
+            self._pending.append((slot, self._fence_fn(_COMMANDS_COMPLETE, 0)))
 
-    def largest(self) -> int | None:
+    def copy_only(self, buffer: int) -> int | None:
+        """Copies the count into a free slot without issuing a fence, returning the slot."""
+        if not self._free: return None
+        slot = self._free.pop()
+        self._copy_fn(buffer, self._copies.glo, 0, slot * COUNT_BYTES, COUNT_BYTES)
+        return slot
+
+    def attach(self, slot: int, fence: _SharedFence) -> None:
+        self._pending.append((slot, fence))
+
+    def largest(self, poll_id: int = -1) -> int | None:
         """The largest of the copies that the GPU has made since the last call, or None."""
         largest = None
         while self._pending:
             slot, fence = self._pending[0]
-            status = self._wait_fn(fence, 0, 0)
-            if status == _FAILED: raise TlangError("glClientWaitSync failed on a [list]'s count")
-            if status == _EXPIRED: break
+            if isinstance(fence, _SharedFence):
+                if not fence.ready:
+                    if poll_id >= 0 and fence.polled_at == poll_id: break
+                    status = self._wait_fn(fence.sync, 0, 0)
+                    if status == _FAILED:
+                        raise TlangError("glClientWaitSync failed on a [list]'s count")
+                    if status == _EXPIRED:
+                        fence.polled_at = poll_id
+                        break
+                    fence.ready = True
+                    self._delete_fn(fence.sync)
+                    fence.sync = None
+                fence.refs -= 1
+            else:
+                status = self._wait_fn(fence, 0, 0)
+                if status == _FAILED: raise TlangError("glClientWaitSync failed on a [list]'s count")
+                if status == _EXPIRED: break
+                self._delete_fn(fence)
 
             self._pending.pop(0)
-            self._delete_fn(fence)
             self._free.append(slot)
             at = slot * COUNT_BYTES
-            count = int.from_bytes(self._copies.read(COUNT_BYTES, at, sync=False), 'little')
+            if self._mv is not None: count = struct.unpack_from('<I', self._mv, at)[0]
+            else: count = int.from_bytes(self._copies.read(COUNT_BYTES, at, sync=False), 'little')
             largest = count if largest is None else max(largest, count)
         return largest
 
     def release(self) -> None:
-        for _, fence in self._pending: self._delete_fn(fence)
+        for _, fence in self._pending:
+            if isinstance(fence, _SharedFence):
+                fence.refs -= 1
+                if fence.refs == 0 and fence.sync is not None:
+                    self._delete_fn(fence.sync)
+                    fence.sync = None
+            else: self._delete_fn(fence)
         self._pending, self._free = [], []
+        self._mv = None
         self._copies.release()
 
 
@@ -127,8 +170,8 @@ class List(Buffer):
         # after a barrier for what shaders wrote
         self._counts.copy(self.glo)
 
-    def _grow(self) -> bool:
-        count = self._counts.largest()
+    def _grow(self, poll_id: int = -1) -> bool:
+        count = self._counts.largest(poll_id)
         if count is None or count <= self.capacity: return False
 
         name = self._layout.name

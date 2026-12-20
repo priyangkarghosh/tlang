@@ -222,7 +222,8 @@ depend on each other. A launch replays GL calls that were worked out once, so it
 - `with graph.disjoint():` lets passes overlap that use different parts of one resource. tlang can't
   check that they do.
 - `tlang.alias(texture, view)` says that `view` is a `glTextureView` of `texture`.
-- `print(graph)` shows the order, a row per group of passes that overlap. `graph.profile()` times each.
+- `print(graph)` shows the order, a row per group of passes that overlap. `print(graph.explain())` adds each epoch's
+  barrier bits and blocking hazards. `graph.profile()` times each.
 - It takes no kernels with atomic counters or uniform blocks, and no temp buffers.
 
 ## Double

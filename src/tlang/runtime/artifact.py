@@ -100,7 +100,7 @@ class Artifact:
     """A linked program and what is bound to it by name."""
     __slots__ = (
         '_ctx', '_name', '_mglo', '_buffer_source', '_bindings', '_texture_units', '_image_units',
-        '_atomic_counters', '_uniform_cache', '_names', '_ssbo_bindings',
+        '_atomic_counters', '_uniform_cache', '_immutable_uniforms', '_names', '_ssbo_bindings',
         '_texture_bindings', '_image_bindings', '_counter_bindings', '_ubo_bindings',
         '_bound_generation', '_bound_texture_generation', '_bound_image_generation',
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
@@ -142,6 +142,7 @@ class Artifact:
         self._counter_bindings: dict[str, tuple[Buffer, int]] = {}
         self._ubo_bindings: dict[str, tuple[Buffer, int, int, int]] = {}  # ends with its index
         self._uniform_cache: dict[str, Any] = {}
+        self._immutable_uniforms: dict[str, Any] = {}
 
         # each table's generation when this last bound its resources there
         self._bound_generation = -1
@@ -257,7 +258,7 @@ class Artifact:
         if self._buffer_source is not None: given = self._with_sourced(given)
 
         changed: list[tuple[str, str, Uniform | None, Any]] | None = None
-        uniform_cache = self._uniform_cache
+        imm = self._immutable_uniforms
         ssbos = self._ssbo_bindings
         textures = self._texture_bindings
         images = self._image_bindings
@@ -266,9 +267,18 @@ class Artifact:
             if entry is None: continue
             kind, uniform = entry
             if kind == UNIFORM:
-                if type(value) in _SCALARS:
-                    prev = uniform_cache.get(name, _NOT_SET)
-                    same = type(prev) in _SCALARS and prev == value
+                t = type(value)
+                if t in _SCALARS:
+                    prev = imm.get(name, _NOT_SET)
+                    same = prev is not _NOT_SET and type(prev) in _SCALARS and prev == value
+                elif t is tuple:
+                    prev = imm.get(name, _NOT_SET)
+                    if prev is not _NOT_SET and type(prev) is tuple:
+                        try:
+                            hash(value)
+                            same = prev == value
+                        except TypeError: same = False
+                    else: same = False
                 else: same = self._is_set(name, value)
             elif kind == BUFFER:
                 held = ssbos.get(name)
@@ -344,11 +354,16 @@ class Artifact:
         prev = self._uniform_cache.get(name, _NOT_SET)
         return prev is not _NOT_SET and _is_immutable(value) and values_equal(prev, value)
 
+    def _record_uniform(self, name: str, value: Any) -> None:
+        self._uniform_cache[name] = value
+        if _is_immutable(value): self._immutable_uniforms[name] = value
+        else: self._immutable_uniforms.pop(name, None)
+
     def _write_uniform(self, name: str, uniform: Uniform, value: Any) -> None:
         fast = self._uniform_writers.get(name)
         if fast is None or not fast(value):
             self._send(name, uniform, value)  # goes first, as it raises on a value that doesn't fit
-        self._uniform_cache[name] = value
+        self._record_uniform(name, value)
         uniform_writes[0] += 1
 
     def _send(self, name: str, uniform: Any, value: Any) -> None:
@@ -431,7 +446,7 @@ class Artifact:
     def _assert_bindings(self, allow_unbound: frozenset[str] | set[str] = NOTHING) -> None:
         # checks that everything it uses is bound, and binds again what others replaced
         if not self._complete: self._check_complete(allow_unbound)
-        self._assert_ssbo_bindings()
+        if self._ssbo_bindings: self._assert_ssbo_bindings()
         if self._texture_bindings: self._assert_texture_bindings()
         if self._image_bindings: self._assert_image_bindings()
         if self._atomic_counters: self._assert_counter_bindings(allow_unbound)

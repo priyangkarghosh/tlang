@@ -521,6 +521,7 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 | bind the pipeline of a draw in `graph.call()` | `pipeline.bind(**graph.bindings)` |
 | let passes that use different parts of one resource, reads included, overlap | `with graph.disjoint():` |
 | see the order it found | `print(graph)` |
+| see each epoch's barriers and blocking hazards | `print(graph.explain())` |
 | time each pass on the GPU | `graph.profile()` |
 
 The first launch, and the first after a change, finds the order. It takes some milliseconds, so
