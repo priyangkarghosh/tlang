@@ -109,15 +109,23 @@ def _call_around(text: str, pos: int) -> tuple[str, int] | None:
     return None
 
 
+_BLOCK_WORDS = frozenset({'else', 'do'})
+
+
 def _enclosing_brace_end(text: str, pos: int) -> int | None:
-    # matching `}` of the `{` that encloses `pos`, or None at file scope
+    # matching `}` of the code block `{` that encloses `pos`, or None in structs/blocks/file scope
     depth = 0
     for i in range(pos - 1, -1, -1):
         c = text[i]
         if c == '}': depth += 1
         elif c == '{':
             if depth: depth -= 1
-            else: return match_brace(text, i)
+            else:
+                prev = _skip_back(text, i)
+                if prev and (text[prev - 1].isalnum() or text[prev - 1] == '_'):
+                    word = _CALLEE.search(text, max(0, prev - 32), prev)
+                    if not word or word.group(1) not in _BLOCK_WORDS: return None
+                return match_brace(text, i)
     return None
 
 

@@ -159,3 +159,10 @@ def test_local_shadowing_an_image_warns_and_is_not_a_write(caplog):
     with caplog.at_level('WARNING', logger='tlang.compiler.access_scan'):
         assert images(head, 'vec4 x = imageLoad(a, p); { int a = 1; a += 2; }') == set()
     assert any("shadows image 'a'" in r.message for r in caplog.records)
+
+
+def test_struct_field_with_buffer_member_name_does_not_warn(caplog):
+    head = 'struct Span { int data; };\n' + BLOCK
+    with caplog.at_level('WARNING', logger='tlang.compiler.access_scan'):
+        assert writes('Span s; s.data = 1; data[0] = 2u;', head) == {'data'}
+    assert not caplog.records
