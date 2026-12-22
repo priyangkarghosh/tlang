@@ -37,7 +37,7 @@ from .runtime.artifact import Bound
 from .runtime.kernel import Kernel, invalidate_bindings
 from .runtime.double import Double
 from .runtime.graph import Graph
-from .runtime.graph_passes import alias
+from .runtime.texture_views import alias
 from .runtime.pipeline import Pipeline
 from .runtime.buffer import Buffer
 from .runtime.buffer_layout import BufferLayout

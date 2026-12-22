@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from OpenGL import GL
 
-from tlang import Double, Graph, ShaderManager, alias
+from tlang import Double, Graph, ShaderManager, Texture, alias
 from tlang.errors import TlangBindingError, TlangError
 from tlang.runtime.graph import _swapped_in
 from tlang.runtime.graph_ops import gl_function
@@ -57,6 +57,16 @@ void store() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(_out, p, uv
 
 [compute(8, 8)]
 void sampled() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); dst[p.y * 8 + p.x] = texelFetch(_tex, p, 0).x; }
+
+uniform sampler2D _rgb;
+
+[compute(1)]
+void readMip() {
+    vec3 c = textureLod(_rgb, vec2(0.5), 1.0).rgb;
+    dst[0] = uint(c.r * 256.0);
+    dst[1] = uint(c.g * 256.0);
+    dst[2] = uint(c.b * 256.0);
+}
 
 uniform usampler2D maps[2];
 
@@ -672,6 +682,22 @@ def test_levels_of_a_texture_are_apart_but_sampling_takes_all(gl_ctx, k, tex):
     g.dispatch_for(k.store, 4, 4, _out=out(1), amount=1)
     g.dispatch_for(k.down, 2, 2, _out=out(2), _tex=t, step=2)
     assert epochs(g) == [['store', 'store'], ['down']]
+
+
+@pytest.mark.parametrize('raw', [False, True])
+def test_a_graph_samples_the_level_written_through_another_format(gl_ctx, k, buf, raw):
+    t = Texture((16, 16), 'r32ui', levels=2)
+    rgb = t.view('rgb9_e5', linear=True)
+    b, g = buf(), Graph(gl_ctx)
+    # exponent 16 gives units of 1/256. the store adds x to red
+    bits = (16 << 27) | (32 << 18) | (64 << 9) | 128
+    g.dispatch_for(k.store, 8, 8, _out=t.level(1), amount=bits - 2**32)
+    g.dispatch(k.readMip, 1, _rgb=rgb.gl if raw else rgb, dst=b)
+    assert len(epochs(g)) == 2
+    g.launch()
+    assert held(b)[:3] == [131, 64, 32]
+    assert not any(t.read())
+    t.release()
 
 
 def test_a_view_is_the_texture_it_shows(gl_ctx, k, buf, view):

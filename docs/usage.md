@@ -456,6 +456,11 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
 - `repeat=True` makes a texture tile. `levels=` gives it mip levels, and `light.level(1)` binds one as an image.
 - A `'depth'` texture is for a draw's depth test.
 - `size` has three numbers for a 3D texture.
+- A plain 2D colour texture can share all its levels with views of compatible formats. For example,
+  `packed = Texture((w, h), 'r32ui', levels=4)` and `rgb = packed.view('rgb9_e5', linear=True)` let a shader
+  write packed bits to `packed.level(1)` and sample them as RGB through `rgb`. Creating a view preserves the bits.
+  Each view has its own `linear` and `repeat` settings. Integer textures use nearest filtering.
+  Releasing a texture releases its views. Releasing a view leaves its source intact.
 - A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
 
 ## Rasterizing
@@ -530,7 +535,7 @@ give what changes every frame to `launch()`.
 `reads` and `writes` are the textures, buffers and framebuffers that the function uses. Without `reads`,
 nothing overlaps it.
 
-tlang can't see through a `glTextureView`. If passes write a texture and read a view of it, say so
+Graphs track `Texture.view()` automatically. For a view created outside tlang with `glTextureView`, say so
 once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
 blocks can't be in a graph. Dispatch those in `graph.call()`.
 

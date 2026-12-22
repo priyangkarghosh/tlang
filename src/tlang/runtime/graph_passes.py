@@ -4,10 +4,8 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import ctypes
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from functools import cache
 from math import inf
 from typing import Any
 
@@ -20,6 +18,7 @@ from tlang.runtime.draw_targets import screen, targets_of
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import TEXTURE_TYPES
+from tlang.runtime.texture_views import first_level, storage_of
 from tlang.shader_utils import list_count
 
 INDIRECT_BYTES = 16  # three uints, or a draw's four
@@ -31,38 +30,9 @@ _REFERENCED = (
 
 Resource = tuple[str, int]  # 'texture' or 'buffer', then its GL name
 
-# GL name of a view -> that of the texture it shows
-_viewed: dict[int, int] = {}
-
-
-def alias(texture: Any, view: Any) -> None:
-    """Tells graphs that `view` is a `glTextureView` of `texture`."""
-    _asked.cache_clear()
-    _viewed[view.glo] = _shown(texture.glo)
-
-
-def _shown(glo: int) -> int:
-    # GL gives a deleted view's name to the next texture, though only a view surely has fixed levels
-    if glo not in _viewed or not _asked(glo, GL.GL_TEXTURE_IMMUTABLE_FORMAT): return glo
-    return _viewed[glo]
-
-
-def _first_level(texture: Any) -> int:
-    # a view's level 0 can be any level of the texture
-    glo = texture.glo
-    return 0 if _shown(glo) == glo else _asked(glo, GL.GL_TEXTURE_VIEW_MIN_LEVEL)
-
-
-@cache
-def _asked(texture: int, what: int) -> int:
-    # the cache is cleared whenever a name may be another texture's
-    value = ctypes.c_int()
-    if GL.glIsTexture(texture): GL.glGetTextureParameteriv(texture, what, value)
-    return value.value
-
 
 def _resource(value: Any) -> Resource:
-    if isinstance(value, TEXTURE_TYPES): return 'texture', _shown(value.glo)
+    if isinstance(value, TEXTURE_TYPES): return 'texture', storage_of(value.glo)
     if isinstance(value, mgl.Renderbuffer): return 'renderbuffer', value.glo
     if isinstance(value, mgl.Framebuffer): return 'framebuffer', value.glo
     return 'buffer', value.glo
@@ -77,11 +47,6 @@ def resources_of(value: Any) -> list[Resource]:
     is_buffer = hasattr(value, 'bind_to_storage_buffer')
     if is_buffer or isinstance(value, (*TEXTURE_TYPES, mgl.Renderbuffer)): return [_resource(value)]
     raise TlangError(f'graph.call() uses textures, buffers and framebuffers, not {value!r}')
-
-
-def forget_views() -> None:
-    """Asks GL about each texture again, as a deleted one's name goes to another."""
-    _asked.cache_clear()
 
 
 @dataclass(frozen=True)
@@ -140,7 +105,7 @@ class Shaded(Pass):
         for tex in self.textures.values():
             out.append(Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
         for name, (tex, _, _, level, _) in self.images.items():
-            level += _first_level(tex)
+            level += first_level(tex)
             out.append(Access(_resource(tex), level, level + 1, name in usage.images,
                               mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT))
         if self.indirect is not None:

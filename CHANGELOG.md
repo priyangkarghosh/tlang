@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Plain 2D colour textures support compatible format views with `Texture.view()`, integer mip levels
+  and the `rgb9_e5` format. Graphs track their shared storage automatically.
 - `Graph`: a frame's dispatches, draws and other calls, added once and launched every frame. It finds which may
   overlap, places the barriers and replays the GL calls, so a frame costs far less CPU time. `graph.explain()` shows
   each epoch's barrier bits and the hazards that kept each pass from moving earlier. `alias()` tells it that one

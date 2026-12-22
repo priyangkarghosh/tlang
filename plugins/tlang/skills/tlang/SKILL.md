@@ -164,6 +164,9 @@ pipelines need no mark. The rules are in `references/resources.md`.
   `struct.Struct` of your own: it takes the members by name, a vector's or array's as a sequence of scalars, and is
   as fast. Don't keep the members' order in Python.
 - **Make textures with `tlang.Texture(size, 'rgba16f')`** and buffers with `tlang.Buffer(size)`.
+- `packed.view('rgb9_e5', linear=True)` samples the bits of a 2D `r32ui` texture as RGB. Compatible
+  colour views share all mip levels. Graphs track them automatically. Write a mip with `packed.level(i)`.
+  Releasing the source releases its views.
 - **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's `pipeline.render(vao)`, not
   `vao.render()`, which draws with whatever is bound.
 - **For a frame of many passes, use a `Graph`**: no barriers to place, and little CPU time.

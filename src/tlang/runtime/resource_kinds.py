@@ -141,7 +141,7 @@ def fits_declared(decl: Declaration, value: Any) -> bool:
 
 def _takes(kind: str, glsl: str, texture: TlangTexture) -> bool:
     # GL would silently read zeros of a kind that differs
-    if kind != SAMPLER and texture.format in ('srgb8_alpha8', 'depth'): return False
+    if kind != SAMPLER and texture.format in ('srgb8_alpha8', 'rgb9_e5', 'depth'): return False
     return glsl in _glsl_types(texture._glsl)
 
 

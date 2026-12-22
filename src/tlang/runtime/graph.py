@@ -29,7 +29,7 @@ from tlang.runtime.graph_ops import (
     Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
 )
 from tlang.runtime.graph_passes import (
-    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, forget_views, lists_of, resources_of,
+    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, lists_of, resources_of,
 )
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel, invalidate_bindings
 from tlang.runtime.list import _COMMANDS_COMPLETE, UPDATE_BARRIER, List, _SharedFence
@@ -41,6 +41,7 @@ from tlang.runtime.resource_kinds import (
     read_and_written,
 )
 from tlang.runtime.texture import Texture
+from tlang.runtime.texture_views import forget_views
 
 END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # around an opaque call
 _BUFFER_END_BITS = (

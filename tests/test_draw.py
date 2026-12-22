@@ -99,6 +99,34 @@ def test_every_kind(gl_ctx, kind):
     assert gl_ctx.error == 'GL_NO_ERROR'
 
 
+def test_views_share_pixels_and_have_their_own_sampling_state(gl_ctx):
+    t = Texture((4, 4), 'r32ui')
+    t.clear(0x3f800000)
+    v = t.view('r32f', linear=True, repeat=True)
+    assert np.all(np.frombuffer(v.read(), np.float32) == 1)
+    assert v.gl.filter == (mgl.LINEAR, mgl.LINEAR) and v.gl.repeat_x
+    assert t.gl.filter == (mgl.NEAREST, mgl.NEAREST) and not t.gl.repeat_x
+    v.clear(2)
+    assert np.all(np.frombuffer(t.read(), np.uint32) == 0x40000000)
+    v.release()
+    assert GL.glIsTexture(t.glo)
+    second = t.view('rgba8')
+    names = t.glo, second.glo
+    t.release()
+    second.release()
+    assert not any(GL.glIsTexture(name) for name in names)
+
+
+def test_invalid_views_fail_before_gl(gl_ctx):
+    t = Texture((4, 4), 'rgba8')
+    with pytest.raises(TlangError, match='incompatible'): t.view('rgba16f')
+    with pytest.raises(TlangError, match='nearest'): t.view('r32ui', linear=True)
+    with pytest.raises(TlangError, match='plain 2D'): t.view('depth')
+    t.release()
+    with pytest.raises(TlangError, match='released'): t.view('rgba8')
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
 def test_an_unknown_format_is_refused(gl_ctx):
     with pytest.raises(TlangError, match="no texture format 'rgba16x'"): Texture((4, 4), 'rgba16x')
     with pytest.raises(TlangError, match='only a plain 2D'): Texture((4, 4), 'srgb8_alpha8', layers=2)
@@ -112,7 +140,7 @@ def test_an_unknown_format_is_refused(gl_ctx):
     (dict(size=(4, 4), layers=-1), "can't have -1 layers"),
     (dict(size=(4, 4), levels=0), 'has 1 to 3 levels, not 0'),
     (dict(size=(4, 4), levels=4), 'has 1 to 3 levels, not 4'),
-    (dict(size=(4, 4), format='r32ui', levels=2), "of integers, as 'r32ui' is, has just one level"),
+    (dict(size=(4, 4), format='r32ui', layers=2, levels=2), "of integers, as 'r32ui' is, has just one level"),
     (dict(size=(4, 4), format='depth', layers=2), "only a plain 2D texture can be 'depth'"),
     (dict(size=(4, 4, 4), format='depth'), "only a plain 2D texture can be 'depth'"),
     (dict(size=(4, 4), format='RGBA8'), "no texture format 'RGBA8'. Did you mean 'rgba8'?"),
