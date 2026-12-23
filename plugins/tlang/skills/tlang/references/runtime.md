@@ -41,7 +41,8 @@ A module with `[extern(precompile=[...])]` constants is indexed by their values,
 declared: `shaders.solver[True].solve`, or `shaders.solver[2, True].solve` for two.
 
 `shaders['fx.blur']` is the module itself, to inspect: `kernels`, `pipelines`, `variants`, `interfaces`,
-`externs`, `sources`, `failures`, `ok`.
+`externs`, `sources`, `failures`, `ok`. `pipeline.stages` has the function of each stage, as
+`{'vertex': 'corner', 'fragment': 'shine'}`.
 
 ## Binding
 

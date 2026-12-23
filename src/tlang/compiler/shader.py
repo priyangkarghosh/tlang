@@ -179,6 +179,7 @@ class Shader:
         artifact._scan_writes = partial(scan_writes, *sources.values())
         if plan.is_kernel: self._kernels[plan.name] = artifact
         else:
+            artifact._stages = {stage.value: entry for stage, entry in plan.entries.items()}
             artifact._state = plan.state
             self._pipelines[plan.name] = artifact
         self._attach_printf_log(artifact)

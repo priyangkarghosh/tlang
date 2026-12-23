@@ -113,7 +113,7 @@ def _snapshot(sm):
             'kernels': {
                 k: (dict(v.bindings), v.local_size, v.default_barrier_bits, dict(v.texture_units), dict(v.image_units), dict(v.atomic_counters), dict(v.uniform_blocks)) for k, v in shader.kernels.items()
             },
-            'pipelines': {k: dict(v.bindings) for k, v in shader.pipelines.items()},
+            'pipelines': {k: (dict(v.bindings), dict(v.stages)) for k, v in shader.pipelines.items()},
             'variants': {
                 key: {k: (dict(v.bindings), dict(var.sources)) for k, v in var.kernels.items()}
                 for key, var in shader._variants.items()

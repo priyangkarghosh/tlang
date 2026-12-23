@@ -72,6 +72,7 @@ def test_a_program_uses_an_includes_stage(gl_ctx, build_manager, make_shader_dir
         shaders[name].pipelines[name].rasterize(4, to=target, size=1.0)
         assert target.read() == bytes(colour) * 16
         target.release()
+        assert shaders[name].pipelines[name].stages == {'vertex': 'quad', 'fragment': name}
     assert not [r for r in caplog.records if "'quad' has stage" in r.getMessage()]
 
 

@@ -116,6 +116,7 @@ pipeline = shaders.demo.default    # the pipeline of [program('default', ...)]
 ```
 
 A kernel is dispatched and a pipeline is drawn with `pipeline.rasterize(3, to=texture)`. Both bind by name.
+`pipeline.stages` has the function of each stage, here `{'vertex': 'vs_main', 'fragment': 'fs_main'}`.
 
 ## Buffers and bindings
 

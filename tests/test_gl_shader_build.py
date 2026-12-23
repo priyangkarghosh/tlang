@@ -225,6 +225,11 @@ def test_graphics_program_links_and_binds_ssbo(gl_ctx, make_shader_dir):
     pipeline.bind(FragData=buf)  # must not raise
 
 
+def test_a_pipeline_has_the_function_of_each_stage(build_manager, make_shader_dir):
+    shaders = build_manager(make_shader_dir({'gfx.tlang': GFX_SRC}))
+    assert shaders.gfx.gfx.stages == {'vertex': 'vs_m', 'fragment': 'fs_m'}
+
+
 def test_the_subgroup_size_is_a_constant(gl_ctx, make_shader_dir, build_manager):
     source = """
 [buffer] uint sizes[];

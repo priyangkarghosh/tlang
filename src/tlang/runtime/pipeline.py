@@ -7,7 +7,7 @@
 # -------------------------------------------------------------
 
 import ctypes
-from typing import Any
+from typing import Any, Mapping
 
 from moderngl import Buffer, VertexArray
 from OpenGL import GL
@@ -26,7 +26,7 @@ class Pipeline(Artifact):
     Example:
         shaders.present.rasterize(3, to=tlang.screen, _image=texture, exposure=1.5)
     """
-    __slots__ = ('_state', '_resolved_for', '_resolved', '_empty')
+    __slots__ = ('_stages', '_state', '_resolved_for', '_resolved', '_empty')
 
     _KIND = 'Pipeline'
     _RAN = 'rendered'
@@ -34,10 +34,16 @@ class Pipeline(Artifact):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self._stages: Mapping[str, str] = {}
         self._state = DrawState()
         self._resolved_for: DrawState | None = None
         self._resolved: ResolvedDrawState | None = None
         self._empty: VertexArray | None = None  # a vertex array of no buffers
+
+    @property
+    def stages(self) -> Mapping[str, str]:
+        """The function of each stage, as `[program(...)]` names them."""
+        return self._stages
 
     def _draw_state(self) -> ResolvedDrawState:
         if self._resolved_for is not self._state:

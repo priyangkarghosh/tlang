@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   group. In Python it's `shaders.subgroup_size`.
 - `shaders.layout('name')`: a buffer's size, its members' offsets and its numpy dtype, as its shaders declare it.
 - `kernel.bound` and `pipeline.bound`: what is bound to them, by name.
+- `pipeline.stages`: the function of each stage, as its `[program(...)]` names them.
 - `bind()` and the dispatches take uniform blocks.
 - `pipeline.render()`, `render_indirect()` and `transform()` take bindings, as a dispatch does.
 - `enum Profile { AIR, RADIAL = 4 };` and `enum Tile : uint { ... };`. A value is named `Profile.AIR`, so two enums
