@@ -79,6 +79,12 @@ def _barrier_names(bits: int) -> str:
     return '|'.join(labels) or '0'
 
 
+def _bits_after_read(bits: int) -> int:
+    # commands are read before the shader runs, so a write needn't wait for them. an opaque call's
+    # bits stay whole, as GL refuses every bit but one
+    return bits if bits == END_BARRIER_BITS else bits & ~int(mgl.COMMAND_BARRIER_BIT)
+
+
 def _range_label(lo: float, hi: float) -> str:
     if lo == 0 and hi == inf: return ''
     end = 'inf' if hi == inf else str(int(hi))
@@ -533,7 +539,6 @@ class Graph:
         # per resource: [lo, hi, write, bits, synced_bits] from earlier epochs
         prior: dict[Resource, list[list[Any]]] = {}
         all_dirty = False
-        cmd_bit = int(mgl.COMMAND_BARRIER_BIT)
         img_bit = int(mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT)
         fb_bit = int(mgl.FRAMEBUFFER_BARRIER_BIT)
         buf_end = _BUFFER_END_BITS | (_PINNED_END_BIT if has_pinned_write else 0)
@@ -552,9 +557,8 @@ class Graph:
                         res = merged.get(a.resource, a.resource)
                         for entry in prior.get(res, ()):
                             if (a.write or entry[2]) and a.lo < entry[1] and entry[0] < a.hi:
-                                # indirect commands read before the shader runs, so WAR needs no CMD
-                                war = entry[3] & ~cmd_bit
-                                need = a.bits | (war if a.write and not entry[2] else 0)
+                                need = a.bits
+                                if a.write and not entry[2]: need |= _bits_after_read(entry[3])
                                 if (entry[4] & need) != need: bits |= need
                 if bits:
                     if bits == END_BARRIER_BITS:

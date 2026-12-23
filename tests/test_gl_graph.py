@@ -825,6 +825,17 @@ def test_a_draw_sees_the_vertices_and_uniforms_a_pass_wrote(gl_ctx, k, buf):
     assert len(bits2) == 1 and bits2[0] & reads == reads
 
 
+def test_a_write_waits_for_a_call_that_read(gl_ctx, k, buf):
+    a, g = buf(), Graph(gl_ctx)
+    g.call(lambda: None, reads=[a])
+    g.dispatch_for(k.bump, N, dst=a, amount=1)
+    g.launch()
+    assert gl_ctx.error == 'GL_NO_ERROR'  # GL ignores a barrier whose bits it refuses
+    barrier = gl_function('glMemoryBarrier')
+    before = [args[0] for fn, args in g._plans[0][1][1] if fn is barrier]
+    assert before[0] == GL.GL_ALL_BARRIER_BITS
+
+
 def test_the_narrow_go_first(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)
@@ -907,6 +918,7 @@ def test_random_graphs_of_textures_calls_and_swaps(gl_ctx, k, buf, tex, seed):
             size, args = given(name, src, dst, amount, turn_bufs, turn_texs)
             getattr(k, name).dispatch_for(*size, **args)
         g.launch()
+        assert gl_ctx.error == 'GL_NO_ERROR'
         assert [held(b) for b in bufs] == [held(b) for b in all_bufs]
         assert [t.read() for t in texs] == [t.read() for t in all_texs]
 
