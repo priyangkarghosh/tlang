@@ -248,7 +248,8 @@ def test_a_list_grows_without_a_graph_when_asked(gl_ctx, k):
         k.main.append.dispatch_for(N, ids=ids, points=points, _wanted=N)
         grew.append(ids.grow())
         gl_ctx.finish()
-    assert grew == [False, True, False] and _held(ids, k) == (N, list(range(N)))
+    # at the first call if the GPU has the count by then, else at the second
+    assert grew.count(True) == 1 and not grew[2] and _held(ids, k) == (N, list(range(N)))
 
 
 @pytest.mark.gl
@@ -256,10 +257,8 @@ def test_a_list_grows_with_an_error_of_someone_elses_left_in_gl(gl_ctx, k):
     ids = List(k.layout('ids'), capacity=ROOM)
     points = List(k.layout('points'), capacity=ROOM)
     k.main.append.dispatch_for(N, ids=ids, points=points, _wanted=N)
-    ids.grow()
-    gl_ctx.finish()
     gl_function('glBindBuffer')(0xDEAD, 0)  # GL_INVALID_ENUM, left pending
-    try: assert ids.grow()
+    try: assert ids.grow() or gl_ctx.finish() or ids.grow()
     finally: gl_raw.drain_errors()
 
 
