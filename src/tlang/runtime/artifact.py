@@ -30,7 +30,8 @@ from tlang.runtime.double import Double
 from tlang.runtime.graph_ops import UniformWriter, uniform_writer
 from tlang.runtime.resource_kinds import (
     BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, Declaration,
-    declarations, fits_declared, glsl_type, mismatch_error, read_and_written, use_texture,
+    declarations, fits_declared, glsl_type, mismatch_error, only_element, read_and_written,
+    use_texture,
 )
 from tlang.runtime.tree_names import TreeNames
 
@@ -328,7 +329,8 @@ class Artifact:
 
         read, value = read_and_written(value)
         if kind == SAMPLER:
-            self._hold_texture(name, value)
+            # an array of one has one unit, as a plain sampler has
+            self._hold_texture(name, only_element(value))
             return
         if kind == TARGET: self._hold_texture(name, read)
         if kind == BUFFER:
@@ -367,6 +369,8 @@ class Artifact:
         uniform_writes[0] += 1
 
     def _send(self, name: str, uniform: Any, value: Any) -> None:
+        # moderngl takes the only element of an array of one
+        if self.resource_declarations[name][1].endswith('[1]'): value = only_element(value)
         try: Uniform.value.fset(uniform, value)
         except Exception as e:
             glsl = glsl_type(uniform)

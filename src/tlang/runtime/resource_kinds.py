@@ -13,8 +13,10 @@ from moderngl import (
     Texture3D, TextureArray, TextureCube, Uniform, UniformBlock, VertexArray,
 )
 from OpenGL import GL
+from OpenGL.GL import glGetUniformLocation
 
 from tlang.errors import SourceLocation, TlangBindingError
+from tlang.runtime import gl_raw
 from tlang.runtime.double import Double
 from tlang.runtime.texture import Texture as TlangTexture
 
@@ -74,10 +76,18 @@ def type_name(gl_type: int) -> str:
     return _GLSL_TYPE.get(gl_type, f'GL type 0x{gl_type:04x}')
 
 
+def is_array(uniform: Uniform) -> bool:
+    """Whether the uniform is declared as an array."""
+    if uniform.array_length > 1: return True
+    # moderngl doesn't tell an array of one apart, but only an array has elements in GL
+    element = f'{uniform.name}[0]'.encode()
+    return gl_raw.call(glGetUniformLocation, uniform.program_obj, element) != -1
+
+
 def glsl_type(uniform: Uniform) -> str:
     """The uniform's type as GLSL writes it, such as 'float[4]'."""
     name = type_name(uniform.gl_type)
-    return f'{name}[{uniform.array_length}]' if uniform.array_length > 1 else name
+    return f'{name}[{uniform.array_length}]' if is_array(uniform) else name
 
 
 def declarations(
@@ -126,9 +136,19 @@ def fits(kind: str, value: Any) -> bool:
     return verdict
 
 
+def only_element(value: Any) -> Any:
+    """The element of a sequence of one, else the value itself."""
+    try: return value[0] if len(value) == 1 else value
+    except TypeError: return value
+
+
 def fits_declared(decl: Declaration, value: Any) -> bool:
-    """`fits()`, or for a sampler array, whether `value` has a texture for each element."""
+    """`fits()`, or for a sampler array, whether `value` has a texture for each element.
+
+    An array of one takes its only element without a tuple too.
+    """
     kind, glsl = decl
+    if not isinstance(value, (tuple, list)): glsl = glsl.removesuffix('[1]')
     if isinstance(value, TlangTexture): return kind in _TEXTURE_KINDS and _takes(kind, glsl, value)
     if kind in (IMAGE, TARGET) and value and isinstance(value, (tuple, Double)):
         parts = value if isinstance(value, Double) else value[:1]
@@ -215,6 +235,6 @@ def meaning(decl: Declaration) -> Declaration:
 
 __all__ = [
     'BUFFER', 'SAMPLER', 'IMAGE', 'TARGET', 'COUNTER', 'UNIFORM', 'UNIFORM_BLOCK', 'Declaration',
-    'TEXTURE_TYPES', 'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type',
-    'meaning', 'mismatch_error', 'read_and_written', 'use_texture',
+    'TEXTURE_TYPES', 'declarations', 'describe', 'fits', 'fits_declared', 'glsl_type', 'is_array',
+    'meaning', 'mismatch_error', 'only_element', 'read_and_written', 'use_texture',
 ]

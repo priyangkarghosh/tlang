@@ -107,6 +107,56 @@ def test_a_texture_list_changed_in_place_is_bound_again(gl_ctx, shader, out):
     assert value(out) == pytest.approx(12.0)
 
 
+ONE = '''\
+[extern] int COUNT = 1;
+uniform sampler2D maps[COUNT];
+uniform vec2 at[COUNT];
+uniform float scale[COUNT];
+uniform float plain;
+layout(std430) buffer Out { float result[]; };
+
+[compute(1)]
+void cs() {
+    result[0] = texelFetch(maps[0], ivec2(0), 0).r * 255.0 + (at[0].x + at[0].y) * scale[0] + plain;
+}
+'''
+
+
+@pytest.fixture
+def one(make_shader_dir, build_manager):
+    return build_manager(make_shader_dir({'one.tlang': ONE})).one.cs
+
+
+@pytest.mark.parametrize('of_one', [lambda v: (v,), lambda v: [v], lambda v: v])
+def test_an_array_of_one_takes_its_element_with_a_tuple_or_without(gl_ctx, one, out, of_one):
+    one.dispatch(maps=of_one(texture(gl_ctx, 3)), at=of_one((1.0, 2.0)), scale=of_one(10.0),
+                 plain=0.0, Out=out)
+    assert value(out) == pytest.approx(33.0)
+    one.dispatch(maps=of_one(texture(gl_ctx, 4)), at=of_one((1.0, 1.0)))
+    assert value(out) == pytest.approx(24.0)
+
+
+@pytest.mark.parametrize('of_one', [lambda v: (v,), lambda v: [v], lambda v: v])
+def test_a_graph_takes_an_array_of_one(gl_ctx, one, out, of_one):
+    graph = tlang.Graph(gl_ctx)
+    graph.bind(maps=of_one(texture(gl_ctx, 3)), plain=0.0, Out=out)
+    graph.dispatch(one, scale=of_one(10.0))
+    for x in (1.0, 5.0):
+        graph.launch(at=of_one((x, 2.0)))
+        assert value(out) == pytest.approx(3.0 + 10.0 * (x + 2.0))
+
+
+def test_only_an_array_takes_a_tuple_of_one(gl_ctx, one, shader, out):
+    assert one.resource_declarations['maps'] == ('sampler', 'sampler2D[1]')
+    assert one.resource_declarations['scale'] == ('uniform', 'float[1]')
+    assert one.resource_declarations['plain'] == ('uniform', 'float')
+    with pytest.raises(TlangError, match="can't set the float 'plain'"): one.bind(plain=(1.0,))
+    with pytest.raises(TlangError, match=r'a sampler \(sampler2D\)'):
+        shader.kernels['cs_tex'].bind(tex=(texture(gl_ctx, 1),))
+    with pytest.raises(TlangError, match=r'sampler2D\[1\]'):
+        one.bind(maps=(texture(gl_ctx, 1), texture(gl_ctx, 2)))
+
+
 def test_invalidate_bindings_covers_textures(gl_ctx, shader, out):
     kernel = shader.kernels['cs_tex']
     kernel.dispatch(tex=texture(gl_ctx, 3), Out=out)

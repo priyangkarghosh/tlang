@@ -147,6 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it. `printf("100%%")` prints one percent sign, `drain()` and `stream()` don't give a line twice, and `stop()`
   says how many lines the rate limit withheld.
 - `PinnedBuffer.write()` takes any array, such as a numpy one.
+- An array of one sampler or uniform takes a tuple of one, as a longer array takes one per element. It took only the
+  bare element, so an array sized by an `[extern]` needed another call where that is 1.
 
 ## [1.3.26]
 

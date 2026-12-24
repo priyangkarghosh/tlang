@@ -37,7 +37,7 @@ from tlang.runtime.pinned_buffer import PinnedBuffer
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
-    BUFFER, IMAGE, SAMPLER, TARGET, UNIFORM, fits_declared, mismatch_error,
+    BUFFER, IMAGE, SAMPLER, TARGET, UNIFORM, fits_declared, mismatch_error, only_element,
     read_and_written,
 )
 from tlang.runtime.texture import Texture
@@ -382,7 +382,7 @@ class Graph:
             elif kind == SAMPLER:
                 units = k.texture_units[name]
                 if isinstance(units, tuple): p.textures |= zip(units, value, strict=True)
-                else: p.textures[units] = first
+                else: p.textures[units] = only_element(value)
             elif kind in (IMAGE, TARGET):
                 if kind == TARGET: p.textures[k.texture_units[name]] = read
                 p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
