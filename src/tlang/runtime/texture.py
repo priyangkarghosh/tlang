@@ -19,6 +19,7 @@ from OpenGL.error import GLError
 from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.arena import own
 from tlang.runtime.binding_shadow import IMAGES, TEXTURES, Released, is_released
 from tlang.runtime.draw_targets import drawing, forget_target
 from tlang.runtime.pinned_buffer import create_pinned_buffer, is_busy
@@ -117,6 +118,7 @@ class Texture:
         except (GLError, mgl.Error) as e:
             if hasattr(self, '_gl'): self.release()
             raise TlangError(f"the driver can't make {self}") from e
+        own(self)
 
     def _bits(self) -> int:
         # uncompressed colour formats share a view class by texel size

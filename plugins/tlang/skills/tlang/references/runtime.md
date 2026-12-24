@@ -251,6 +251,25 @@ for step in steps:
 - After a launch, `light.now` is what it wrote. Nothing in the graph needs laying out again.
 - It may hold anything `make` returns, such as a tuple of textures. `for texture in light` is both of them.
 
+## Arena
+
+Owns the textures, buffers and shaders made inside its `with`, and frees them with one `release()`. Python doesn't free
+those that it collects.
+
+```python
+from tlang import Arena
+
+arena = Arena()
+with arena:
+    shaders = ShaderManager('shaders')
+    light = Texture(size, 'rgba16f')
+
+arena.release()     # all of them. it may be entered again
+```
+
+- An error inside the `with` frees what was made.
+- One made inside another belongs to it, whenever it is entered.
+
 ## printf
 
 ```glsl

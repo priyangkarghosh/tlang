@@ -464,6 +464,26 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
   Releasing a texture releases its views. Releasing a view leaves its source intact.
 - A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
 
+### Releasing them
+
+`release()` frees a texture or a buffer. Python doesn't when it collects one. An `Arena` frees all that were made
+inside it, and the programs of a `ShaderManager` that was:
+
+```python
+from tlang import Arena
+
+arena = Arena()
+with arena:
+    shaders = ShaderManager('shaders')
+    light = Texture((w, h), 'rgba16f')
+
+arena.release()
+```
+
+- An error inside the `with` frees what was made.
+- An arena made inside another belongs to it, whenever it is entered. So a part of a program that remakes its textures
+  can keep an arena of its own, and still go with the rest.
+
 ## Rasterizing
 
 ```glsl

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Texture` and `Buffer`: zeros when made, by GLSL's names for the formats, with uploads, reads and clears that don't
   wait for the GPU. A `Buffer` may grow without being bound again.
 - `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
+- `Arena`: owns the textures, buffers and shaders made inside its `with`, so that one `release()` frees them all. An
+  error inside frees them too.
 - `[list] Light lights[];` and `List`: a buffer of items and a count, `lights[i]` and `lights.count`, for what a
   frame finds. A `Graph` grows it to the count the shaders wrote, keeping what it held, without waiting for the GPU,
   and takes only a `List` for a `[list]`.

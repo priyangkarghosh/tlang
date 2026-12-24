@@ -12,6 +12,7 @@ from OpenGL import GL
 
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.arena import own
 from tlang.runtime.binding_shadow import (
     COUNTERS, UNIFORM_BLOCKS, Released, forget_buffer, is_released,
 )
@@ -40,6 +41,7 @@ class Buffer:
             _checked(memoryview(contents).nbytes)
             self._gl = ctx.buffer(contents)
         self._copies = _LateCopies()
+        own(self)
 
     @property
     def gl(self) -> mgl.Buffer:

@@ -19,6 +19,7 @@ from tlang.compiler.binding_registry import finish_link
 from tlang.compiler.plan import ArtifactPlan, BuildOptions, ShaderPlan, VariantKey
 from tlang.errors import SourceLocation, TlangCompileError, TlangError, TlangLinkError
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl
+from tlang.runtime.arena import own
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
@@ -166,6 +167,7 @@ class Shader:
             tess_control_shader=sources.get(ShaderStage.TESC),
             tess_evaluation_shader=sources.get(ShaderStage.TESE),
         )
+        own(linked)
         bindings = finish_link(linked, f'{self._name}.{plan.name}', plan.bindings)
         handle = lambda name: self._handles.get(name, name)
         artifact = (Kernel if plan.is_kernel else Pipeline)(

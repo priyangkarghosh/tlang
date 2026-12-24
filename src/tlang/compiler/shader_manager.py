@@ -27,6 +27,7 @@ from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
 from tlang.errors import SourceLocation, TlangBuildError, TlangDependencyError, TlangError, TlangSyntaxError
 from tlang.runtime import gl_raw
+from tlang.runtime.arena import own
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
 from tlang.runtime.resource_kinds import Declaration, describe, meaning
 from tlang.runtime.tree_names import TreeNames
@@ -74,6 +75,7 @@ class ShaderManager(ShaderGroup):
         table = PrintfTable()
         log = PrintfLog(ctx, table, debug_log_capacity) if debug else None
         self._stdout: PrintfStream | None = PrintfStream(log) if log is not None else None
+        if self._stdout is not None: own(self._stdout)
         subgroup_size = gl_raw.get_integer(GL_SUBGROUP_SIZE_KHR)
         self._options = BuildOptions(version, strict, keep_sources, debug, table, log, subgroup_size)
         constants = dict(constants or {})
