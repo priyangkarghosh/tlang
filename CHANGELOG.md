@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overlap, places the barriers and replays the GL calls, so a frame costs far less CPU time. `graph.explain()` shows
   each epoch's barrier bits and the hazards that kept each pass from moving earlier. `alias()` tells it that one
   texture is a `glTextureView` of another.
-- `Texture` and `Buffer`: zeros when made, by GLSL's names for the formats, with uploads and reads that don't wait
-  for the GPU. A `Buffer` may grow without being bound again.
+- `Texture` and `Buffer`: zeros when made, by GLSL's names for the formats, with uploads, reads and clears that don't
+  wait for the GPU. A `Buffer` may grow without being bound again.
 - `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
 - `[list] Light lights[];` and `List`: a buffer of items and a count, `lights[i]` and `lights.count`, for what a
   frame finds. A `Graph` grows it to the count the shaders wrote, keeping what it held, without waiting for the GPU,

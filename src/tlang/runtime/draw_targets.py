@@ -16,6 +16,7 @@ from OpenGL import GL
 from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.binding_shadow import is_released
 
 Colour = tuple[float, ...]
 Rect = tuple[int, int, int, int]
@@ -117,6 +118,7 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
     for target in targets:
         if not hasattr(target, 'layers') or not hasattr(target, 'format'):
             raise TlangError(f'a pipeline draws to Textures or the screen, not {target!r}')
+        if is_released(target): raise TlangError(f'{target} was released')
     colours = [t for t in targets if t.format != 'depth']
     depths = [t for t in targets if t.format == 'depth']
 

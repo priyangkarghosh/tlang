@@ -16,10 +16,11 @@ import numpy as np
 from OpenGL import GL
 from OpenGL.error import GLError
 
+from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import IMAGES, TEXTURES, Released, is_released
-from tlang.runtime.draw_targets import forget_target
+from tlang.runtime.draw_targets import drawing, forget_target
 from tlang.runtime.pinned_buffer import create_pinned_buffer, is_busy
 from tlang.runtime.texture_views import alias, forget_name
 
@@ -105,6 +106,9 @@ class Texture:
         self._views: set[Texture] = set()
         self._source = source
         self._immutable = not layers and len(size) == 2 and format != 'depth'
+        # GL draws to no rgb9_e5, and a framebuffer clears integers and further levels another way
+        self._clears_as_target = self._immutable and levels == 1 and format != 'rgb9_e5' \
+            and found.dtype[0] not in 'iu'
         if source and self._bits() != source._bits():
             raise TlangError(f"'{source.format}' and '{format}' have incompatible view formats")
         if self._immutable and found.dtype[0] in 'iu' and linear:
@@ -131,7 +135,7 @@ class Texture:
         self._gl.filter = (far if levels > 1 else near), near
         for axis in 'xyz'[:len(size)]: setattr(self._gl, f'repeat_{axis}', repeat)
         if swizzle != 'RGBA': self._gl.swizzle = swizzle
-        if self._source is None: self.clear()
+        if self._source is None: self._clear_image(0)
 
     @property
     def gl(self) -> Any:
@@ -208,6 +212,11 @@ class Texture:
 
     def clear(self, value: float = 0) -> None:
         """Sets every channel to `value`."""
+        if value or not self._clears_as_target: return self._clear_image(value)
+        # takes a tenth of the CPU time of glClearTexImage, but may round other values its own way
+        with drawing(self, DrawState(), (0.0,) * 4, None): pass
+
+    def _clear_image(self, value: float) -> None:
         if self._format == 'depth':
             layout, kind, array = GL.GL_DEPTH_COMPONENT, GL.GL_FLOAT, ctypes.c_float
         elif self._format.endswith('ui'):

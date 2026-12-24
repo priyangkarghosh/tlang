@@ -91,6 +91,37 @@ def test_every_format_starts_as_zeros(gl_ctx, format):
     assert gl_ctx.error == 'GL_NO_ERROR'
 
 
+@pytest.mark.parametrize('format', FORMATS)
+def test_every_format_clears_to_zeros(gl_ctx, format):
+    t = Texture((4, 4), format)
+    t.clear(1)
+    t.clear()
+    assert not any(t.read())
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+def test_a_clear_ignores_what_is_drawn_to_and_leaves_it(gl_ctx):
+    t, screen = light(), gl_ctx.simple_framebuffer((8, 8), dtype='f4')
+    screen.scissor = 2, 2, 3, 3
+    screen.use()
+    t.clear(1)
+    t.clear()
+    assert (pixels(t) == 0).all()
+    assert gl_ctx.fbo is screen and screen.scissor == (2, 2, 3, 3)
+
+    screen.clear(1, 1, 1, 1)
+    written = np.frombuffer(screen.read(components=4, dtype='f4'), np.float32)
+    assert written.sum() == 4 * 3 * 3
+
+
+def test_a_clear_comes_after_what_shaders_wrote(k):
+    t = light()
+    for value in (0, 2, 0):
+        k.store.dispatch_for(8, 8, _tex=t, _colour=(9, 9, 9, 9))
+        t.clear(value)
+        assert (pixels(t) == value).all()
+
+
 @pytest.mark.parametrize('kind', [dict(size=(4, 4)), dict(size=(4, 4), layers=3), dict(size=(4, 4, 4)),
                                   dict(size=(4, 4), levels=3), dict(size=(4, 4), layers=2, levels=2)])
 def test_every_kind(gl_ctx, kind):
@@ -419,6 +450,7 @@ def test_a_released_target_is_forgotten(gl_ctx, k):
     k.plain.rasterize(4, to=t)
     t.release()
     assert not any(t in targets for targets in draw_targets._framebuffers)
+    with pytest.raises(TlangError, match='was released'): k.plain.rasterize(4, to=t)
     g, t = Graph(), light()
     g.rasterize(k.plain, 4, to=t)
     g.launch()
