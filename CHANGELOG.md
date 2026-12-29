@@ -105,6 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Fixed
+- A program with a depth test raises when what it draws to has no depth. GL draws it untested.
+- A second depth texture in `to=` raises, where it was ignored.
+- `clear=` on a texture of integers gives it the numbers of the colour. What it held before was undefined.
 - A constant given as an object, such as a pydantic model or a dataclass, counts in the build cache's key by its
   attributes' values. Its pickle counted, which may differ between processes, so every run rebuilt.
 - Mistakes that passed silently are errors, in shaders and in Python: two stages of one name, an attribute that isn't

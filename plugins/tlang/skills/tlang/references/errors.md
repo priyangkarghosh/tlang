@@ -95,6 +95,8 @@ line of the declaration, and the next four `KeyError`s. A packer's are a `TypeEr
 | `atomic counter 'hits' unbound` | `kernel.bind(hits=buffer)` |
 | `bind() got Buffer for 'gain', which this artifact declares as a uniform (float)` | two shaders use one name for different things: rename one |
 | `no texture format 'rgb8'` | GLSL's names: `rgba8`, `rg16f`, `r32ui` |
+| `has a depth test, and what it draws to has no depth` | add a depth texture: `to=[colour, tlang.Texture(size, 'depth')]`. For the screen, make the window with a depth buffer |
+| `a draw has one depth texture, and to= has 2` | leave one in `to=` |
 | `was given another program's vertex array` | `ctx.vertex_array(pipeline.mglo, ...)`, one for each pipeline |
 | `a pipeline draws to Textures or the screen` | `to=` a `tlang.Texture`, not moderngl's |
 | `the graph's Doubles were swapped or filled since they were added` | `graph.swap(double)`, and don't swap it yourself |

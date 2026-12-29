@@ -213,8 +213,8 @@ def test_a_graph_says_what_it_takes(k, wrong):
 
 def test_there_may_be_no_screen(gl_ctx):
     if gl_ctx.screen is not None: pytest.skip('there is a window')
-    from tlang.runtime.draw_targets import _framebuffer
-    with pytest.raises(TlangError, match='no window'): _framebuffer(tlang.screen)
+    with pytest.raises(TlangError, match='no window'): tlang.screen.size
+    with pytest.raises(TlangError, match='no window'): tlang.screen.size = 4, 4
 
 
 def test_pixels_of_another_type(gl_ctx):

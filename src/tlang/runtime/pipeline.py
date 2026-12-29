@@ -76,7 +76,7 @@ class Pipeline(Artifact):
             viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
         rasterize_into(self._ctx, to, self._draw_state(), clear, viewport, scissor, vao.mglo,
-                       vertices, instances)
+                       vertices, instances, self._name)
 
     def rasterize_indirect(
         self, buffer: Any, offset: int = 0, /, *, to: Any, clear: bool | Colour = False,
@@ -91,7 +91,7 @@ class Pipeline(Artifact):
         if not (viewport is scissor is area is None):
             viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
-        with drawing(to, self._state, clear, scissor, self._ctx, viewport):
+        with drawing(to, self._state, clear, scissor, self._ctx, viewport, self._name):
             # moderngl draws with index counts
             gl_raw.clear_stale_errors('draw')
             GL.glUseProgram(self.glo)
@@ -169,7 +169,7 @@ class Pipeline(Artifact):
         viewport, scissor = self._rects(bindings, viewport, scissor)
         self._prepare(bindings)
         clear = False if clear is None else clear
-        return drawing(to, self._state, clear, scissor, self._ctx, viewport)
+        return drawing(to, self._state, clear, scissor, self._ctx, viewport, self._name)
 
     def _mode(self, mode: int | None) -> int:
         return SHAPES[self._state.shape] if mode is None else mode

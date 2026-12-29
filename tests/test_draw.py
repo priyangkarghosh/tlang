@@ -618,3 +618,76 @@ def test_the_screen_is_drawn_to_at_the_size_it_was_told(gl_ctx, k, monkeypatch):
     assert tlang.screen.size == (8, 6) and covered() == 48
     gl_ctx.screen.viewport = 0, 0, 2, 2
     assert tlang.screen.size == (2, 2) and covered() == 4
+
+
+def test_a_graph_draws_to_the_screen_at_its_size_of_the_moment(gl_ctx, k, monkeypatch):
+    window = gl_ctx.simple_framebuffer((8, 8), dtype='f4')
+    monkeypatch.setattr(gl_ctx, '_screen', window)
+    g = Graph()
+    g.rasterize(k.plain, 4, to=tlang.screen, clear=True)
+
+    def covered():
+        g.launch()
+        return int(np.frombuffer(window.read(components=1, dtype='f4'), np.float32).sum())
+
+    tlang.screen.size = 4, 4
+    assert covered() == 16
+    tlang.screen.size = 8, 6
+    assert covered() == 48
+    gl_ctx.screen.viewport = 0, 0, 2, 2
+    assert covered() == 4
+
+
+def test_a_depth_test_needs_a_depth(gl_ctx, k):
+    t, counts = light(), Buffer(np.array([4, 1, 0, 0], np.uint32))
+    for draw in (lambda: k.nearest.rasterize(4, to=t), lambda: k.nearest.rasterize(4, to=[t]),
+                 lambda: k.nearest.rasterize_indirect(counts, to=t)):
+        with pytest.raises(TlangBindingError, match="'nearest' has a depth.*add a depth"): draw()
+    g = Graph()
+    g.rasterize(k.nearest, 4, to=t)
+    with pytest.raises(TlangBindingError, match="'nearest' has a depth test"): g.launch()
+    k.plain.rasterize(4, to=t)
+
+
+def test_the_screens_depth_is_asked_for_once(gl_ctx, k, monkeypatch):
+    monkeypatch.setattr(gl_ctx, '_screen', gl_ctx.framebuffer([gl_ctx.texture((8, 8), 4)]))
+    with pytest.raises(TlangBindingError, match='ask for a depth buffer when you make the window'):
+        k.nearest.rasterize(4, to=tlang.screen)
+
+    monkeypatch.setattr(gl_ctx, '_screen', gl_ctx.simple_framebuffer((8, 8)))
+    k.nearest.rasterize(4, to=tlang.screen, clear=True)
+    monkeypatch.setattr(GL, 'glGetNamedFramebufferAttachmentParameteriv',
+                        lambda *_: pytest.fail('asked again'))
+    k.nearest.rasterize(4, to=tlang.screen, clear=True)
+    assert any(gl_ctx.screen.read())
+
+
+def test_a_second_depth_texture_is_refused(k):
+    depths = [Texture((8, 8), 'depth') for _ in range(2)]
+    with pytest.raises(TlangError, match='one depth texture, and to= has 2'):
+        k.nearest.rasterize(4, to=[light(), *depths])
+
+
+@pytest.mark.parametrize('format, dtype', [
+    ('r32ui', np.uint32), ('rgba32i', np.int32), ('rg8ui', np.uint8)])
+def test_a_target_of_integers_is_cleared_to_a_colour(gl_ctx, k, format, dtype):
+    t, g = Texture((4, 4), format), Graph()
+    t.clear(9)
+    k.plain.rasterize(0, to=t, clear=(7.0, 6, 5, 4))
+    channels = len(format) - len(format.lstrip('rgba'))
+    held = np.frombuffer(t.read(), dtype).reshape(-1, channels)
+    assert (held == [7, 6, 5, 4][:channels]).all()
+    g.rasterize(k.plain, 0, to=t, clear=True)
+    g.launch()
+    assert not any(t.read())
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+def test_integers_floats_and_depth_are_cleared_together(k):
+    ids, colour, depth = Texture((8, 8), 'r32i'), light(), Texture((8, 8), 'depth')
+    k.nearest.rasterize(0, to=[ids, colour, depth], clear=(-3, 0.5, 2, 1))
+    assert (np.frombuffer(ids.read(), np.int32) == -3).all()
+    assert (pixels(colour) == [-3, 0.5, 2, 1]).all()
+    assert (np.frombuffer(depth.read(), np.float32) == 1).all()
+    k.farthest.rasterize(0, to=[ids, colour, depth], clear=True)
+    assert not any(depth.read())

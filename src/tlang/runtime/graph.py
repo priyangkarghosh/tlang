@@ -24,7 +24,7 @@ from tlang.runtime.artifact import (
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
-from tlang.runtime.draw_targets import Colour, Rect, _framebuffer_and_srgb, targets_of
+from tlang.runtime.draw_targets import Colour, Rect, clear_target, target_of, targets_of
 from tlang.runtime.graph_ops import (
     Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
 )
@@ -724,7 +724,8 @@ class Graph:
                     if pipe._empty is None: pipe._empty = self.ctx.vertex_array(pipe._mglo, [])
                     resolved = pipe._draw_state()
                     to = _swapped_in(p.to, swapped) if swapped else p.to
-                    fb, srgb = _framebuffer_and_srgb(to, self.ctx)
+                    target = target_of(to, self.ctx, resolved, p.name)
+                    fb, srgb = target.fb, target.srgb
                     clear = p.options['clear']
                     viewport, scissor = p.options['viewport'], p.options['scissor']
                     if not in_draw:
@@ -741,8 +742,7 @@ class Graph:
                         ops.append((self._set_scissor, (fb.mglo, None)))
                         cur_scissor = None
                     if clear is not False:
-                        color = () if clear is True else clear
-                        ops.append((self._clear_fb, (fb, color, resolved.farthest)))
+                        ops.append((clear_target, (target, clear, resolved.farthest)))
                     if viewport != cur_viewport:
                         ops.append((self._set_viewport, (fb.mglo, viewport)))
                         cur_viewport = viewport
@@ -797,9 +797,6 @@ class Graph:
         self.ctx.fbo = fb
         fb_mglo.use()
         if fb_mglo.scissor is not None: fb_mglo.scissor = None
-
-    def _clear_fb(self, fb: mgl.Framebuffer, color: Any, depth: float) -> None:
-        fb.clear(color=color, depth=depth)
 
     def _set_viewport(self, fb_mglo: Any, viewport: Rect | None) -> None:
         if self._draw_whole is None: self._draw_whole = fb_mglo, fb_mglo.viewport

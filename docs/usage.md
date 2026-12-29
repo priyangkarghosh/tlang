@@ -516,7 +516,7 @@ into the rectangle, for a split screen, a minimap or a letterbox. A scissor leav
 A draw may take both. `clear` empties all of the target, whatever they are.
 
 `tlang.screen` starts at the size that the window had when the context was made, as GL doesn't say when it is resized.
-Tell it in the window's resize callback:
+Tell it in the window's resize callback. Setting `ctx.screen.viewport` does the same:
 
 ```python
 tlang.screen.size = width, height        # in pixels, not in the window's own units
@@ -529,6 +529,10 @@ tlang.screen.size = width, height        # in pixels, not in the window's own un
 | `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
 
 `rasterize()` uses these whatever GL was set to. After it, blending and the depth test are off.
+
+A program with a depth test needs a depth to test against, or the draw raises: one `'depth'` texture in `to=`, or a
+window made with a depth buffer. `clear=` empties the depth too. It gives a texture of integers the colour's numbers as
+integers.
 
 ### With a vertex array
 

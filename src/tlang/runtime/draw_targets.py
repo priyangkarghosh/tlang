@@ -4,19 +4,23 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import ctypes
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Any
+from typing import Any, NamedTuple
 
 from _moderngl import InvalidObject
 import moderngl as mgl
 from OpenGL import GL
+from OpenGL.error import GLError
 
 from tlang.draw_state import DrawState
-from tlang.errors import TlangError
+from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released
+from tlang.runtime.graph_ops import gl_function
 
 Colour = tuple[float, ...]
 Rect = tuple[int, int, int, int]
@@ -31,6 +35,12 @@ _BLENDS = {
     'alpha': (mgl.SRC_ALPHA, mgl.ONE_MINUS_SRC_ALPHA),
 }
 _DEPTHS = {'less': '<', 'less_equal': '<=', 'greater': '>', 'greater_equal': '>='}
+# how to clear a texture by the kind of its components
+_CLEARS = {
+    'f': ('glClearNamedFramebufferfv', ctypes.c_float, float),
+    'i': ('glClearNamedFramebufferiv', ctypes.c_int, int),
+    'u': ('glClearNamedFramebufferuiv', ctypes.c_uint, int),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,10 +103,20 @@ def checked_rect(name: str, rect: Any) -> Rect:
     raise TlangError(f'{name} is (x, y, width, height), not {rect!r}')
 
 
-# by the textures drawn to: (framebuffer, is_srgb)
-_framebuffers: dict[tuple[Any, ...], tuple[mgl.Framebuffer, bool]] = {}
+class Target(NamedTuple):
+    """What a pipeline draws to."""
+    fb: mgl.Framebuffer
+    srgb: bool = False
+    has_depth: bool | None = None  # None until GL is asked
+    kinds: tuple[str, ...] = ()  # of each texture's components, if some are integers
+
+
+# by the textures drawn to
+_framebuffers: dict[tuple[Any, ...], Target] = {}
 # fast path for a single Texture target, avoiding a 1-tuple allocation per draw
-_single_fb: dict[Any, tuple[mgl.Framebuffer, bool]] = {}
+_single_fb: dict[Any, Target] = {}
+# whether a framebuffer that tlang didn't make has a depth buffer
+_depths: weakref.WeakKeyDictionary[mgl.Framebuffer, bool] = weakref.WeakKeyDictionary()
 
 
 def targets_of(to: Any) -> tuple[Any, ...]:
@@ -108,32 +128,69 @@ def forget_target(texture: Any) -> None:
     """Drops what draws to a texture, as it is about to be released."""
     _single_fb.pop(texture, None)
     for targets in [t for t in _framebuffers if texture in t]:
-        _framebuffers.pop(targets)[0].release()
+        _framebuffers.pop(targets).fb.release()
 
 
-def _framebuffer(to: Any) -> mgl.Framebuffer:
-    return _framebuffer_and_srgb(to, mgl.get_context())[0]
+def target_of(to: Any, ctx: mgl.Context, state: ResolvedDrawState, program: str) -> Target:
+    """What `to` is, for a program that draws with `state`."""
+    if isinstance(to, (tuple, list)): target = _target(tuple(to))
+    elif (found := _single_fb.get(to)) is not None: target = found
+    elif isinstance(to, mgl.Framebuffer): target = Target(to)
+    elif to is screen: target = Target(_window(ctx))
+    else: target = _single_fb[to] = _target((to,))
+
+    if state.depth is None or target.has_depth: return target
+    if target.has_depth is None and _has_depth(target.fb): return target
+    how = 'ask for a depth buffer when you make the window' if to is screen else \
+        "add a depth texture, as in to=[colour, Texture(size, 'depth')]"
+    raise TlangBindingError(
+        f"Pipeline '{program}' has a depth test, and what it draws to has no depth: {how}",
+        SourceLocation(module=program))
 
 
-def _framebuffer_and_srgb(to: Any, ctx: mgl.Context) -> tuple[mgl.Framebuffer, bool]:
-    if not isinstance(to, (tuple, list)):
-        if (entry := _single_fb.get(to)) is not None: return entry
-        if isinstance(to, mgl.Framebuffer): return to, False
-        if to is screen:
-            return _window(ctx), False
-        targets = (to,)
-        entry = _framebuffers.get(targets)
-        if entry is None:
-            srgb = getattr(to, 'format', '').startswith('srgb')
-            entry = _framebuffers[targets] = _make(targets), srgb
-        _single_fb[to] = entry
-        return entry
-    targets = tuple(to)
-    entry = _framebuffers.get(targets)
-    if entry is None:
-        srgb = any(getattr(t, 'format', '').startswith('srgb') for t in targets)
-        entry = _framebuffers[targets] = _make(targets), srgb
-    return entry
+def _has_depth(fb: mgl.Framebuffer) -> bool:
+    """Whether a framebuffer has a depth buffer. GL is asked once."""
+    if (known := _depths.get(fb)) is not None: return known
+    place = GL.GL_DEPTH_ATTACHMENT if fb.glo else GL.GL_DEPTH
+    out = (ctypes.c_int * 1)()
+
+    def ask(what: int) -> int:
+        gl_raw.call(GL.glGetNamedFramebufferAttachmentParameteriv, fb.glo, place, what, out)
+        return out[0]
+
+    try: found = bool(ask(GL.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)
+                      and ask(GL.GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE))
+    except GLError: found = True  # it can't be told
+    _depths[fb] = found
+    return found
+
+
+def _target(targets: tuple[Any, ...]) -> Target:
+    if (found := _framebuffers.get(targets)) is not None: return found
+    fb = _make(targets)
+    formats = [t.format for t in targets]
+    kinds = tuple('u' if f.endswith('ui') else 'i' if f.endswith('i') else 'f'
+                  for f in formats if f != 'depth')
+    target = _framebuffers[targets] = Target(
+        fb, any(f.startswith('srgb') for f in formats), 'depth' in formats,
+        kinds if {*kinds} - {'f'} else ())
+    return target
+
+
+def clear_target(target: Target, clear: bool | Colour, depth: float) -> None:
+    """Fills all that is drawn to with a colour, or with zeros if `clear` is True."""
+    colour = () if clear is True else clear
+    if not target.kinds:
+        target.fb.clear(color=colour, depth=depth)
+        return
+
+    # glClear is undefined for integers
+    rgba = (*colour, 0, 0, 0, 0)[:4]
+    for i, kind in enumerate(target.kinds):
+        name, component, number = _CLEARS[kind]
+        gl_function(name)(target.fb.glo, GL.GL_COLOR, i, (component * 4)(*map(number, rgba)))
+    if target.has_depth:
+        gl_function(_CLEARS['f'][0])(target.fb.glo, GL.GL_DEPTH, 0, (ctypes.c_float * 1)(depth))
 
 
 def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
@@ -144,6 +201,8 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
         if is_released(target): raise TlangError(f'{target} was released')
     colours = [t for t in targets if t.format != 'depth']
     depths = [t for t in targets if t.format == 'depth']
+    if len(depths) > 1:
+        raise TlangError(f'a draw has one depth texture, and to= has {len(depths)}')
 
     # moderngl attaches no arrays, so a plain texture stands in for each until it's made
     stand_ins = {i: ctx.texture(t.size, 4) for i, t in enumerate(colours) if t.layers}
@@ -159,9 +218,11 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
 def rasterize_into(
     ctx: mgl.Context, to: Any, resolved: ResolvedDrawState, clear: bool | Colour,
     viewport: Rect | None, scissor: Rect | None, vao_mglo: Any, vertices: int, instances: int,
+    program: str,
 ) -> None:
     """Sets target and draw state, renders `vao_mglo`, and restores previous FBO and GL defaults."""
-    fb, srgb = _framebuffer_and_srgb(to, ctx)
+    target = target_of(to, ctx, resolved, program)
+    fb, srgb = target.fb, target.srgb
     before = ctx.fbo
     # else this one would stay in use, and moderngl would use it once it's released
     if gone := before is None or before.mglo.__class__ is InvalidObject:
@@ -177,8 +238,7 @@ def rasterize_into(
             fb_mglo.use()
         if viewport is not None: fb_mglo.viewport = viewport
         if fb_mglo.scissor is not None: fb_mglo.scissor = None
-        if clear is not False:
-            fb.clear(color=() if clear is True else clear, depth=resolved.farthest)
+        if clear is not False: clear_target(target, clear, resolved.farthest)
         if scissor is not None: fb_mglo.scissor = scissor
         # GL's own aren't kept, as reading them makes the driver finish its work
         if resolved.disable_mask: ctx.disable(resolved.disable_mask)
@@ -201,24 +261,25 @@ def rasterize_into(
 
 class _Drawing:
     """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    __slots__ = ('_ctx', '_fb', '_before', '_used', '_same_fb', '_resolved', '_srgb',
-                 '_viewport', '_whole', '_scissor', '_clear')
+    __slots__ = ('_ctx', '_target', '_before', '_used', '_same_fb', '_resolved', '_viewport',
+                 '_whole', '_scissor', '_clear')
 
     def __init__(self, to: Any, state: DrawState, clear: bool | Colour, scissor: Rect | None,
-                 ctx: mgl.Context | None = None, viewport: Rect | None = None) -> None:
+                 ctx: mgl.Context | None = None, viewport: Rect | None = None,
+                 program: str = '') -> None:
         self._ctx = ctx or mgl.get_context()
-        self._fb, self._srgb = _framebuffer_and_srgb(to, self._ctx)
         self._resolved = resolve_state(state)
+        self._target = target_of(to, self._ctx, self._resolved, program)
         self._clear = clear
         self._scissor = scissor
         self._viewport = viewport
-        self._whole = None if viewport is None else self._fb.mglo.viewport
+        self._whole = None if viewport is None else self._target.fb.mglo.viewport
         self._before: Any = None
         self._used: Any = None
         self._same_fb = False
 
     def __enter__(self) -> None:
-        ctx, fb, resolved = self._ctx, self._fb, self._resolved
+        ctx, fb, resolved = self._ctx, self._target.fb, self._resolved
         before = ctx.fbo
         # else this one would stay in use, and moderngl would use it once it's released
         if gone := before is None or before.mglo.__class__ is InvalidObject:
@@ -234,14 +295,14 @@ class _Drawing:
             if self._viewport is not None: fb_mglo.viewport = self._viewport
             if fb_mglo.scissor is not None: fb_mglo.scissor = None
             if self._clear is not False:
-                fb.clear(color=() if self._clear is True else self._clear, depth=resolved.farthest)
+                clear_target(self._target, self._clear, resolved.farthest)
             if self._scissor is not None: fb_mglo.scissor = self._scissor
             # GL's own aren't kept, as reading them makes the driver finish its work
             if resolved.disable_mask: ctx.disable(resolved.disable_mask)
             if resolved.enable_mask: ctx.enable(resolved.enable_mask)
             if resolved.blend: ctx.blend_func, ctx.blend_equation = resolved.blend, mgl.FUNC_ADD
             if resolved.depth: ctx.depth_func = resolved.depth
-            if self._srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
+            if self._target.srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
         except BaseException:
             self.__exit__()
             raise
@@ -251,15 +312,16 @@ class _Drawing:
         if resolved.enable_mask: ctx.disable(resolved.enable_mask)
         if resolved.blend: ctx.blend_func = mgl.DEFAULT_BLENDING
         if resolved.depth: ctx.depth_func = '<'
-        if self._srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        if self._scissor is not None: self._fb.mglo.scissor = None
-        if self._viewport is not None: self._fb.mglo.viewport = self._whole
+        if self._target.srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        if self._scissor is not None: self._target.fb.mglo.scissor = None
+        if self._viewport is not None: self._target.fb.mglo.viewport = self._whole
         if not self._same_fb:
             ctx.fbo = self._before
             self._used.use()
 
 
 def drawing(to: Any, state: DrawState, clear: bool | Colour, scissor: Rect | None,
-            ctx: mgl.Context | None = None, viewport: Rect | None = None) -> _Drawing:
+            ctx: mgl.Context | None = None, viewport: Rect | None = None,
+            program: str = '') -> _Drawing:
     """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    return _Drawing(to, state, clear, scissor, ctx, viewport)
+    return _Drawing(to, state, clear, scissor, ctx, viewport, program)
