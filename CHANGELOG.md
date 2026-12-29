@@ -2,8 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+A version is the date of its release, year first, as in 26.12.28. So a later one always sorts above an earlier one, but
+it doesn't say whether shaders or calls must change: that is under Changed and Removed. The versions 1.3.26 and
+12.18.26 were dates with the month first.
 
 ## [Unreleased]
 

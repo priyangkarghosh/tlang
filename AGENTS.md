@@ -98,3 +98,5 @@ For `examples/shaders` and the shaders the docs show, which users copy.
 - An entry under `[Unreleased]` in `CHANGELOG.md`, written for users.
 - `docs/usage.md`, and the skill in `plugins/tlang/skills/tlang`, which is what agents know of tlang.
 - After changing an `AttrSpec`, run `python scripts/gen_attribute_docs.py`. Never edit what it generates.
+- At a release, the date as the version, year first (`26.12.28`), in `pyproject.toml`, `plugin.json` and
+  `marketplace.json`. The `[Unreleased]` section gets its name, and the commit a tag.

@@ -9,7 +9,7 @@
     {
       "name": "tlang",
       "source": "./plugins/tlang",
-      "version": "12.18.26",
+      "version": "26.12.28",
       "description": "Write, debug and build .tlang shaders — a GLSL preprocessor for Python/ModernGL."
     }
   ]

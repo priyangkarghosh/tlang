@@ -1,7 +1,7 @@
 {
   "name": "tlang",
   "displayName": "tlang",
-  "version": "12.18.26",
+  "version": "26.12.28",
   "description": "Write, debug and build .tlang shaders — a GLSL preprocessor for Python/ModernGL with struct-declared resources, cross-file includes and constant templating.",
   "author": {
     "name": "Priyangkar Ghosh",

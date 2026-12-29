@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import moderngl
@@ -44,6 +45,8 @@ def test_every_manifest_has_the_same_version():
     market = json.loads((ROOT / '.claude-plugin/marketplace.json').read_text('utf-8'))
     version = re.search(r'^version = "(.+)"', project, re.M).group(1)
     assert plugin['version'] == market['plugins'][0]['version'] == version
+    # a date, year first, so that they sort in order
+    assert date(*map(int, f'20{version}'.split('.'))) >= date(2026, 12, 28)
 
 
 def grammar_pattern(name: str) -> re.Pattern:
