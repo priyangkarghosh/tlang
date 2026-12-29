@@ -154,6 +154,7 @@ def fits_declared(decl: Declaration, value: Any) -> bool:
     kind, glsl = decl
     if kind == IMAGE and glsl.endswith(']') and not glsl.endswith('[1]'):
         return _fits_images(glsl, value)
+    if kind == SAMPLER and not _compares_as(glsl, value): return False
     if not isinstance(value, (tuple, list)): glsl = glsl.removesuffix('[1]')
     if isinstance(value, TlangTexture): return kind in _TEXTURE_KINDS and _takes(kind, glsl, value)
     if kind in (IMAGE, TARGET) and value and isinstance(value, (tuple, Double)):
@@ -176,6 +177,25 @@ def _takes(kind: str, glsl: str, texture: TlangTexture) -> bool:
     # GL would silently read zeros of a kind that differs
     if kind != SAMPLER and texture.format in ('srgb8_alpha8', 'rgb9_e5', 'depth'): return False
     return glsl in _glsl_types(texture._glsl)
+
+
+def _compares_as(glsl: str, value: Any) -> bool:
+    """Whether each texture compares depths if the sampler does, as GL gives anything if not."""
+    textures = value if isinstance(value, (tuple, list)) else (value,)
+    if 'Shadow' in glsl: return all(map(_compares, textures))
+    # moderngl's depth textures compare unless told not to, so a plain sampler takes them
+    return not any(isinstance(t, TlangTexture) and t._compares for t in textures)
+
+
+def _compares(texture: Any) -> bool:
+    if isinstance(texture, TlangTexture): return texture._compares
+    if not isinstance(texture, TEXTURE_TYPES): return False
+    if texture.depth is True: return texture.compare_func != '?'  # moderngl's name for none
+
+    # moderngl can't tell that an external texture has depths, but GL can
+    mode = (ctypes.c_int * 1)()
+    gl_raw.call(GL.glGetTextureParameteriv, texture.glo, GL.GL_TEXTURE_COMPARE_MODE, mode)
+    return mode[0] == GL.GL_COMPARE_REF_TO_TEXTURE
 
 
 @cache
@@ -225,6 +245,12 @@ def mismatch_error(
         return TlangBindingError(
             f"{owner} '{artifact}' doesn't both read and write '{name}': give it the Double's "
             f".now or .last", SourceLocation(module=artifact))
+    if decl[0] == SAMPLER and not _compares_as(decl[1], value):
+        advice = "give it a Texture(size, 'depth', compare='less_equal')" if 'Shadow' in decl[1] \
+            else 'only a shadow sampler takes one made with compare='
+        return TlangBindingError(
+            f"{owner} '{artifact}': bind() got {_describe(value)} for '{name}', a {decl[1]}: "
+            f"{advice}", SourceLocation(module=artifact))
     article = 'an' if decl[0] in (IMAGE, COUNTER) else 'a'
     return TlangBindingError(
         f"{owner} '{artifact}': bind() got {_describe(value)} for '{name}', which this "

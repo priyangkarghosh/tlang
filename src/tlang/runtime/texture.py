@@ -35,6 +35,7 @@ _Box = tuple[int, int, int, int, int, int]  # x, y and z or layer, then as many 
 
 _LAYOUTS = {1: GL.GL_RED, 2: GL.GL_RG, 3: GL.GL_RGB, 4: GL.GL_RGBA}
 _INTEGER_LAYOUTS = {1: GL.GL_RED_INTEGER, 2: GL.GL_RG_INTEGER, 4: GL.GL_RGBA_INTEGER}
+_COMPARES = {'less': '<', 'less_equal': '<=', 'greater': '>', 'greater_equal': '>='}
 _KINDS = {
     'f1': GL.GL_UNSIGNED_BYTE, 'nu2': GL.GL_UNSIGNED_SHORT, 'ni1': GL.GL_BYTE, 'ni2': GL.GL_SHORT,
     'f2': GL.GL_HALF_FLOAT, 'f4': GL.GL_FLOAT, 'i1': GL.GL_BYTE, 'u1': GL.GL_UNSIGNED_BYTE,
@@ -90,9 +91,20 @@ class Texture:
     def __init__(
         self, size: Size, format: str = 'rgba8', *, layers: int = 0, levels: int = 1,
         linear: bool = False, repeat: bool = False, swizzle: str = 'RGBA',
+        compare: str | None = None,
     ) -> None:
-        """`format` is GLSL's name for it, or 'srgb8_alpha8', 'rgb9_e5' or 'depth'."""
+        """`format` is GLSL's name for it, or 'srgb8_alpha8', 'rgb9_e5' or 'depth'.
+
+        `compare` makes a 'depth' one for a `sampler2DShadow`, which gives 1 where the depth asked
+        about is 'less', 'less_equal', 'greater' or 'greater_equal' than the texture's.
+        """
+        if compare is not None and (format != 'depth' or compare not in (*_COMPARES,)):
+            raise TlangError(f"compare={compare!r} of a '{format}' texture: only a 'depth' one "
+                             f"compares, by {', '.join(map(repr, _COMPARES))}")
         self._init(size, format, layers, levels, linear, repeat, swizzle, None)
+        if compare is None: return
+        self._compares = True
+        self._gl.compare_func = _COMPARES[compare]
 
     def view(self, format: str, *, linear: bool = False, repeat: bool = False) -> 'Texture':
         """A compatible 2D colour view of all levels. Releasing this texture releases its views."""
@@ -122,7 +134,7 @@ class Texture:
         self._size, self._format, self._layers = tuple(size), format, layers
         self._bytes = found.components * int(found.dtype[-1])  # per pixel
         self._image_format = found.internal or 0
-        self._levels = levels
+        self._levels, self._compares = levels, False
         # as GLSL calls it, after 'sampler' or 'image'
         dims = '2DArray' if layers else f'{len(size)}D'
         self._glsl = found.dtype[0] + dims if found.is_integer else dims

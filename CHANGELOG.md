@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `texture.read_late()` gives what `read()` gave 2 calls ago, without waiting for the GPU.
 - `texture.clear((r, g, b, a))` clears to a colour.
 - `ShaderManager.release()` frees its programs. Its kernels, its pipelines and a graph that has one raise if used then.
+- `Texture(size, 'depth', compare='less_equal')` works with a `sampler2DShadow`.
 
 ### Changed
 - A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
@@ -214,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Arena.release()` releases everything and then raises what went wrong. One failure left the rest unreleased.
 - A `ShaderManager` that fails to build frees the programs it had linked, and a pipeline's vertex array is freed with
   its program.
+- A `sampler2DShadow` given a texture that doesn't compare depths raises when it is bound. GL gave it anything.
 
 ## [1.3.26]
 

@@ -171,6 +171,9 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
   `from_layer=` and `from_level=` of the texture it copies, and `at=`, `layer=` and `level=` of the one it copies to.
 - `clear()` takes a number for every channel, or a tuple of one for each. It clears every level.
 - A `'depth'` texture is for a draw's depth test.
+- `Texture(size, 'depth', compare='less_equal')` is for a `sampler2DShadow`. `texture(_shadow, vec3(uv, depth))` is 1
+  where `depth` is less than or equal to the texture's, and with `linear=True` the average of four such answers. Leave
+  `compare` out to read the depths with a `sampler2D`. The wrong one of the two raises.
 - `size` has three numbers for a 3D texture.
 - `read_late(size, offset)` is for one call a frame of each part, and each part comes back on its own. A buffer keeps
   the copies of the last 32 parts read.

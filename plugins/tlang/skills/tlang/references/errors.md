@@ -101,6 +101,7 @@ line of the declaration, and the next four `KeyError`s. A packer's are a `TypeEr
 | `a pipeline draws to Textures or the screen` | `to=` a `tlang.Texture`, not moderngl's |
 | `the graph's Doubles were swapped or filled since they were added` | `graph.swap(double)`, and don't swap it yourself |
 | `kernel 'k' is in the graph 2 times, and not each gives the uniform 'x'` | give `x` in both dispatches |
+| `bind() got a <Texture depth 8x8> for '_shadow', a sampler2DShadow` | make it with `compare='less_equal'` |
 | `kernel 'blur' was released` | its `ShaderManager` or that one's `Arena` was: build another |
 | `launch() takes uniforms, and '_scene' is a ...` | `graph.bind(_scene=...)` |
 

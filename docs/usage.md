@@ -475,6 +475,9 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
   `from_layer=` and `from_level=` of the texture it copies, and `at=`, `layer=` and `level=` of the one it copies to.
 - `clear()` takes a number for every channel, or a tuple of one for each. It clears every level.
 - A `'depth'` texture is for a draw's depth test.
+- `Texture(size, 'depth', compare='less_equal')` is for a `sampler2DShadow`. `texture(_shadow, vec3(uv, depth))` is 1
+  where `depth` is less than or equal to the texture's, and with `linear=True` the average of four such answers. Leave
+  `compare` out to read the depths with a `sampler2D`. The wrong one of the two raises.
 - `size` has three numbers for a 3D texture.
 - A plain 2D colour texture can share all its levels with views of compatible formats. For example,
   `packed = Texture((w, h), 'r32ui', levels=4)` and `rgb = packed.view('rgb9_e5', linear=True)` let a shader
