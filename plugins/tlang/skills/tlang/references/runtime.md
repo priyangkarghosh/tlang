@@ -297,8 +297,8 @@ for step in steps:
 
 ## Arena
 
-Owns the textures, buffers and shaders made inside its `with`, and frees them with one `release()`. Python doesn't free
-those that it collects.
+Owns the textures, buffers, pinned buffers and shaders made inside its `with`, and frees them with one `release()`.
+Python doesn't free those that it collects.
 
 ```python
 from tlang import Arena
@@ -311,7 +311,9 @@ with arena:
 arena.release()     # all of them. it may be entered again
 ```
 
-- An error inside the `with` frees what was made.
+- An error inside the `with` frees what was made. A `ShaderManager` that fails to build frees its programs itself.
+- If something fails to release, the rest are released first, and then its error is raised.
+- `shaders.release()` frees one manager's programs. Its kernels and pipelines raise if used after that.
 - One made inside another belongs to it, whenever it is entered.
 
 ## printf
@@ -344,7 +346,7 @@ shaders.stdout.dropped         # how many were lost
 Memory that the CPU and GPU share, so reading or writing it needs no copy.
 
 ```python
-buf = tlang.PinnedBuffer(ctx, size)
+buf = tlang.PinnedBuffer(size)
 kernel.dispatch(groups, Particles=buf)
 buf.fence()              # after the GL work that uses it
 data = buf.read()        # waits for that work
@@ -352,7 +354,8 @@ data = buf.read()        # waits for that work
 
 - `read()` and `write()` wait for the last `fence()`. With `sync=False` they don't, and neither does
   `buf.mapping`, the memory itself: the GPU may be using it.
-- It can't be resized. `buf.release()` frees it.
+- It can't be resized. `buf.release()` frees it, or the `Arena` it was made in does. Python doesn't when it collects
+  one.
 - It needs GL 4.4, or `GL_ARB_buffer_storage`: `tlang.buffer_storage_supported(ctx)` tells.
 
 ## Which tlang is running?

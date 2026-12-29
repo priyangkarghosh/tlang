@@ -24,7 +24,7 @@ from OpenGL.GL import (
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import (
-    BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, is_released, shadow_for,
+    BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, Released, is_released, shadow_for,
 )
 from tlang.runtime.double import Double
 from tlang.runtime.graph_ops import UniformWriter, uniform_writer
@@ -444,6 +444,11 @@ class Artifact:
         self._ubo_bindings[name] = buffer, offset, size, index
         generation = UNIFORM_BLOCKS.bump()
         if current: self._bound_ubo_generation = generation
+
+    def _forget_program(self) -> None:
+        # what runs or binds next asks for its declarations, which raises
+        self._mglo = Released(f"{self._KIND.lower()} '{self._name}'")
+        self._declarations, self._complete = None, False
 
     def _error(self, message: str) -> TlangBindingError:
         location = SourceLocation(module=self._name)

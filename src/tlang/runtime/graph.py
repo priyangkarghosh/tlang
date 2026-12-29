@@ -196,6 +196,7 @@ class Graph:
         self._held: list[Any] = []  # every texture and buffer used
         self._held_tlang: list[Buffer | Texture] = []
         self._held_mglo: list[Any] = []
+        self._held_programs: list[tuple[Artifact, Any]] = []
         self._held_flag: list[Any] = []
         self._sized_tlang: list[tuple[Buffer, int, int]] = []
         self._sized_raw: list[tuple[mgl.Buffer, int, int]] = []
@@ -555,6 +556,7 @@ class Graph:
         self._held_flag = [
             r for r in self._held if not isinstance(r, (Buffer, Texture)) and not hasattr(r, 'mglo')
         ]
+        self._held_programs = [(k, k._mglo) for k in used]
         self._sized_tlang = [(b, b._gl.glo, b._gl.size) for b in self._held if isinstance(b, Buffer)]
         self._sized_raw = [(b, b.glo, b.size) for b in self._held if isinstance(b, mgl.Buffer)]
         # a list that only graph.call() uses grows too
@@ -724,7 +726,6 @@ class Graph:
                         ops.append((gl_function('glDispatchComputeIndirect'), (offset,)))
                 elif isinstance(p, Draw):
                     pipe: Pipeline = k  # type: ignore[assignment]
-                    if pipe._empty is None: pipe._empty = self.ctx.vertex_array(pipe._mglo, [])
                     resolved = pipe._draw_state()
                     to = _swapped_in(p.to, swapped) if swapped else p.to
                     target = target_of(to, self.ctx, resolved, p.name)
@@ -891,6 +892,10 @@ class Graph:
             if r.mglo.__class__ is InvalidObject: _check_released((r,))
         for r in self._held_flag:
             if getattr(r, '_released', False): _check_released((r,))
+        for k, program in self._held_programs:
+            if program.mglo.__class__ is not InvalidObject: continue
+            raise k._error(
+                'is in the graph and was released: clear() the graph and lay it out again')
         if self._lists:
             self._poll_id += 1
             poll_id = self._poll_id

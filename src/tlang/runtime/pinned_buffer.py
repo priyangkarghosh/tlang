@@ -8,6 +8,8 @@
 
 import ctypes
 import logging
+from numbers import Integral
+from typing import overload
 
 from moderngl import Context
 
@@ -22,6 +24,7 @@ from OpenGL.GL.ARB.buffer_storage import glBufferStorage
 
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.arena import own
 from tlang.runtime.binding_shadow import forget_buffer
 from tlang.runtime.graph_ops import gl_function
 
@@ -46,6 +49,7 @@ class PinnedBuffer:
     that uses it: `read()` and `write()` then wait for that dispatch, unless given `sync=False`.
 
     Example:
+        buffer = PinnedBuffer(1024)
         kernel.dispatch(_out=buffer)
         buffer.fence()
         data = buffer.read()
@@ -53,7 +57,25 @@ class PinnedBuffer:
 
     __slots__ = ('_glo', '_size', '_mv', '_fence', '_released', '_read', '_write')
 
-    def __init__(self, ctx: Context, size: int, *, read: bool = True, write: bool = True) -> None:
+    @overload
+    def __init__(self, size: int, /, *, read: bool = True, write: bool = True) -> None: ...
+
+    @overload
+    def __init__(
+        self, ctx: Context | None = None, size: int = ..., *, read: bool = True, write: bool = True,
+    ) -> None: ...
+
+    def __init__(
+        self, ctx: Context | int | None = None, size: int | None = None, *,
+        read: bool = True, write: bool = True,
+    ) -> None:
+        if size is None: size = ctx
+        if not isinstance(size, Integral):
+            raise TlangError(f"PinnedBuffer(size) takes a whole number of bytes, not {size!r}")
+        self._allocate(int(size), read, write)
+        own(self)
+
+    def _allocate(self, size: int, read: bool, write: bool) -> None:
         if size <= 0: raise TlangError(f"Pinned buffer size must be positive, got {size}")
         if not (read or write):
             raise TlangError("Pinned buffer needs at least one of read=True/write=True")
@@ -181,12 +203,6 @@ class PinnedBuffer:
         glDeleteBuffers(1, [self._glo])
         logger.debug(f"Released pinned buffer glo={self._glo}")
 
-    def __del__(self) -> None:
-        try:
-            if not getattr(self, '_released', True): self.release()
-        except Exception:  # pragma: no cover
-            pass  # Python is shutting down
-
     def __repr__(self) -> str:
         state = 'released' if self._released else 'alive'
         return f'<PinnedBuffer glo={getattr(self, "_glo", "?")} size={self._size} {state}>'
@@ -255,9 +271,14 @@ class PinnedBufferFallback:
 def create_pinned_buffer(
     ctx: Context, size: int, *, read: bool = True, write: bool = True,
 ) -> 'PinnedBuffer | PinnedBufferFallback':
-    """Makes a `PinnedBuffer`, or a `PinnedBufferFallback` where GL can't pin buffers."""
+    """Makes a `PinnedBuffer`, or a `PinnedBufferFallback` where GL can't pin buffers.
+
+    What it's part of must release it, as an `Arena` won't.
+    """
     if buffer_storage_supported(ctx):
-        return PinnedBuffer(ctx, size, read=read, write=write)
+        buffer = PinnedBuffer.__new__(PinnedBuffer)
+        buffer._allocate(size, read, write)
+        return buffer
     logger.warning(
         "GL_ARB_buffer_storage not available on this context -- falling back to a plain "
         "moderngl.Buffer for a pinned-buffer allocation (no real persistent mapping; "

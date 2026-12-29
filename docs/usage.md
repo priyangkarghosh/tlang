@@ -487,8 +487,8 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
 
 ### Releasing them
 
-`release()` frees a texture or a buffer. Python doesn't when it collects one. An `Arena` frees all that were made
-inside it, and the programs of a `ShaderManager` that was:
+`release()` frees a texture, a buffer, or the programs of a `ShaderManager`. Python doesn't when it collects one. An
+`Arena` frees all that were made inside it:
 
 ```python
 from tlang import Arena
@@ -501,7 +501,9 @@ with arena:
 arena.release()
 ```
 
-- An error inside the `with` frees what was made.
+- An error inside the `with` frees what was made. A `ShaderManager` that fails to build frees its programs itself.
+- If something fails to release, the rest are released first, and then its error is raised.
+- A kernel or pipeline raises if it is used after its `ShaderManager` was released, and so does a graph that has one.
 - An arena made inside another belongs to it, whenever it is entered. So a part of a program that remakes its textures
   can keep an arena of its own, and still go with the rest.
 

@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes `at=` and `level=` of the texture it copies to, and `from_layer=` and `from_level=` of its own.
 - `texture.read_late()` gives what `read()` gave 2 calls ago, without waiting for the GPU.
 - `texture.clear((r, g, b, a))` clears to a colour.
+- `ShaderManager.release()` frees its programs. Its kernels, its pipelines and a graph that has one raise if used then.
 
 ### Changed
 - A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
@@ -95,6 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pipeline binds its resources when it draws, so draw with `pipeline.render(vao)` and not `vao.render()`.
 - `buffer_source` is looked in each time a kernel runs, with no need for a `bind()`.
 - A cold build compiles every shader at once, on the driver's threads.
+- `PinnedBuffer(size)` needs no context, and belongs to the `Arena` it is made in. Python no longer frees one when it
+  collects it, as that may be on a thread with no context, so call `release()`.
 
 ### Removed
 - `bind_ssbo`, `bind_texture`, `bind_image`, `bind_ubo`, `bind_counter`, `bind_atomic_counter`, `set_uniform`, their
@@ -208,6 +211,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytes, and reads of different sizes gave none.
 - `texture.clear()` with a value that doesn't fit the format, such as a float for integers, raises a `TlangError`. It
   raised a `TypeError` of ctypes'.
+- `Arena.release()` releases everything and then raises what went wrong. One failure left the rest unreleased.
+- A `ShaderManager` that fails to build frees the programs it had linked, and a pipeline's vertex array is freed with
+  its program.
 
 ## [1.3.26]
 

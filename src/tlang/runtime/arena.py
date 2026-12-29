@@ -31,14 +31,22 @@ class Arena:
         _entered.append(self)
         return self
 
-    def __exit__(self, error: type[BaseException] | None, *_: Any) -> None:
+    def __exit__(self, _: Any, error: BaseException | None, __: Any) -> None:
         _entered.pop()
-        if error is not None: self.release()
+        if error is None: return
+        try: self.release()
+        except Exception as e: error.add_note(f'releasing what was made inside failed too: {e!r}')
 
     def release(self) -> None:
-        """Releases what it owns, the newest first."""
+        """Releases what it owns, the newest first, and then raises what went wrong."""
         owned, self._owned = self._owned, []
-        for made in reversed(owned): made.release()
+        failed: list[Exception] = []
+        for made in reversed(owned):
+            try: made.release()
+            except Exception as e: failed.append(e)
+
+        if len(failed) == 1: raise failed[0]
+        if failed: raise ExceptionGroup("an arena couldn't release all that it owns", failed)
 
 
 def own(made: Any) -> None:

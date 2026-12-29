@@ -4,7 +4,7 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-from typing import Any
+from typing import Any, NoReturn
 
 from _moderngl import InvalidObject
 
@@ -77,6 +77,9 @@ class Released:
     def release(self) -> None: pass
 
     def __getattr__(self, name: str) -> Any:
+        raise TlangError(f'{self._what} was released')
+
+    def __iter__(self) -> NoReturn:
         raise TlangError(f'{self._what} was released')
 
 

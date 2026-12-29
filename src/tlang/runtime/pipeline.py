@@ -16,6 +16,7 @@ from OpenGL import GL
 
 from tlang.draw_state import DrawState
 from tlang.runtime import gl_raw
+from tlang.runtime.arena import own
 from tlang.runtime.artifact import Artifact
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.draw_targets import (
@@ -48,7 +49,8 @@ class Pipeline(Artifact):
         self._state = DrawState()
         self._resolved_for: DrawState | None = None
         self._resolved: ResolvedDrawState | None = None
-        self._empty: VertexArray | None = None  # a vertex array of no buffers
+        self._empty = self._ctx.vertex_array(self._mglo, [])  # a vertex array of no buffers
+        own(self._empty)
 
     @property
     def stages(self) -> Mapping[str, str]:
@@ -120,7 +122,6 @@ class Pipeline(Artifact):
 
     def _prepared(self, bindings: dict[str, Any]) -> VertexArray:
         self._prepare(bindings)
-        if self._empty is None: self._empty = self._ctx.vertex_array(self._mglo, [])
         return self._empty
 
     def render(

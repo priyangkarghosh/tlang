@@ -28,7 +28,7 @@ from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
 from tlang.errors import SourceLocation, TlangBuildError, TlangDependencyError, TlangError, TlangSyntaxError
 from tlang.runtime import gl_raw
-from tlang.runtime.arena import own
+from tlang.runtime.arena import Arena, own
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfStream, PrintfTable
 from tlang.runtime.resource_kinds import Declaration, describe, meaning
 from tlang.runtime.tree_names import TreeNames
@@ -69,6 +69,21 @@ class ShaderManager(ShaderGroup):
         later run reuse this build.
         """
         if ctx is None: ctx = get_context()
+        # a relative folder is relative to the file of the immediate caller
+        caller = Path(sys._getframe(1).f_code.co_filename).resolve().parent
+        folders = dir if isinstance(dir, Mapping) else {'': dir}
+
+        self._made = Arena()  # which an error releases
+        with self._made:
+            self._build(folders, caller, constants, ctx, version, strict, keep_sources, debug,
+                        debug_log_capacity, cache, cache_dir)
+        own(self)
+
+    def _build(
+        self, folders: Mapping[str, Folders], caller: Path, constants: Mapping[str, Any] | None,
+        ctx: Context, version: str | None, strict: bool, keep_sources: bool, debug: bool,
+        debug_log_capacity: int, cache: bool | None, cache_dir: str | os.PathLike | None,
+    ) -> None:
         if version is None: version = f'{ctx.version_code} core'
         self._ctx = ctx
         self._strict = strict
@@ -85,9 +100,7 @@ class ShaderManager(ShaderGroup):
 
         t0 = time.perf_counter()
 
-        # a relative folder is relative to the file of the immediate caller
-        caller = Path(sys._getframe(1).f_code.co_filename).resolve().parent
-        sources = self._read(dir if isinstance(dir, Mapping) else {'': dir}, caller)
+        sources = self._read(folders, caller)
 
         self._shaders: dict[str, Shader] = {}
         self._failures: dict[str, list[Exception]] = {}
@@ -220,6 +233,11 @@ class ShaderManager(ShaderGroup):
         if self._failures: return False
         for line in record.log: logging.getLogger(line.logger).log(line.level, '%s', line.message)
         return True
+
+    def release(self) -> None:
+        """Frees its programs, so its kernels and pipelines can't run any more. Idempotent."""
+        for artifact in self._all(): artifact._forget_program()
+        self._made.release()
 
     @property
     def ctx(self) -> Context: return self._ctx
