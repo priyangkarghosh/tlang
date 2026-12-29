@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `shaders.packer('Cell')` writes an item of an `[extern] struct` into a buffer, as `shaders.struct('Cell')` lays it
   out: `pack_into(data, offset, interior=-1, start=0, ...)`. It takes each member by name, so Python keeps no copy of
   their order, and is as fast as a `struct.Struct`.
+- `shaders.fx.pipelines`: the pipelines under a group, by name, as `kernels` has its kernels.
 
 ### Changed
 - A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
@@ -157,6 +158,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GL_ARB_shading_language_include`. tlang enables that extension, or else writes numbers and puts the names back in
   the driver's errors.
 - A shader that uses `SUBGROUP_SIZE` where the driver has no subgroups is an error at its line.
+- `shaders.layout('name')` raises where two modules declare a buffer differently in kernels of the same name. It gave
+  the layout of one of them.
+- `shaders.fx.kernels` raises a `KeyError` that names the modules which share a name. The error was about `kernels`.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]

@@ -129,12 +129,13 @@ def test_a_wrong_name_suggests_the_right_one(shaders):
         shaders.layout('unused')
 
 
-def test_a_buffer_declared_two_ways_needs_its_module(build_manager, make_shader_dir):
+@pytest.mark.parametrize('ours, theirs', [(('a1', 'a2'), ('b1', 'b2')), (('go', 'run'), ('go', 'run'))])
+def test_a_buffer_declared_two_ways_needs_its_module(build_manager, make_shader_dir, ours, theirs):
     buffer = '[buffer] {} data[];\n'
     kernel = "[compute(1)]\nvoid {}() {{ data[0] = {}(1); }}\n"
     shaders = build_manager(make_shader_dir({
-        'a.tlang': buffer.format('float') + kernel.format('a1', 'float') + kernel.format('a2', 'float'),
-        'b.tlang': buffer.format('vec4') + kernel.format('b1', 'vec4'),
+        'a.tlang': buffer.format('float') + ''.join(kernel.format(name, 'float') for name in ours),
+        'b.tlang': buffer.format('vec4') + ''.join(kernel.format(name, 'vec4') for name in theirs),
     }))
     with pytest.raises(KeyError, match='differently: get it from one of their modules'):
         shaders.layout('data')

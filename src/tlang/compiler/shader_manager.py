@@ -252,13 +252,9 @@ class ShaderManager(ShaderGroup):
     def _uses(self) -> dict[str, dict[str, Declaration]]:
         """What each kernel and pipeline declares each name as."""
         uses: dict[str, dict[str, Declaration]] = {}
-        for module, shader in sorted(self._shaders.items()):
-            variants = sorted(shader.variants.items(), key=lambda kv: repr(kv[0])) or [((), shader)]
-            for key, built in variants:
-                suffix = f"[{', '.join(f'{k}={v!r}' for k, v in key)}]" if key else ''
-                for name, artifact in built.artifacts.items():
-                    for res, decl in artifact.resource_declarations.items():
-                        uses.setdefault(res, {})[f'{module}:{name}{suffix}'] = decl
+        for label, artifact in sorted(self._labelled(), key=lambda pair: pair[0]):
+            for res, decl in artifact.resource_declarations.items():
+                uses.setdefault(res, {})[label] = decl
         return uses
 
     @staticmethod

@@ -35,6 +35,7 @@ shaders.screen.present         # the pipeline of [program('present', ...)] in sc
 k = shaders.fx                 # a group: everything under it
 k.bind(_scene=scene)           # binds to all of it
 k.default_barrier_bits = bits  # for all its kernels
+k.kernels, k.pipelines         # all of them, by name
 ```
 
 A module with `[extern(precompile=[...])]` constants is indexed by their values, in the order they are

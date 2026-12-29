@@ -76,6 +76,21 @@ def test_a_name_two_modules_share_raises(gl_ctx, make_shader_dir):
     assert sm.a.one.same is not sm.a.two.same
 
 
+def test_kernels_and_pipelines_name_the_modules_that_share_a_name(build_manager, make_shader_dir):
+    quad = '''
+[program('{0}', vertex='corner_{0}')]
+[vertex] void corner_{0}() {{ gl_Position = vec4(0); }}
+'''
+    sm = build_manager(make_shader_dir({
+        'a/one.tlang': kernel_src('same'), 'a/two.tlang': kernel_src('same') + quad.format('draw'),
+        'b/one.tlang': kernel_src('run') + quad.format('quad'), 'b/two.tlang': quad.format('quad'),
+    }))
+    with pytest.raises(KeyError, match="'same' is in both 'a.one' and 'a.two'"): sm.a.kernels
+    assert set(sm.a.pipelines) == {'draw'}
+    with pytest.raises(KeyError, match="'quad' is in both 'b.one' and 'b.two'"): sm.b.pipelines
+    assert set(sm.b.kernels) == {'run'}
+
+
 def test_barrier_bits_reach_every_kernel_of_the_group(shaders):
     import moderngl as mgl
     shaders.optics.probes.default_barrier_bits = mgl.ALL_BARRIER_BITS

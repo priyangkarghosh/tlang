@@ -61,10 +61,22 @@ class ShaderGroup:
 
     @property
     def kernels(self) -> dict[str, Kernel]:
+        """Its kernels by name. Raises if two of its modules share a name."""
         from tlang.runtime.kernel import Kernel
+        return self._of_kind(Kernel)
+
+    @property
+    def pipelines(self) -> dict[str, Pipeline]:
+        """Its pipelines by name. Raises if two of its modules share a name."""
+        from tlang.runtime.pipeline import Pipeline
+        return self._of_kind(Pipeline)
+
+    def _of_kind[T](self, kind: type[T]) -> dict[str, T]:
         members = self._members()
-        if self._shared: raise AttributeError(self._shared_message(next(iter(self._shared))))
-        return {name: a for name, a in members.items() if isinstance(a, Kernel)}
+        for name, modules in self._shared.items():
+            if not any(isinstance(self._modules[m].artifacts[name], kind) for m in modules): continue
+            raise KeyError(self._shared_message(name))  # an AttributeError would go to __getattr__
+        return {name: a for name, a in members.items() if isinstance(a, kind)}
 
     @property
     def default_barrier_bits(self) -> int | None:
@@ -87,9 +99,9 @@ class ShaderGroup:
         if buffer in self._layouts: return self._layouts[buffer]
         found: dict[str, BufferLayout] = {}
         names: set[str] = set()
-        for artifact in self._all():
+        for label, artifact in self._labelled():
             used = {*artifact.bindings, *artifact.uniform_blocks}
-            if buffer in used: found[artifact.name] = layout_of(artifact, buffer)
+            if buffer in used: found[label] = layout_of(artifact, buffer)
             names |= used
         if not found:
             near = difflib.get_close_matches(buffer, names, n=1)
@@ -180,10 +192,16 @@ class ShaderGroup:
                        + (f" under '{self._prefix}'" if self._prefix else '')
                        + (f". Did you mean '{near[0]}'?" if near else ''))
 
+    def _labelled(self) -> Iterator[tuple[str, Kernel | Pipeline]]:
+        # each with a name of its own, those of each variant included
+        for module, shader in self._modules.items():
+            for key, built in shader.variants.items() or [((), shader)]:
+                values = f"[{', '.join(f'{k}={v!r}' for k, v in key)}]" if key else ''
+                for name, artifact in built.artifacts.items():
+                    yield f'{module}:{name}{values}', artifact
+
     def _all(self) -> Iterator[Kernel | Pipeline]:
-        # with those of each variant
-        for shader in self._modules.values():
-            for built in (shader.variants.values() or (shader,)): yield from built.artifacts.values()
+        return (artifact for _, artifact in self._labelled())
 
     def _all_kernels(self) -> Iterator[Kernel]:
         return (a for a in self._all() if hasattr(a, 'dispatch'))
