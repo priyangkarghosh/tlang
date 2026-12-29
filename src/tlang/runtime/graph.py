@@ -5,7 +5,7 @@
 # -------------------------------------------------------------
 
 import ctypes
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import copy
 from math import inf
@@ -18,6 +18,7 @@ from OpenGL import GL
 
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
+from tlang.runtime.arena import own
 from tlang.runtime.artifact import (
     _NOT_SET, _SCALARS, Artifact, image_record, uniform_writes, values_equal,
 )
@@ -33,14 +34,16 @@ from tlang.runtime.graph_ops import (
 from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, VertexDraw, lists_of, resources_of,
 )
+from tlang.runtime.graph_times import PassTimes
+from tlang.runtime.graph_transfers import TEXTURE_BITS, Clear, Copy, Transfer, Upload, clear_of
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel, invalidate_bindings
 from tlang.runtime.list import _COMMANDS_COMPLETE, UPDATE_BARRIER, List, _SharedFence
 from tlang.runtime.pinned_buffer import PinnedBuffer
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.runtime.resource_kinds import (
-    BUFFER, IMAGE, SAMPLER, TARGET, UNIFORM, fits_declared, mismatch_error, only_element,
-    read_and_written,
+    BUFFER, COUNTER, IMAGE, SAMPLER, TARGET, UNIFORM, UNIFORM_BLOCK, fits_declared, mismatch_error,
+    only_element, read_and_written,
 )
 from tlang.runtime.texture import Texture
 from tlang.runtime.texture_views import Level, forget_views
@@ -56,6 +59,7 @@ _BUFFER_END_BITS = (
 )
 _PINNED_END_BIT = int(GL.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT)
 _IMAGE_END_BITS = int(IMAGE_WRITE_BARRIER_BITS)
+_COUNTER_BIT = int(mgl.ATOMIC_COUNTER_BARRIER_BIT)
 # what a dispatch or a draw takes by name and a graph's doesn't
 RUN_OPTIONS = {'barrier', 'allow_unbound'}
 _IMAGE_ACCESS = {
@@ -70,6 +74,8 @@ _BARRIER_LABELS = (
     (int(mgl.VERTEX_ATTRIB_ARRAY_BARRIER_BIT), 'VTX'),
     (int(mgl.ELEMENT_ARRAY_BARRIER_BIT), 'IDX'),
     (UPDATE_BARRIER, 'BUF_UPD'),
+    (_COUNTER_BIT, 'CTR'),
+    (int(mgl.UNIFORM_BARRIER_BIT), 'UBO'),
     (int(mgl.TEXTURE_UPDATE_BARRIER_BIT), 'TEX_UPD'),
 )
 
@@ -176,6 +182,8 @@ class Graph:
 
     def __init__(self, ctx: mgl.Context | None = None) -> None:
         self.ctx = ctx or mgl.get_context()
+        self._times = PassTimes()
+        own(self._times)
         self.clear()
 
     def clear(self) -> None:
@@ -208,6 +216,7 @@ class Graph:
         self._draw_scissor: Any = None
         self._draw_whole: tuple[Any, Rect] | None = None  # what has a viewport, and its own
         self._draw_flags = 0
+        self._times.release()
         self._flush: Callable[[], None] = gl_function('glFlush')
         self._barrier: Callable[[int], None] = gl_function('glMemoryBarrier')
         self._fence_fn: Callable[[int, int], Any] = gl_function('glFenceSync')
@@ -322,10 +331,6 @@ class Graph:
             what = 'dispatch' if isinstance(p, Dispatch) else 'draw'
             raise TlangError(f"a graph's {what} of '{p.name}' takes no '{min(options)}='")
         p.artifact._check_names(p.bindings)
-        if p.artifact.atomic_counters or p.artifact.uniform_blocks:
-            raise TlangError(
-                f"'{p.name}' has an atomic counter or a uniform block, which graphs don't "
-                f"support: run it in graph.call()")
         p.bindings, p.part = {n: _kept(v) for n, v in p.bindings.items()}, self._part
         if isinstance(p, Draw) and isinstance(p.to, (Double, list)): p.to = _kept(p.to)
         self._passes.append(p)
@@ -378,27 +383,46 @@ class Graph:
                 raise TlangError(f'reads= and writes= are lists, not {values!r}')
         reads_list = () if reads is None else tuple(reads)
         writes_list = tuple(writes)
-        clear_buf: Buffer | None = None
-        if not reads_list and len(writes_list) == 1:
-            target = writes_list[0]
-            if type(target) in (Buffer, List) and getattr(run, '__func__', None) is Buffer.clear \
-                    and getattr(run, '__self__', None) is target:
-                clear_buf = target
+        if not reads_list and (cleared := clear_of(run, writes_list)) is not None:
+            return self.clear_resource(cleared)
         name = getattr(run, '__name__', 'call')
-        node = Call(name, part=self._part, run=run, everything=reads is None,
-                    clear_buffer=clear_buf)
-        bits = UPDATE_BARRIER if clear_buf is not None else END_BARRIER_BITS
+        node = Call(name, part=self._part, run=run, everything=reads is None)
         for values, write in ((reads_list, False), (writes_list, True)):
             for value in values:
                 node.resources.append(value)
-                node.accesses += [Access(r, 0, inf, write, bits) for r in resources_of(value)]
+                node.accesses += [
+                    Access(r, 0, inf, write, END_BARRIER_BITS) for r in resources_of(value)]
         self._passes.append(node)
+        self._changed()
+
+    def clear_resource(self, resource: Any, value: float | Sequence[float] = 0) -> None:
+        """Adds a `clear()` of a texture or buffer. Of a `Double` it clears `now`."""
+        self._add_transfer(Clear('clear', target=resource, value=value))
+
+    def copy(self, source: Any, to: Any, /, **where: Any) -> None:
+        """Adds a copy of a texture or buffer to another, whole or in part.
+
+        `where` is that of `Texture.copy_to()`, or for buffers `offset`, `to_offset` and `size`.
+        """
+        self._add_transfer(Copy('copy', target=to, source=source, where=where))
+
+    def upload(self, resource: Any, data: Any, /, **where: Any) -> None:
+        """Adds an upload of `data`, or of what it returns if it's a function, in each launch.
+
+        `where` is that of `Texture.upload()`, or `offset` for a buffer.
+        """
+        self._add_transfer(Upload('upload', target=resource, data=data, where=where))
+
+    def _add_transfer(self, p: Transfer) -> None:
+        p.part = self._part
+        self._passes.append(p)
         self._changed()
 
     def _resolve(self, p: Shaded) -> None:
         # looks up everything the pass uses
         k, source = p.artifact, p.artifact.buffer_source or {}
         p.buffers, p.textures, p.images, p.uniforms = {}, {}, {}, {}
+        p.blocks, p.counters = {}, {}
         for name, declared in k.resource_declarations.items():
             kind = declared[0]
             if name in p.bindings: value = p.bindings[name]
@@ -419,6 +443,12 @@ class Graph:
                 offset, size = (*rest, *(0, -1)[len(rest):])
                 if offset or size != -1: k._check_range(name, first, offset, size)
                 p.buffers[name] = first, offset, size, k.bindings[name]
+            elif kind == UNIFORM_BLOCK:
+                offset, size = (*rest, *(0, -1)[len(rest):])
+                block = k._mglo[name]
+                k._check_block_range(name, first, offset, size, block.size)
+                p.blocks[name] = first, offset, size, block.binding
+            elif kind == COUNTER: self._resolve_counter(p, name, first, *rest)
             elif kind == SAMPLER:
                 units = k.texture_units[name]
                 if isinstance(units, tuple): p.textures |= zip(units, value, strict=True)
@@ -430,7 +460,8 @@ class Graph:
                     p.images |= {(name, u): image_record(v) for u, v in zip(unit, value, strict=True)}
                 else: p.images[name, unit] = image_record(value)
             else: p.uniforms[name] = value
-        p.resources = [r for r, *_ in (*p.images.values(), *p.buffers.values())]
+        held = p.images, p.buffers, p.blocks, p.counters
+        p.resources = [r for records in held for r, *_ in records.values()]
         p.resources += p.textures.values()
         if p.indirect is not None:
             k._check_counts(*p.indirect, 4 if isinstance(p, Draw) else 3)
@@ -443,6 +474,18 @@ class Graph:
             if p.commands is not None: p.resources.append(p.commands)
         _check_released(p.resources)
 
+    def _resolve_counter(self, p: Shaded, name: str, buffer: Any, offset: int = 0) -> None:
+        k = p.artifact
+        binding = k.atomic_counters[name][0]
+        size = k._counter_bytes[binding]
+        if offset < 0 or offset % 4 or offset + size > buffer.size:
+            raise k._error(f"can't bind {size} bytes at {offset} of a buffer of {buffer.size} as "
+                           f"'{name}': counters start within it, at a multiple of 4")
+        given = p.counters.setdefault(binding, (buffer, offset, size))
+        if given[0] is buffer and given[1] == offset: return
+        raise k._error(f"has several atomic counters at binding {binding}, and '{name}' was given "
+                       f"another buffer or offset than the rest: give each the same")
+
     def _order(self) -> None:
         # a pass goes one epoch after the last it conflicts with
         gl_raw.clear_stale_errors('graph')
@@ -452,11 +495,9 @@ class Graph:
                 self._resolve(p)
                 p.accesses = p.find_accesses()
                 _check_lists(p)
-            elif isinstance(p, Call) and p.clear_buffer is not None:
-                _check_released((p.clear_buffer,))
-                p.accesses = [
-                    Access(r, 0, inf, True, UPDATE_BARRIER) for r in resources_of(p.clear_buffer)
-                ]
+            elif isinstance(p, Transfer):
+                _check_released(p.resources)
+                p.accesses = p.find_accesses()
 
         seen: dict[Resource, list[tuple[Access, Pass]]] = {}
         floor, last, merged = 0, -1, self._merged()
@@ -543,11 +584,9 @@ class Graph:
         self._settled = [(artifact_of[k], name, value) for (k, name), value in last.items()
                          if name not in names]
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
-        for p in shaded: held |= {id(r): r for r in p.resources}
-        held |= {id(p.vao): p.vao for p in shaded if isinstance(p, VertexDraw)}
         for p in self._passes:
-            if isinstance(p, Call) and p.clear_buffer is not None:
-                held[id(p.clear_buffer)] = p.clear_buffer
+            if isinstance(p, (Shaded, Transfer)): held |= {id(r): r for r in p.resources}
+        held |= {id(p.vao): p.vao for p in shaded if isinstance(p, VertexDraw)}
         self._held = list(held.values())
         self._held_tlang = [r for r in self._held if isinstance(r, (Buffer, Texture))]
         self._held_mglo = [
@@ -631,8 +670,9 @@ class Graph:
             for _, _, write, access_bits, synced_bits in entries:
                 if not write: continue
                 if access_bits == END_BARRIER_BITS: return out, END_BARRIER_BITS
-                if access_bits == fb_bit: continue
+                if access_bits in (fb_bit, TEXTURE_BITS): continue
                 need = _IMAGE_END_BITS if access_bits & img_bit else buf_end
+                if access_bits & _COUNTER_BIT: need |= _COUNTER_BIT
                 end_bits |= need & ~synced_bits
         return out, end_bits
 
@@ -671,18 +711,15 @@ class Graph:
                 if bits: ops.append((gl_function('glMemoryBarrier'), (bits,)))
                 bits = 0
                 plan.append((p, ops))
+                if in_draw and (isinstance(p, Call) or isinstance(p, Transfer) and p.draws):
+                    ops.append((self._end_draws, ()))
+                    in_draw = False
+                    cur_fb = cur_blend = cur_depth = cur_viewport = cur_scissor = None
+                    cur_srgb = False
+                if isinstance(p, Transfer):
+                    ops.append(p.op(take))
+                    continue
                 if isinstance(p, Call):
-                    if (buf := p.clear_buffer) is not None:
-                        if buf.size % 16 == 0:
-                            texel = GL.GL_RGBA32UI, GL.GL_RGBA_INTEGER, GL.GL_UNSIGNED_INT
-                        else: texel = GL.GL_R8UI, GL.GL_RED_INTEGER, GL.GL_UNSIGNED_BYTE
-                        ops.append((gl_function('glClearNamedBufferData'), (buf.glo, *texel, None)))
-                        continue
-                    if in_draw:
-                        ops.append((self._end_draws, ()))
-                        in_draw = False
-                        cur_fb = cur_blend = cur_depth = cur_viewport = cur_scissor = None
-                        cur_srgb = False
                     held = [(artifact_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
                     ops.append((self._run, (p.run, behind(), held)))
@@ -710,6 +747,15 @@ class Graph:
                     args = (buffer.glo, offset, size if size >= 0 else buffer.size - offset)
                     target = GL.GL_SHADER_STORAGE_BUFFER
                     put(('buffer', index), args, 'glBindBufferRange', target, index, *args)
+                for buffer, offset, size, index in p.blocks.values():
+                    buffer = take(buffer)
+                    args = (buffer.glo, offset, size if size >= 0 else buffer.size - offset)
+                    target = GL.GL_UNIFORM_BUFFER
+                    put(('block', index), args, 'glBindBufferRange', target, index, *args)
+                for index, (buffer, *place) in p.counters.items():
+                    args = (take(buffer).glo, *place)
+                    target = GL.GL_ATOMIC_COUNTER_BUFFER
+                    put(('counter', index), args, 'glBindBufferRange', target, index, *args)
                 for n, value in p.uniforms.items():
                     key = id(k), n
                     if key not in changing or n in self._names: continue
@@ -974,6 +1020,26 @@ class Graph:
         # submit even small graphs without querying driver errors
         self._flush()
 
+    def launch_timed(self, **values: Any) -> None:
+        """A `launch()` that measures the GPU time of each pass, for `times`. Doesn't wait."""
+        with self._launching(values) as due:
+            plan = self._plans[due]
+            with self._times.timing([p.name for p, _ in plan]) as stamp:
+                for _, ops in plan:
+                    for fn, args in ops: fn(*args)
+                    stamp()
+        self._flush()
+
+    @property
+    def times(self) -> list[tuple[str, float]]:
+        """Each pass's name and GPU ms in the newest `launch_timed()` that the GPU has finished.
+
+        That is some frames ago, and [] before the first. Of passes that overlap, each has the time
+        from when the one before it was done, so they add up to the whole launch.
+        """
+        self._times.collect()
+        return list(self._times.newest)
+
     def profile(self, **values: Any) -> list[tuple[str, float]]:
         """Launches one pass at a time, and returns each one's name and GPU ms.
 
@@ -999,7 +1065,7 @@ class Graph:
                 except TlangError: pass
         for p in self._passes:
             if not isinstance(p, Shaded): continue
-            for name, (buf, *_) in p.buffers.items():
+            for name, (buf, *_) in (*p.buffers.items(), *p.blocks.items()):
                 for res in resources_of(buf): names.setdefault(res, name)
             for (name, _), (tex, *_) in p.images.items():
                 for res in resources_of(tex): names.setdefault(res, name)

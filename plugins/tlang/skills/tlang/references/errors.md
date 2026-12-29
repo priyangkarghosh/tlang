@@ -107,6 +107,10 @@ line of the declaration, and the next four `KeyError`s. A packer's are a `TypeEr
 | `kernel 'k' is in the graph 2 times, and not each gives the uniform 'x'` | give `x` in both dispatches |
 | `bind() got a <Texture depth 8x8> for '_shadow', a sampler2DShadow` | make it with `compare='less_equal'` |
 | `kernel 'blur' was released` | its `ShaderManager` or that one's `Arena` was: build another |
+| `a graph can copy a tlang Buffer or Texture, not ...` | do it in `graph.call(function, reads=[...], writes=[...])` |
+| `a graph can't copy ... to ...: both must be textures, or both buffers` | copy like to like |
+| `can't be copied onto itself` | copy between parts that don't overlap, or by way of another buffer |
+| `has several atomic counters at binding 0, and 'misses' was given another buffer or offset` | give all of them one buffer |
 | `launch() takes uniforms, and '_scene' is a ...` | `graph.bind(_scene=...)` |
 
 **`Cleared GL error(s) GL_INVALID_OPERATION left pending by an earlier GL call`** is a warning about a GL call that the

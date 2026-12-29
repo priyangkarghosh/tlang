@@ -612,15 +612,6 @@ void say() { printf("amount %d", amount); }
     assert 'amount 3' in said and 'amount 4' in said
 
 
-def test_a_graph_refuses_an_atomic_counter(gl_ctx, make_shader_dir, build_manager, buf):
-    sm = build_manager(make_shader_dir({'c.tlang': """
-layout(binding = 0, offset = 0) uniform atomic_uint hits;
-[compute(1)]
-void tally() { atomicCounterIncrement(hits); }
-"""}), version='450 core')
-    with pytest.raises(TlangError, match='tally'): Graph(gl_ctx).dispatch(sm.c.tally, hits=buf())
-
-
 def test_passes_that_share_nothing_overlap(gl_ctx, k, buf):
     a, b, c, g = buf(), buf(), buf(), Graph(gl_ctx)
     g.dispatch_for(k.mix3, N, src=a, dst=b, amount=1)

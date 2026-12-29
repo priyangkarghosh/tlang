@@ -606,12 +606,16 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 | replace a resource, such as after a resize | `graph.bind(_scene=new)`, or `graph.clear()` and lay it out again |
 | keep last frame's of a texture or buffer | `graph.swap(double)` of a `Double`, whose `now` and `last` the passes use |
 | rasterize between passes | `graph.rasterize(pipeline, 3, to=texture)`, or `graph.render(pipeline, vao, to=texture)` |
-| copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
+| clear a texture or buffer | `graph.clear_resource(light)`, or a texture to a value: `graph.clear_resource(light, 1.0)` |
+| copy one to another, or a part of it | `graph.copy(light, history)`, with the arguments of `copy_to()`. For buffers, `offset=`, `to_offset=` and `size=` |
+| upload data in every launch | `graph.upload(buffer, get_data)`, with the arguments of `upload()`, or `offset=` for a buffer |
+| run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
 | bind the pipeline of a draw in `graph.call()` | `pipeline.bind(**graph.bindings)` |
 | let passes that use different parts of one resource, reads included, overlap | `with graph.disjoint():` |
 | see the order it found | `print(graph)` |
 | see each epoch's barriers and blocking hazards | `print(graph.explain())` |
-| time each pass on the GPU | `graph.profile()` |
+| time each pass on the GPU, every frame | `graph.launch_timed()` in place of `launch()`, then `graph.times` |
+| time each pass alone, waiting for the GPU | `graph.profile()` |
 
 The first launch, and the first after a change, finds the order. It takes some milliseconds, so
 give what changes every frame to `launch()`.
@@ -620,8 +624,15 @@ give what changes every frame to `launch()`.
 nothing overlaps it.
 
 Graphs track `Texture.view()` automatically. For a view created outside tlang with `glTextureView`, say so
-once with `tlang.alias(texture, view)`, or they may overlap. Kernels with atomic counters or uniform
-blocks can't be in a graph. Dispatch those in `graph.call()`.
+once with `tlang.alias(texture, view)`, or they may overlap.
+
+`graph.upload()` takes an array or bytes, which it reads again in every launch, or a function that returns them.
+Clearing a `Double` clears its `now`, and every pass takes turns with it, clears and copies too.
+
+`graph.times` is a list of each pass's name and GPU milliseconds. Neither it nor `launch_timed()` waits for the GPU, so
+they are of a launch some frames ago, and `[]` until the first is finished. Where passes overlap, each has the time from
+when the one before it was done, so they add up to the whole launch. `profile()` runs each alone, so its times add up to
+more.
 
 ## Errors and debugging
 

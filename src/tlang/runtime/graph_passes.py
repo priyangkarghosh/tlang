@@ -81,7 +81,6 @@ class Call(Pass):
     """A function of the caller's."""
     run: Callable[[], None] = lambda: None
     everything: bool = False  # it may touch anything
-    clear_buffer: Any = None  # a Buffer cleared natively via glClearNamedBufferData
 
 
 @dataclass(eq=False)
@@ -94,6 +93,8 @@ class Shaded(Pass):
     buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
     textures: dict[int, Any] = field(default_factory=dict)  # per unit
     images: dict[tuple[str, int], ImageRecord] = field(default_factory=dict)  # by name and unit
+    blocks: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)  # of uniforms
+    counters: dict[int, tuple[Any, int, int]] = field(default_factory=dict)  # per binding
     uniforms: dict[str, Any] = field(default_factory=dict)
 
     def find_accesses(self) -> list[Access]:
@@ -104,6 +105,12 @@ class Shaded(Pass):
             for lo, hi, write in usage.blocks.get(name, ()):
                 out.append(Access(_resource(buffer), offset + lo, min(offset + hi, end), write,
                                   mgl.SHADER_STORAGE_BARRIER_BIT))
+        for buffer, offset, size, _ in self.blocks.values():
+            end = offset + size if size >= 0 else inf
+            out.append(Access(_resource(buffer), offset, end, False, mgl.UNIFORM_BARRIER_BIT))
+        for buffer, offset, size in self.counters.values():
+            out.append(Access(_resource(buffer), offset, offset + size, True,
+                              mgl.ATOMIC_COUNTER_BARRIER_BIT))
         for tex in self.textures.values():
             out.append(Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
         for (name, _), (tex, _, _, level, _) in self.images.items():

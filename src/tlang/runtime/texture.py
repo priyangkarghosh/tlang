@@ -234,15 +234,8 @@ class Texture:
     def upload(self, pixels: Any, *, at: tuple[int, int] = (0, 0),
                size: tuple[int, int] | None = None, layer: int = 0, level: int = 0) -> None:
         """Writes pixels at `at`, `size` of them. Waits for the GPU if it's frames behind."""
-        box = x, y, z, w, h, depth = self._box(at, size, layer, level, "can't take pixels")
-        takes = w * h * depth * self._bytes
-        if (given := memoryview(pixels).nbytes) != takes:
-            of = f' of {pixels.dtype}' if isinstance(pixels, np.ndarray) else ''
-            raise TlangError(f'{w}x{h} pixels of {self} are {takes} bytes, not {given}{of}')
-        kind = FORMATS[self._format].dtype.lstrip('n')
-        if isinstance(pixels, np.ndarray) and pixels.dtype.kind in 'iuf' and kind[1] != '1' \
-                and pixels.dtype.kind != kind[0]:
-            raise TlangError(f"{self} can't take pixels of {pixels.dtype}")
+        box = x, y, _, w, h, _ = self._upload_box(at=at, size=size, layer=layer, level=level)
+        self._check_pixels(pixels, box)
 
         # calls GL directly, as asking for its errors waits for the driver's thread
         bind = gl_function('glBindBuffer')
@@ -254,6 +247,20 @@ class Texture:
             else: write, place = gl_function('glTextureSubImage2D'), (x, y, w, h)
             write(self.glo, level, *place, *FORMATS[self._format].pixels, None)
             bind(GL.GL_PIXEL_UNPACK_BUFFER, 0)
+
+    def _check_pixels(self, pixels: Any, box: _Box) -> None:
+        w, h, takes = box[3], box[4], self._bytes_of(box)
+        if (given := memoryview(pixels).nbytes) != takes:
+            of = f' of {pixels.dtype}' if isinstance(pixels, np.ndarray) else ''
+            raise TlangError(f'{w}x{h} pixels of {self} are {takes} bytes, not {given}{of}')
+        kind = FORMATS[self._format].dtype.lstrip('n')
+        if isinstance(pixels, np.ndarray) and pixels.dtype.kind in 'iuf' and kind[1] != '1' \
+                and pixels.dtype.kind != kind[0]:
+            raise TlangError(f"{self} can't take pixels of {pixels.dtype}")
+
+    def _upload_box(self, *, at: tuple[int, int] = (0, 0), size: tuple[int, int] | None = None,
+                    layer: int = 0, level: int = 0) -> _Box:
+        return self._box(at, size, layer, level, "can't take pixels")
 
     def read(self, *, at: tuple[int, int] = (0, 0), size: tuple[int, int] | None = None,
              layer: int | None = None, level: int = 0) -> bytes:
@@ -297,19 +304,47 @@ class Texture:
 
         `layer` and `level` are those of `texture`, `from_layer` and `from_level` this one's.
         """
+        args = self._copy_args(texture, corner=corner, size=size, at=at, layer=layer, level=level,
+                               from_layer=from_layer, from_level=from_level)
+        gl_function('glCopyImageSubData')(*args)
+
+    def _copy_args(
+        self, texture: 'Texture', *, corner: tuple[int, int] = (0, 0),
+        size: tuple[int, int] | None = None, at: tuple[int, int] = (0, 0),
+        layer: int = 0, level: int = 0, from_layer: int = 0, from_level: int = 0,
+    ) -> tuple[int, ...]:
+        # GL would only set an error, which costs a wait to ask for
         self._check_level(from_level)
         size = size or size_at(self._size[:2], from_level)
-        try:
-            gl_raw.call(GL.glCopyImageSubData, self.glo, _target_of(self), from_level, *corner,
-                        from_layer, texture.glo, _target_of(texture), level, *at, layer, *size, 1)
-        except (GLError, AttributeError) as e:
+        if not (isinstance(texture, Texture) and self._copies_as(texture)
+                and self._holds(corner, size, from_layer, from_level)
+                and texture._holds(at, size, layer, level)):
             raise TlangError(
                 f"can't copy {'x'.join(map(str, size))} pixels of {self} at {corner} to {texture} "
                 f"at {at}: both must be 2D, of one format, and have those layers and levels, "
-                f"large enough") from e
+                f"large enough")
+        return (self.glo, _target_of(self), from_level, *corner, from_layer,
+                texture.glo, _target_of(texture), level, *at, layer, *size, 1)
+
+    def _copies_as(self, texture: 'Texture') -> bool:
+        # GL copies between colours whose pixels take as many bytes
+        if len(self._size) != 2 or len(texture._size) != 2: return False
+        if self._format == texture._format: return True
+        return 'depth' not in (self._format, texture._format) and self._bytes == texture._bytes
+
+    def _holds(self, at: tuple[int, int], size: tuple[int, int], layer: int, level: int) -> bool:
+        if level not in range(self._levels) or layer not in range(self._layers or 1): return False
+        held = size_at(self._size, level)
+        return all(0 <= a < a + n <= most for a, n, most in zip(at, size, held, strict=True))
 
     def clear(self, value: float | Sequence[float] = 0) -> None:
         """Sets every channel to `value`, or each to its own of several."""
+        values = self._clear_values(value)
+        if any(values) or not self._clears_as_target: return self._clear_image(values)
+        # takes a tenth of the CPU time of glClearTexImage, but may round other values its own way
+        with drawing(self, DrawState(), (0.0,) * 4, None): pass
+
+    def _clear_values(self, value: float | Sequence[float]) -> tuple[float, ...]:
         form = FORMATS[self._format]
         several = isinstance(value, (tuple, list, np.ndarray))
         values = tuple(value) if several else (value,) * form.components
@@ -318,10 +353,7 @@ class Texture:
             number = 'a whole number' if form.is_integer else 'a number'
             raise TlangError(f'{self} is cleared to {number}, or to {form.components} in a tuple, '
                              f'one per channel, not to {value!r}')
-
-        if any(values) or not self._clears_as_target: return self._clear_image(values)
-        # takes a tenth of the CPU time of glClearTexImage, but may round other values its own way
-        with drawing(self, DrawState(), (0.0,) * 4, None): pass
+        return values
 
     def _clear_image(self, values: tuple[float, ...]) -> None:
         if self._format == 'depth':

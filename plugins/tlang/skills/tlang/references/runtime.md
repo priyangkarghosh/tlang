@@ -267,14 +267,20 @@ depend on each other. A launch replays GL calls that were worked out once, so it
 - `graph.rasterize(pipeline, 3, to=texture)` and `graph.rasterize_indirect(pipeline, counts, to=texture)` add
   a pipeline's. `graph.render(pipeline, vao, to=texture)` and `graph.render_indirect(pipeline, vao, commands,
   to=texture)` add one with a vertex array, and wait for what writes its vertices.
-- `graph.call(function, reads=[...], writes=[...])` runs a function, such as a copy. Without
+- `graph.clear_resource(light)` clears a texture or buffer to zeros, or a texture to a value given second.
+  `graph.copy(source, to)` copies one to another. It takes the arguments of `copy_to()`, or for buffers `offset=`,
+  `to_offset=` and `size=`. `graph.upload(resource, data)` writes data in every launch. It takes the arguments of
+  `upload()`, or `offset=` for a buffer, and `data` may be a function that returns it.
+- `graph.call(function, reads=[...], writes=[...])` runs any other function. Without
   `reads`, nothing overlaps it. In it, `pipeline.bind(**graph.bindings)` binds what the graph has.
 - `with graph.disjoint():` lets passes overlap that use different parts of one resource. tlang can't
   check that they do.
 - `tlang.alias(texture, view)` says that `view` is a `glTextureView` of `texture`.
 - `print(graph)` shows the order, a row per group of passes that overlap. `print(graph.explain())` adds each epoch's
-  barrier bits and blocking hazards. `graph.profile()` times each.
-- It takes no kernels with atomic counters or uniform blocks, and no temp buffers.
+  barrier bits and blocking hazards.
+- `graph.launch_timed()` launches and times each pass, without waiting for the GPU. `graph.times` is then a list of
+  `(name, ms)` from some frames ago, and `[]` at first. `graph.profile()` runs each pass alone and waits.
+- It takes no temp buffers.
 
 ## Double
 

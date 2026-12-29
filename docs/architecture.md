@@ -285,7 +285,8 @@ first asked for.
   replaces another's. Each table has a `generation`, which moves whenever something binds to it. An
   artifact that finds it moved binds its resources again before it runs.
 - `graph.py`: `Graph`, a frame's passes laid out once. `graph_passes.py` has the passes and what they
-  read and write, and `graph_ops.py` the GL calls it replays.
+  read and write, and `graph_ops.py` the GL calls it replays. `graph_transfers.py` has its clears, copies
+  and uploads, and `graph_times.py` the timestamps that it reads some frames later.
 - `texture.py`, `buffer.py` and `draw_targets.py`: `Texture`, `Buffer`, and what pipelines draw to.
 - `pinned_buffer.py`: `PinnedBuffer`, memory that the CPU and GPU share. Uploads and late reads use it.
 - `late_copies.py`: the copies that a late read takes, a queue for each part read.

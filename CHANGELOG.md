@@ -17,6 +17,10 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
   overlap, places the barriers and replays the GL calls, so a frame costs far less CPU time. `graph.explain()` shows
   each epoch's barrier bits and the hazards that kept each pass from moving earlier. `alias()` tells it that one
   texture is a `glTextureView` of another.
+- `graph.clear_resource()`, `graph.copy()` and `graph.upload()`: clears, copies and uploads as passes, whose reads and
+  writes the graph knows. A `Graph` also takes kernels with uniform blocks and atomic counters.
+- `graph.launch_timed()` and `graph.times`: the GPU time of each pass, some frames late, without waiting for the GPU.
+  `graph.profile()` stops the frame for each pass.
 - `Texture` and `Buffer`: zeros when made, by GLSL's names for the formats, with uploads, reads and clears that don't
   wait for the GPU. A `Buffer` may grow without being bound again.
 - `Double`: two of a texture or buffer that take turns, such as this frame's and last's.
@@ -126,6 +130,9 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Fixed
+- A graph cleared the same one of a swapped `Double` in every launch, when `graph.call()` was given the `clear` of a
+  `Buffer`. So every other frame kept what the last one left.
+- `texture.copy_to()` checks what it copies itself, and doesn't wait for the driver to say whether it could.
 - More work groups than the driver runs are an error, in a `Graph` too. GL ignored the dispatch.
 - A uniform block at an offset that isn't a multiple of the driver's step, or in a buffer that is too small for it, is
   an error. GL kept what was bound before, or read past the end.
