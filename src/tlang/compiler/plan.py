@@ -8,6 +8,7 @@
 
 import logging
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Iterator, Mapping
 
 import regex as re
@@ -17,17 +18,18 @@ from tlang.compiler.binding_registry import Bindings, allocate
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_globals
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
+from tlang.compiler.entry_store import StageStore, hashed
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.extern_types import ExternEnum, ExternStruct
 from tlang.compiler.glsl_scan import (
-    macro_bodies, mask, redeclared, source_location, used_macros,
+    code_only, macro_bodies, mask, redeclared, source_location, used_macros,
 )
 from tlang.compiler.list_counts import rewrite_list_counts
 from tlang.compiler.own_names import OwnNames
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
-from tlang.compiler.texel_access import rewrite_texels
+from tlang.compiler.texel_access import Texels, rewrite_texels
 from tlang.draw_state import DrawState
 from tlang.errors import TlangAttributeError, TlangDependencyError, TlangError
 from tlang.frontend.function_manager import FunctionDef
@@ -67,6 +69,7 @@ class ArtifactPlan:
     sources: dict[ShaderStage, str]
     entries: dict[ShaderStage, str]  # the function that each stage is
     bindings: Bindings
+    code: str  # a hash of its GLSL, the same if only comments or line numbers differ
     state: DrawState = DrawState()
     modules: tuple[str, ...] = ()  # those that a #line has the number of, from 1
 
@@ -114,9 +117,10 @@ class Planner:
     def __init__(
         self, ctx: Context, options: BuildOptions, process: ShaderProcessor, text: str,
         rank: dict[str, int], calls: CallGraph, unpicked: Mapping[str, ExternConst],
+        stages: StageStore | None = None,
     ) -> None:
         """`text` is the module's, with its includes'. `unpicked` are their precompiled constants."""
-        self._unpicked = unpicked
+        self._unpicked, self._stages = unpicked, stages
         self._ctx, self._options, self._process = ctx, options, process
         self._rank, self._calls = rank, calls
         self._handles: dict[str, str] = {}
@@ -162,7 +166,9 @@ class Planner:
                 failed(f"'{name}' failed to build", e)
             else:
                 modules = tuple(self._modules)
-                artifacts.append(ArtifactPlan(name, bound, entries, bindings, state, modules))
+                texts = sorted((stage.value, code_only(src)) for stage, src in bound.items())
+                code = hashed(*(part for pair in texts for part in pair))
+                artifacts.append(ArtifactPlan(name, bound, entries, bindings, code, state, modules))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         module = describe_module(self._process, externs)
@@ -191,22 +197,13 @@ class Planner:
         if prints and not self._prints: src += self._printf_module()
         src += body
 
-        # before anything looks for blocks
-        src = normalize_declarations(resolve_bindings(src, name))
-        src = expand_struct_buffers(src)
-        src = inline_extern_structs(src)
         lists = [d.name for d in self._process.resolved_interfaces if d.kind is InterfaceKind.LIST]
-        src = rewrite_list_counts(src, lists)
-
-        # before the blocks, as functions that go may use some
-        src = remove_dead_functions(src)
-        src = remove_dead_blocks(src)
-
-        # a sampler that is only written goes with the rest
-        src, needed, written = rewrite_texels(src, name)
+        reduce = partial(_reduced, src, name, lists, self._unpicked)
+        if self._stages is None: src, needed, written = reduce()
+        else:
+            key = hashed(src, name, *lists, 'unpicked', *sorted(self._unpicked))
+            src, needed, written = self._stages.reduced(key, reduce)
         self._handles |= written
-        src = remove_dead_globals(src)
-        _check_no_unpicked(src, name, self._unpicked)
 
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
         if self._options.named_lines: wanted.add(f'{NAMED_LINES} : enable')
@@ -216,6 +213,27 @@ class Planner:
         constants = f'const int SUBGROUP_SIZE = {size};\n' if size else ''
         if not self._options.named_lines: src = number_modules(src, self._modules)
         return f'#version {self._options.version}\n{extensions}{constants}{needed}{src}'
+
+
+def _reduced(
+    src: str, module: str, lists: list[str], unpicked: Mapping[str, ExternConst],
+) -> Texels:
+    """A stage as GLSL, without what it doesn't use. Only its arguments may decide it."""
+    # before anything looks for blocks
+    src = normalize_declarations(resolve_bindings(src, module))
+    src = expand_struct_buffers(src)
+    src = inline_extern_structs(src)
+    src = rewrite_list_counts(src, lists)
+
+    # before the blocks, as functions that go may use some
+    src = remove_dead_functions(src)
+    src = remove_dead_blocks(src)
+
+    # a sampler that is only written goes with the rest
+    src, needed, written = rewrite_texels(src, module)
+    src = remove_dead_globals(src)
+    _check_no_unpicked(src, module, unpicked)
+    return Texels(src, needed, written)
 
 
 def _check_no_subgroup_size(src: str, module: str) -> None:

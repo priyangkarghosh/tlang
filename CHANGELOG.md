@@ -24,9 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and takes only a `List` for a `[list]`.
 - `pipeline.rasterize()` and `rasterize_indirect()` draw to textures or `tlang.screen`, with no vertex array or
   framebuffer. The `shape`, `blend` and `depth` test are settings of `[program(...)]`, whatever GL is set to.
-- The cache keeps the compiled programs too, so a start whose shaders didn't change compiles nothing, and an edit
-  compiles only the programs it changed. This was left to the driver's own cache, which all apps share: once it was
-  full, a start could take as long as the first one, or longer.
+- The cache keeps the compiled programs too, so a start whose shaders didn't change compiles nothing. This was left to
+  the driver's own cache, which all apps share: a start could take as long as the first one when that had dropped them.
+- An edit compiles only the programs whose code it changes. A comment, or lines that only moved, compile nothing, even
+  in a file that many include. The stages it didn't change aren't generated again either.
 - `viewport=(x, y, w, h)` on a draw, which fits the whole picture into part of the target, for a split screen, a
   minimap or a letterbox.
 - `pipeline.render()` and `render_indirect()` take `to=`, `clear=`, `viewport=` and `scissor=`. With `to=` they use the

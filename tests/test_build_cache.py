@@ -392,9 +392,9 @@ def _sample_record():
                             literal='true'),
     }
     kernel = ArtifactPlan('cs', {ShaderStage.COMP: '#version 430\nvoid main() {}\n'}, {ShaderStage.COMP: 'cs'},
-                          Bindings({'Out': 0}, {}, {'tex': 1, 'maps': (2, 3)}, {}, {'ctr': (0, 4)}))
+                          Bindings({'Out': 0}, {}, {'tex': 1, 'maps': (2, 3)}, {}, {'ctr': (0, 4)}), 'c0de')
     program = ArtifactPlan('gfx', {ShaderStage.VERT: 'v', ShaderStage.FRAG: 'f'},
-                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, Bindings({'B': 2}, {'U': 0}, {}, {'img': 0}, {}))
+                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, Bindings({'B': 2}, {'U': 0}, {}, {'img': 0}, {}), 'c1de')
     variant = ShaderPlan('axis', {}, dict(externs), {}, (kernel,))
     shader = ShaderPlan('main', {'inVals': decl}, externs, {'TlangBuf_inVals': 'inVals'},
                         (kernel, program), {'cs': 'src'},
@@ -459,7 +459,7 @@ def test_a_cached_build_that_fails_to_link_is_discarded_and_rebuilt(gl_ctx, make
     main = record.shaders['main']
     def break_(p):
         source = p.sources[ShaderStage.COMP].replace('void main()', 'void main() { undefined_name; }\nvoid unused()')
-        return dataclasses.replace(p, sources={ShaderStage.COMP: source})
+        return dataclasses.replace(p, sources={ShaderStage.COMP: source}, code='broken')
 
     broken = tuple(break_(p) if p.is_kernel else p for p in main.artifacts)
     record.shaders['main'] = dataclasses.replace(main, artifacts=broken)

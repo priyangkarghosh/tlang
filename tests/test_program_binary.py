@@ -12,7 +12,9 @@ import pytest
 
 from tlang import ShaderManager
 from tlang.compiler import program_binary
-from tlang.compiler.binary_store import BinaryStore
+from tlang.compiler.entry_store import BinaryStore
+from tlang.compiler.glsl_scan import code_only
+from tlang.errors import TlangCompileError
 from tlang.compiler.program_binary import ProgramBinary, load_program, read_binary, takes_binaries
 
 KERNEL = '''#version 450
@@ -144,6 +146,31 @@ def test_only_what_changed_is_compiled(gl_ctx, make_shader_dir, compiles):
 
 
 @pytest.mark.gl
+def test_a_comment_or_a_moved_line_compiles_nothing(gl_ctx, make_shader_dir, compiles):
+    d = Path(make_shader_dir(SHADERS))
+    build(gl_ctx, d)
+    compiles.clear()
+    commented = SHADERS['b.tlang'].replace('data[0] =', 'data[0]  =  /* 8 */')
+    (d / 'b.tlang').write_text('// why\n\n' + commented)
+    sm = build(gl_ctx, d)
+    assert sm.cache_status == 'miss' and not compiles and result(gl_ctx, sm, 'b') == 8
+
+    # and an error still has its line
+    (d / 'b.tlang').write_text('// why\n\n' + SHADERS['b.tlang'].replace('8u', 'nothing'))
+    with pytest.raises(TlangCompileError, match=r'b:5'): build(gl_ctx, d)
+
+
+@pytest.mark.gl
+def test_a_moved_line_that_the_shader_reads_is_compiled(gl_ctx, make_shader_dir, compiles):
+    line = '[buffer] uint data[];\n[compute(1)] void k() { data[0] = uint(__LINE__); }\n'
+    d = Path(make_shader_dir({'k.tlang': line}))
+    first = result(gl_ctx, build(gl_ctx, d), 'k')
+    compiles.clear()
+    (d / 'k.tlang').write_text('\n\n' + line)
+    assert result(gl_ctx, build(gl_ctx, d), 'k') == first + 2 and compiles == ['k']
+
+
+@pytest.mark.gl
 @pytest.mark.parametrize('damage', [
     lambda blob: b'', lambda blob: blob[:-1], lambda blob: blob[:60] + b'\0' + blob[61:] + b'\0',
 ], ids=['empty', 'cut', 'changed'])
@@ -195,6 +222,13 @@ def test_without_the_cache_no_binary_is_kept(gl_ctx, make_shader_dir, compiles):
     build(gl_ctx, make_shader_dir(SHADERS), cache=False)
     assert sorted(compiles) == ['a', 'b']
     assert not list(Path(os.environ['TLANG_CACHE_DIR']).glob('*'))
+
+
+def test_code_only_keeps_what_decides_the_program():
+    src = ('#version 450\n#line 3 "a"\n  #define X 1 // one\n'
+           '/* a\nb */ float f = X;\n\n# line 9\nint g;\n')
+    assert code_only(src) == '#version 450\n#define X 1\nfloat f = X;\nint g;'
+    assert code_only(src + 'int h = __LINE__;') == src + 'int h = __LINE__;'
 
 
 def test_the_store_gives_back_what_it_was_given(tmp_path):

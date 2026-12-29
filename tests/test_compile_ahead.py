@@ -45,7 +45,7 @@ def build(gl_ctx, d, **kwargs) -> ShaderManager:
 
 
 def test_kernels_and_programs_are_compiled_ahead_and_freed(gl_ctx, make_shader_dir, made):
-    files = {f'{name}.tlang': KERNEL.format(name=name, body='data[0] = 1u;') for name in 'ab'}
+    files = {f'{name}.tlang': KERNEL.format(name=name, body=f'data[0] = {n}u;') for n, name in enumerate('ab')}
     sm = build(gl_ctx, make_shader_dir({**files, 'c.tlang': DRAW}))
 
     assert len(made) == 3
@@ -74,7 +74,7 @@ def test_a_driver_that_cannot_compile_ahead_still_builds(gl_ctx, make_shader_dir
 
 
 def test_an_earlier_gl_error_does_not_stop_it(gl_ctx, make_shader_dir, made):
-    files = {f'{name}.tlang': KERNEL.format(name=name, body='data[0] = 1u;') for name in 'ab'}
+    files = {f'{name}.tlang': KERNEL.format(name=name, body=f'data[0] = {n}u;') for n, name in enumerate('ab')}
     d = make_shader_dir(files)
     gl_ctx.enable_direct(0xFFFF)
     assert build(gl_ctx, d)['a'].ok

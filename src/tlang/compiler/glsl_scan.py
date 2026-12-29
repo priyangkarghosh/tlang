@@ -15,7 +15,7 @@ import regex as re
 
 from tlang.errors import SourceLocation
 from tlang.frontend.function_manager import CONTROL_KEYWORDS, FUNC_PATTERN
-from tlang.shader_utils import match_brace, split_top_level
+from tlang.shader_utils import mask_comments_and_strings, match_brace, split_top_level
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,14 @@ def mask(src: str) -> str:
     return MASK_PATTERN.sub(_blank, src)
 
 
+def code_only(src: str) -> str:
+    """What decides the program that `src` compiles to: no comments, #lines or spacing."""
+    if '__LINE__' in src or '__FILE__' in src: return src
+    lines = (' '.join(line.split()) for line in mask_comments_and_strings(src).splitlines())
+    return '\n'.join(line for line in lines if line and not _LINE_DIRECTIVE.match(line))
+
+
+_LINE_DIRECTIVE = re.compile(r'#\s*line\b')
 _NOT_NEWLINE = re.compile(r'[^\n]')
 _WORD = re.compile(r'\w+')
 _BRACKET = re.compile(r'[][(){}]')

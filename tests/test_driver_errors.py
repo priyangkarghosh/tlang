@@ -46,7 +46,7 @@ def test_the_line_of_a_driver_error(shader, message, location):
     ('error C1038: declaration of "tlang_imgfield" conflicts', 'declaration of "field" conflicts'),
 ])
 def test_a_driver_error_is_in_the_terms_of_the_shader(shader, message, shown):
-    plan = ArtifactPlan('cs', {ShaderStage.COMP: ''}, {ShaderStage.COMP: 'cs'}, Bindings({}, {}, {}, {}, {}))
+    plan = ArtifactPlan('cs', {ShaderStage.COMP: ''}, {ShaderStage.COMP: 'cs'}, Bindings({}, {}, {}, {}, {}), '')
     assert shown in str(shader._driver_error(plan, f'm(7) : {message}'))
 
 
@@ -59,7 +59,7 @@ def test_a_driver_error_is_in_the_terms_of_the_shader(shader, message, shown):
 ])
 def test_a_module_that_the_driver_has_by_number_is_named(shader, message, location, shown):
     bindings = Bindings({}, {}, {}, {}, {})
-    plan = ArtifactPlan('cs', {ShaderStage.COMP: ''}, {ShaderStage.COMP: 'cs'}, bindings, modules=('m', 'a.lib'))
+    plan = ArtifactPlan('cs', {ShaderStage.COMP: ''}, {ShaderStage.COMP: 'cs'}, bindings, '', modules=('m', 'a.lib'))
     error = shader._driver_error(plan, message)
     assert str(error.location) == location
     assert shown in str(error)

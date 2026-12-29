@@ -17,6 +17,7 @@ from moderngl import Context
 from tlang.compiler.binding_registry import rank_buffers
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dependency_manager import DependencyManager
+from tlang.compiler.entry_store import StageStore
 from tlang.compiler.enums import EnumScope
 from tlang.compiler.extern_types import extern_structs
 from tlang.compiler.struct_args import StructScope
@@ -35,11 +36,15 @@ _IF = re.compile(r'\s*#\s*(?:el)?if\b(.*)')
 class TreePlanner:
     """Plans a tree. A module that fails leaves the rest to build."""
 
-    def __init__(self, ctx: Context, options: BuildOptions, constants: dict[str, Any]) -> None:
+    def __init__(
+        self, ctx: Context, options: BuildOptions, constants: dict[str, Any],
+        stages: StageStore | None = None,
+    ) -> None:
         self.failures: dict[str, list[Exception]] = {}
         self.blocked: set[str] = set()  # those that failed only because one they include did
 
         self._ctx, self._options, self._constants = ctx, options, constants
+        self._stages = stages
         self._includes = DependencyManager(constants)
         self._modules: dict[str, ShaderProcessor] = {}
 
@@ -281,7 +286,9 @@ class TreePlanner:
         unpicked = {n: e for dep in included for n, e in self._modules[dep].externs.items() if e.precompile}
 
         def plan(text: str, externs: Mapping) -> ShaderPlan:
-            return Planner(self._ctx, self._options, process, text, rank, calls, unpicked).plan(externs)
+            planner = Planner(
+                self._ctx, self._options, process, text, rank, calls, unpicked, self._stages)
+            return planner.plan(externs)
 
         axes = [e for e in process.externs.values() if e.precompile]
         if not axes: return plan(text, process.externs)

@@ -19,9 +19,9 @@ from moderngl import Buffer, Context, get_context
 from OpenGL.raw.GL.KHR.shader_subgroup import GL_SUBGROUP_SIZE_KHR
 
 from tlang.compiler.binding_registry import context_limits
-from tlang.compiler.binary_store import BinaryStore
 from tlang.compiler.build_cache import BuildCache, LogCapture, TreeRecord, cache_enabled, tree_key
 from tlang.compiler.compile_ahead import compiled_ahead
+from tlang.compiler.entry_store import BinaryStore, StageStore
 from tlang.compiler.own_names import OwnNames, clashing_arguments
 from tlang.compiler.plan import NAMED_LINES, BuildOptions, ShaderPlan
 from tlang.compiler.shader import Shader
@@ -137,10 +137,12 @@ class ShaderManager(ShaderGroup):
                 self.cache_status = 'miss'
 
         if self.cache_status in ('off', 'miss'):
-            planner = TreePlanner(ctx, self._options, constants)
             capture = LogCapture()
+            stages = StageStore(cache_dir, capture.lines) if store is not None else None
+            planner = TreePlanner(ctx, self._options, constants, stages)
             with capture.capture() if store is not None else nullcontext():
                 plans = planner.plan(sources)
+            if stages is not None: stages.save()
             self._failures, self._blocked = planner.failures, planner.blocked
             self._link(plans)
             if store is not None and not self._failures:

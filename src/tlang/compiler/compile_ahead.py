@@ -7,7 +7,6 @@
 # @license       MIT
 # -------------------------------------------------------------
 
-import hashlib
 import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -17,11 +16,9 @@ from OpenGL import GL
 from OpenGL.GL.ARB.parallel_shader_compile import glMaxShaderCompilerThreadsARB
 from OpenGL.GL.KHR.parallel_shader_compile import glMaxShaderCompilerThreadsKHR
 
-from tlang.compiler.binary_store import BinaryStore
+from tlang.compiler.entry_store import BinaryStore, hashed
 from tlang.compiler.plan import ArtifactPlan
-from tlang.compiler.program_binary import (
-    ProgramBinary, load_program, loadable, read_binary, takes_binaries,
-)
+from tlang.compiler.program_binary import ProgramBinary, load_program, read_binary, takes_binaries
 from tlang.runtime.gl_raw import call, clear_stale_errors
 from tlang.shader_stages import ShaderStage
 
@@ -39,21 +36,25 @@ _STAGES = {
 }
 
 
+def _loadable(plan: ArtifactPlan) -> bool:
+    """Whether `load_program` can make it. moderngl keeps more about a program with other stages."""
+    stages = {ShaderStage.COMP} if plan.is_kernel else {ShaderStage.VERT, ShaderStage.FRAG}
+    if plan.sources.keys() != stages: return False
+    return not any('subroutine' in src for src in plan.sources.values())
+
+
 class Compiled:
     """The programs of a build that are compiled already, by their sources."""
 
     def __init__(self, ctx: Context, store: BinaryStore | None) -> None:
         self._ctx, self._store = ctx, store
         info = ctx.info
-        names = 'GL_VENDOR', 'GL_RENDERER', 'GL_VERSION'
-        self._driver = ''.join(f'{info.get(name)}\0' for name in names)
+        self._driver = [str(info.get(name)) for name in ('GL_VENDOR', 'GL_RENDERER', 'GL_VERSION')]
         self.binaries: dict[str, ProgramBinary] = {}
 
     def key(self, artifact: ArtifactPlan) -> str:
-        """A hash of the driver and all that it compiles."""
-        sources = sorted((stage.value, source) for stage, source in artifact.sources.items())
-        text = self._driver + ''.join(f'{stage}\0{source}\0' for stage, source in sources)
-        return hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+        """A hash of the driver and what it compiles."""
+        return hashed(*self._driver, artifact.code)
 
     def program(self, artifact: ArtifactPlan) -> Program | ComputeShader | None:
         """A program of its own for `artifact`, or None if it's still to compile."""
@@ -88,7 +89,7 @@ def _compile(
     binaries: dict[str, ProgramBinary], programs: dict[str, int],
 ) -> None:
     ready: set[str] = set()
-    if takes_binaries(): ready = {key for key, plan in artifacts.items() if loadable(plan)}
+    if takes_binaries(): ready = {key for key, plan in artifacts.items() if _loadable(plan)}
     if store is not None: binaries.update(store.get(ready))
 
     missing = {key: artifact for key, artifact in artifacts.items() if key not in binaries}

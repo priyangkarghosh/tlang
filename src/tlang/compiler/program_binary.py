@@ -14,9 +14,7 @@ import _moderngl
 from moderngl import ComputeShader, Context, Program
 from OpenGL import GL
 
-from tlang.compiler.plan import ArtifactPlan
 from tlang.runtime.gl_raw import clear_stale_errors, get_integer
-from tlang.shader_stages import ShaderStage
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +36,6 @@ class ProgramBinary(NamedTuple):
 
 def takes_binaries() -> bool:
     return bool(get_integer('GL_NUM_PROGRAM_BINARY_FORMATS'))
-
-
-def loadable(plan: ArtifactPlan) -> bool:
-    """Whether `load_program` can make it. moderngl keeps more about a program with other stages."""
-    stages = {ShaderStage.COMP} if plan.is_kernel else {ShaderStage.VERT, ShaderStage.FRAG}
-    if plan.sources.keys() != stages: return False
-    return not any('subroutine' in src for src in plan.sources.values())
 
 
 def read_binary(glo: int) -> ProgramBinary | None:

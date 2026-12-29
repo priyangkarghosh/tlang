@@ -29,7 +29,7 @@ from typing import Any, Iterator, Mapping
 logger = logging.getLogger(__name__)
 
 # bump when a record's layout or meaning changes
-FORMAT = 7
+FORMAT = 8
 
 ENV_DISABLE = 'TLANG_CACHE'
 ENV_DIR = 'TLANG_CACHE_DIR'
@@ -42,7 +42,7 @@ MAX_DECOMPRESSED = 256 * 1024 * 1024
 STALE_TEMP_SECONDS = 3600
 TEMP_PREFIX = '.tmp-'
 # the files that it may delete
-ENTRIES = ('*.tree', '*.program')
+ENTRIES = ('*.tree', '*.program', '*.stage')
 # packages that shape the GLSL or its reflection
 DEPENDENCIES = ('jinja2', 'regex', 'moderngl')
 # CPython's Py_TPFLAGS_HEAPTYPE: a class written in Python, not in C
