@@ -170,6 +170,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A plain uniform is no array of one in errors and in `shaders.name_conflicts` on Mesa.
 - `shaders.layout('name').dtype` raises a `TlangError` where the driver lists only part of a nested array of structs,
   not numpy's `ValueError`.
+- `printf("done 50%\n")` fails the build and says to write `%%`. It built, and reading the line raised.
+- `shaders.stdout` loses no other line to one that can't be formatted, and `stream()` goes on after its `sink` raises. It
+  logs both. The thread ended, and nothing more was printed.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]

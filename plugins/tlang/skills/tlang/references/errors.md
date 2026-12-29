@@ -104,3 +104,4 @@ program made before tlang's. Look for it with `ctx.error` after each.
 | `printf format '...' has 3 specifier(s) but 2 argument(s) were passed` | one value for each `%` |
 | `requires a string literal as its first argument` | `printf("x %d", x)`: GLSL has no strings |
 | `uses unsupported specifier '%s'` | `%d`, `%u`, `%f`, `%x` or `%%` |
+| `has a '%' with no specifier after it` | `%%` prints a percent sign |

@@ -129,6 +129,62 @@ def test_unsupported_specifier_fails_the_build():
         rewrite_printf_calls('void f() { printf("%s", x); }', 'demo', PrintfTable())
 
 
+@pytest.mark.parametrize('fmt', ['100%', r'100%\n', '% d', '%d%', '%%%'])
+def test_a_percent_sign_without_a_specifier_fails_the_build(fmt):
+    with pytest.raises(TlangAttributeError, match="'%' with no specifier .* write '%%'"):
+        rewrite_printf_calls(f'void f() {{ printf("{fmt}", x); }}', 'demo', PrintfTable())
+
+
+def test_a_doubled_percent_sign_prints_one():
+    table = PrintfTable()
+    rewrite_printf_calls(r'void f() { printf("%d%%\n", x); }', 'demo', table)
+    assert format_record(table.callsite(0), (7,)) == 'demo:1  7%'
+
+
+class _Records:
+    """Gives `polls` out one at a time, as the log does."""
+    is_pinned = True
+
+    def __init__(self, table, *polls):
+        self.table, self._polls = table, list(polls)
+        self.empty = threading.Event()
+
+    def poll(self, *, use_mapping):
+        if self._polls: return self._polls.pop(0)
+        self.empty.set()
+        return []
+
+
+def _records(*polls):
+    table = PrintfTable()
+    good = table.register_callsite('m', 1, 'got %d', ['d'])
+    bad = table.register_callsite('m', 2, 'half %', [])
+    ids = {'good': good, 'bad': bad}
+    return _Records(table, *([(ids[kind], values) for kind, *values in poll] for poll in polls))
+
+
+def test_a_line_that_cant_be_formatted_loses_no_other(caplog):
+    lines = PrintfStream(_records([('good', 1), ('bad',), ('good', 2)])).drain()
+    assert (lines[0], lines[-1], len(lines)) == ('m:1  got 1', 'm:1  got 2', 3)
+    assert 'm:2' in lines[1] and 'half %' in lines[1] and 'm:2' in caplog.text
+
+
+def test_a_stream_goes_on_after_a_bad_line_and_a_sink_that_raises(caplog):
+    records, seen = _records([('good', 1), ('bad',)], [('good', 2)], [('good', 3)]), []
+
+    def sink(line):
+        seen.append(line)
+        if line.endswith('got 1'): raise OSError('closed')
+
+    stream = PrintfStream(records)
+    stream.stream(sink, poll_interval=0.001, rate_limit=None)
+    assert records.empty.wait(5)
+    assert stream._thread.is_alive()
+    stream.stop()
+    assert [line for line in seen if 'got' in line] == ['m:1  got 1', 'm:1  got 2', 'm:1  got 3']
+    assert 'the sink raised' in caplog.text and 'closed' in caplog.text
+
+
 def test_non_string_first_argument_fails_the_build():
     with pytest.raises(TlangAttributeError, match='requires a string literal'):
         rewrite_printf_calls('void f() { printf(fmt, x); }', 'demo', PrintfTable())

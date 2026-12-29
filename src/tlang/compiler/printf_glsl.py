@@ -86,7 +86,7 @@ def render_printf_module(*, debug: bool, capacity: int, used: bool) -> str:
 # only ever calls, as the functions aren't in the text yet
 _PRINTF_CALL_PATTERN = re.compile(r'\bprintf\s*\(')
 _STRING = re.compile(r'"((?:[^"\\]|\\.)*+)"', re.DOTALL)
-_SPEC_PATTERN = re.compile(r'%(.)')
+_SPEC_PATTERN = re.compile(r'%(.?)', re.DOTALL)
 
 _ESCAPES: dict[str, str] = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0'}
 
@@ -110,6 +110,12 @@ def _parse_specifiers(fmt: str, loc: SourceLocation) -> list[str]:
     for m in _SPEC_PATTERN.finditer(fmt):
         c = m.group(1)
         if c == '%': continue
+        if not c or c.isspace():
+            raise TlangAttributeError(
+                f"printf format {fmt!r} has a '%' with no specifier after it -- write '%%' for a "
+                f"percent sign",
+                loc,
+            )
         if c not in VALUE_SPECIFIERS:
             raise TlangAttributeError(
                 f"printf format {fmt!r} uses unsupported specifier '%{c}' -- supported: "

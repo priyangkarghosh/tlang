@@ -339,8 +339,17 @@ class PrintfStream:
 
     def _formatted(self, use_mapping: bool, *, dedup: bool) -> list[str]:
         records = self._log.poll(use_mapping=use_mapping)
-        lines = [format_record(self._log.table.callsite(cid), values) for cid, values in records]
+        lines = [self._line(self._log.table.callsite(cid), values) for cid, values in records]
         return self._dedup(lines) if dedup else lines
+
+    @staticmethod
+    def _line(callsite: PrintfCallSite, values: tuple) -> str:
+        # the records of a poll are gone from the buffer, so one bad line must not lose the others
+        try: return format_record(callsite, values)
+        except (KeyError, TypeError, ValueError) as error:
+            logger.warning('printf at %s: %r takes no %s: %s',
+                           callsite.location, callsite.format, values, error)
+            return f'{callsite.location}  {callsite.format!r} {values}'
 
     def drain(self, *, dedup: bool = True) -> list[str]:
         """Returns the lines since the last time. Waits for the GPU.
@@ -355,7 +364,8 @@ class PrintfStream:
     ) -> None:
         """Calls `sink` with each line, on a thread of its own, until `stop()`.
 
-        At most `rate_limit` lines a second get through. The rest are counted.
+        At most `rate_limit` lines a second get through. The rest are counted. An exception from
+        `sink` is logged, and the next line still comes.
         """
         if self._thread is not None and self._thread.is_alive():
             raise TlangError("printf stream is already running -- call stop() first")
@@ -369,6 +379,10 @@ class PrintfStream:
             )
 
         self._stop_event.clear()
+
+        def _send(line: str) -> None:
+            try: sink(line)
+            except Exception: logger.exception('printf stream: the sink raised on %r', line)
 
         def _run() -> None:
             bucket = rate_limit if rate_limit is not None else 0.0
@@ -385,11 +399,11 @@ class PrintfStream:
                             continue
                         bucket -= 1.0
                     if suppressed:
-                        sink(f'... {suppressed} line(s) suppressed by rate limit ...')
+                        _send(f'... {suppressed} line(s) suppressed by rate limit ...')
                         suppressed = 0
-                    sink(line)
+                    _send(line)
                 self._stop_event.wait(poll_interval)
-            if suppressed: sink(f'... {suppressed} line(s) suppressed by rate limit ...')
+            if suppressed: _send(f'... {suppressed} line(s) suppressed by rate limit ...')
 
         self._thread = threading.Thread(target=_run, name='tlang-printf-stream', daemon=True)
         self._thread.start()

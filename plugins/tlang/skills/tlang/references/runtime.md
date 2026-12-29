@@ -292,6 +292,7 @@ shaders.stdout.dropped         # how many were lost
 - Takes `%d`, `%u`, `%f`, `%x` and `%%`, and at most 8 values. A wrong count fails the build.
 - Without `debug` it does nothing and costs nothing.
 - The log holds `debug_log_capacity` lines, 4096 unless given, until they are read. `clear()` empties it.
+- An exception from `stream()`'s function is logged, and the next line still comes.
 - Repeated lines are shown once with a count, and `stream()` shows at most 200 a second. See its
   `dedup` and `rate_limit`.
 
