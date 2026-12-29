@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their order, and is as fast as a `struct.Struct`.
 
 ### Changed
+- A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
+  GLSL reserves names with two underscores together. Python binds it by `name`, as before.
 - The value of an `[extern]` of a struct, in `shader.externs`, is a dict of its members, whatever it was given as.
 - tlang needs Python 3.13, and no longer needs `bitarray`.
 - A stage is an attribute of its own, with its settings: `[compute(16, 16)]`, `[vertex]`,
@@ -151,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PinnedBuffer.write()` takes any array, such as a numpy one.
 - An array of one sampler or uniform takes a tuple of one, as a longer array takes one per element. It took only the
   bare element, so an array sized by an `[extern]` needed another call where that is 1.
+- Shaders compile where the driver takes no file name in a `#line`, as Mesa doesn't without
+  `GL_ARB_shading_language_include`. tlang enables that extension, or else writes numbers and puts the names back in
+  the driver's errors.
+- A shader that uses `SUBGROUP_SIZE` where the driver has no subgroups is an error at its line.
+- The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]
 

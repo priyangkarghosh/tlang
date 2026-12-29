@@ -19,10 +19,10 @@ from tlang.compiler.struct_blocks import expand_struct_buffers
 SHORTHAND_TEXT = '''\
 struct Segments { uint count; uvec4 items[]; };
 struct Plain { vec4 a; };
-layout(std430) buffer segs__blk {
+layout(std430) buffer tlang_blksegs {
     coherent Segments segs;
 };
-layout(std430) buffer plain__blk {
+layout(std430) buffer tlang_blkplain {
     Plain plain;
 };
 '''
@@ -59,7 +59,7 @@ def test_commented_struct_is_ignored():
 
 
 def test_text_without_such_structs_is_unchanged():
-    src = 'layout(std430) buffer xs__blk {\n    uint xs[];\n};\n'
+    src = 'layout(std430) buffer tlang_blkxs {\n    uint xs[];\n};\n'
     assert expand_struct_buffers(src) is src
 
 
@@ -118,10 +118,10 @@ struct Args {
     /* block */ uint b;
     uint items[];
 };
-layout(std430) buffer args__blk {
+layout(std430) buffer tlang_blkargs {
     Args args;
 };
 '''
     out = expand_struct_buffers(src)
     assert 'uint a; uint b; uint items[];\n} args;' in out
-    assert '//' not in out.split('args__blk')[1]
+    assert '//' not in out.split('tlang_blkargs')[1]

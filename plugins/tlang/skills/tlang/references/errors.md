@@ -45,6 +45,7 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `compute stage references 17 SSBO blocks [...] but the driver allows only 16` | use fewer in one kernel: split it, or join buffers |
 | `binding 10 on ... exceeds the driver's binding-index ceiling` | a lower `binding =`, or none |
 | `unable to find compatible overloaded function "atomicCompSwap(uint64_t, u64vec2)"` | `[extend(int64)]` |
+| `this driver has no subgroups, so there is no SUBGROUP_SIZE` | an `[extern] int` of your own |
 | `undefined variable "x"` for a function's name | a function can't be called at the top of a file, as in `float x = f();` |
 
 `AttributeError: no 'cs_go', as module 'demo' failed to build` is `strict=False` with an error in `demo`.

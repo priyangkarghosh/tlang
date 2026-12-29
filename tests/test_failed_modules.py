@@ -12,7 +12,7 @@ from tlang.compiler.shader_manager import ShaderManager
 from tlang.errors import TlangAttributeError, TlangDependencyError
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 FAILS = {
     'function body': "[compute(1)]\nvoid k() { int x = {{ MISSING }}; }\n",

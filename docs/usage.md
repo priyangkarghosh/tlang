@@ -303,6 +303,7 @@ shaders = ShaderManager('shaders', {'TILE': 16})
 ```
 
 `SUBGROUP_SIZE` is a constant in every shader, the card's threads per subgroup: in Python it's `shaders.subgroup_size`.
+Where the driver has no subgroups that is None, and a shader that uses the constant fails to build.
 
 A struct is declared above its `[extern]`, and given as a mapping of its members, or as an object with an attribute of
 each, such as a dataclass. What else it has is ignored.

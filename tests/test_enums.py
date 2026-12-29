@@ -19,7 +19,7 @@ from tlang.errors import TlangAttributeError, TlangError, TlangSyntaxError
 from tlang.shader_stages import ShaderStage
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 ROOT = Path(__file__).resolve().parent.parent
 

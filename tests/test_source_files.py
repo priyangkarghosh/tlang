@@ -13,7 +13,7 @@ from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.errors import TlangDependencyError, TlangSyntaxError
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 
 def test_a_form_feed_is_not_a_line():

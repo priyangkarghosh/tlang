@@ -9,7 +9,7 @@
 import logging
 from dataclasses import replace
 from functools import partial
-from typing import Mapping
+from typing import Mapping, Sequence
 
 import regex as re
 from moderngl import Context
@@ -27,11 +27,14 @@ from tlang.shader_stages import ShaderStage
 
 logger = logging.getLogger(__name__)
 
-# where an error is, as NVIDIA writes it, `module(line)`, or as others do, `"module":line`
+# where an error is: `module(line)` as NVIDIA writes it, and `"module":line` or `0:line` as others do
 DRIVER_LOCATION_PATTERN = re.compile(
-    r'"?(?P<paren_module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<paren_line>\d+)\s*\)'
-    r'|"(?P<colon_module>[^"]+)"\s*:\s*(?P<colon_line>\d+)'
+    r'(?<![\w.])(?P<module>\d+):(?P<line>\d+)\b'
+    r'|"?(?P<module>(?<=")[^"]+(?=")|[\w./-]+)"?\(\s*(?P<line>\d+)\s*\)'
+    r'|"(?P<module>[^"]+)"\s*:\s*(?P<line>\d+)'
 )
+# the number of a module where one of those starts a line
+_NUMBERED = re.compile(r'^(\s*(?:[A-Za-z]+:\s*)?)(\d+)(?=:\d|\(\d+\))', re.MULTILINE)
 
 # how moderngl names the stage of a program that failed to compile
 _FAILED_STAGE = re.compile(r'GLSL Compiler failed\s+(\w+)_shader\b')
@@ -42,9 +45,11 @@ _MODERNGL_STAGE = {
 
 
 # the names tlang gives what it writes
-_WRONG_TEXEL = re.compile(r'unable to find [\w ]+ "tlang_(\w+)\((.*)\)"')
-_WRONG_INDEX = re.compile(r'unable to find [\w ]+ "(?:texelFetch|imageLoad|imageStore)\((?:struct )?\w+, (?!ivec).*"')
-_OWN_NAME = re.compile(r'\btlang_img|__blk\b')
+_NO_FUNCTION = r'(?:unable to find [\w ]+ "|no matching function for call to `)'  # NVIDIA's, and Mesa's
+_WRONG_TEXEL = re.compile(rf'''{_NO_FUNCTION}tlang_(\w+)\((.*)\)["'](?:; candidates are:)?''')
+_WRONG_INDEX = re.compile(
+    rf'''{_NO_FUNCTION}(?:texelFetch|imageLoad|imageStore)\((?:struct )?\w+, (?!ivec)[^"'\n]*["']''')
+_OWN_NAME = re.compile(r'\btlang_(?:img|blk)')
 _LIST_COUNT = re.compile(r'\btlang_count(\w+)')  # a [list]'s, written `name.count`
 
 # not in a comment
@@ -58,6 +63,15 @@ def _uniform_defaults(src: str) -> set[str]:
         bare = re.sub(r'\([^()]*\)', '', declaration)
         found.update(re.findall(r'(\w+)\s*(?:\[[^\]]*\]\s*)*=', bare))
     return found
+
+
+def _name_modules(message: str, modules: Sequence[str]) -> str:
+    """A driver's `message` with the names of the modules that it has the numbers of."""
+    def name(m: re.Match) -> str:
+        n = int(m[2])
+        return f'{m[1]}"{modules[n - 1]}"' if 0 < n <= len(modules) else m[0]
+
+    return _NUMBERED.sub(name, message)
 
 
 class Shader:
@@ -137,8 +151,7 @@ class Shader:
         # a driver lists its warnings with its errors
         message = '\n'.join(line for line in message.splitlines() if 'error' in line.lower()) or message
         if (m := DRIVER_LOCATION_PATTERN.search(message)) is None: return SourceLocation(self._name)
-        module, line = m.group('paren_module') or m.group('colon_module'), m.group('paren_line') or m.group('colon_line')
-        return SourceLocation(self._name if module == '0' else module, int(line))
+        return SourceLocation(self._name if m['module'] == '0' else m['module'], int(m['line']))
 
     def _link_all(self, plan: ShaderPlan) -> None:
         failed = set(plan.sources)  # those whose source is kept whatever else links
@@ -188,6 +201,7 @@ class Shader:
 
     def _driver_error(self, plan: ArtifactPlan, message: str) -> TlangError:
         """The driver's `message`, with the line of the .tlang file that it's at."""
+        message = _name_modules(message, plan.modules)
         location = self._parse_error_location(message)
         message = _LIST_COUNT.sub(r'\1.count', _OWN_NAME.sub('', message))
         message = _WRONG_TEXEL.sub(r'a texel here takes a \1, not a (\2)', message)

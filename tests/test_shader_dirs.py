@@ -15,7 +15,7 @@ import pytest
 from tlang.errors import TlangDependencyError
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 KERNEL = '''[include(lib.math)]
 layout(std430) buffer Data { uint data[]; };

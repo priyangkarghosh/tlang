@@ -18,7 +18,7 @@ from tlang.shader_source_line import ShaderSourceLine
 from tlang.shader_stages import ShaderStage
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 LIB = '''\
 struct CellHeader {

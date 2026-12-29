@@ -81,6 +81,10 @@ code. This is why:
 directives mapping back to the original `.tlang` file and line, so driver errors are
 reported against your source rather than against generated output.
 
+A directive names its module, as in `#line 3 "demo"`, which needs `GL_ARB_shading_language_include`. Where the driver
+lacks it, `number_modules` writes a number in place of each name, last of all, and `ArtifactPlan.modules` turns those
+in the driver's errors back into names.
+
 As function bodies leave `src_map`, anything that applies to all of the text, such as constant
 substitution, is done to `src_map`, every `func.line_body` and every `func.config`.
 

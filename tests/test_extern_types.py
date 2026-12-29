@@ -22,7 +22,7 @@ from tlang.compiler.tree import TreePlanner
 from tlang.errors import TlangAttributeError, TlangSyntaxError
 
 # for a build of modules with no kernels, which links nothing
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 OPTIONS = BuildOptions(version='430 core')
 
 GRID = '''\

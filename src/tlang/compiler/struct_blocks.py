@@ -2,7 +2,7 @@
 # @file          struct_blocks.py
 # @description   `[buffer] S name;` where S ends in a runtime-sized array, which GLSL allows only a
 #                block to have. The block takes the members of S, and S goes:
-#                `layout(std430) buffer name__blk { uint count; uvec4 items[]; } name;`
+#                `layout(std430) buffer tlang_blkname { uint count; uvec4 items[]; } name;`
 # @license       MIT
 # -------------------------------------------------------------
 

@@ -219,7 +219,7 @@ def _allocate(
     for stage, found in declared.items():
         if not found or not spec.per_stage: continue
         limit, source = _limit(ctx, _stage_key(stage, spec))
-        used = sorted({bound[name][0] if kind == 'counter' else name.removesuffix('__blk') for name, _ in found})
+        used = sorted({bound[name][0] if kind == 'counter' else name.removeprefix('tlang_blk') for name, _ in found})
         if len(used) > limit:
             what = f'{noun} buffer binding(s)' if kind == 'counter' else f'{noun}s'
             raise TlangBindingError(

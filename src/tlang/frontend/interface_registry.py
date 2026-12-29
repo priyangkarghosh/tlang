@@ -313,7 +313,8 @@ def parse_struct_at(
 
 def _synthesize_block_name(member_name: str) -> str:
     """A block name for a `[buffer]` member: GLSL fails on a block named as its member."""
-    return f'{member_name}__blk'
+    # drivers reject a name with two underscores together
+    return f'tlang_blk{member_name}'
 
 
 def parse_declarator_at(

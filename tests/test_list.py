@@ -27,9 +27,9 @@ def _text(src: str) -> str:
 def test_a_list_is_a_count_then_its_items_under_its_own_name():
     proc = ShaderProcessor('demo', "[list] uvec2 pairs[];\n", strict=True)
     decl = proc.interfaces.resolve('pairs', None, proc.diagnostics)
-    assert decl.kind is InterfaceKind.LIST and decl.emitted_name == 'pairs__blk'
+    assert decl.kind is InterfaceKind.LIST and decl.emitted_name == 'tlang_blkpairs'
     text = ' '.join(''.join(line.data for line in proc.src_map.values()).split())
-    assert text == 'layout(std430) buffer pairs__blk { uint tlang_countpairs; uvec2 pairs[]; };'
+    assert text == 'layout(std430) buffer tlang_blkpairs { uint tlang_countpairs; uvec2 pairs[]; };'
 
 
 def test_a_list_may_have_spaces_in_its_brackets():

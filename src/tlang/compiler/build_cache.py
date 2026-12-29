@@ -29,7 +29,7 @@ from typing import Any, Iterator, Mapping
 logger = logging.getLogger(__name__)
 
 # bump when a record's layout or meaning changes
-FORMAT = 6
+FORMAT = 7
 
 ENV_DISABLE = 'TLANG_CACHE'
 ENV_DIR = 'TLANG_CACHE_DIR'

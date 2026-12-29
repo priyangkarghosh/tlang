@@ -90,7 +90,7 @@ void cs_plain() { plain = 1u; }
 def test_a_kernel_with_subgroup_functions_builds(gl_ctx, build_manager, make_shader_dir):
     if 'GL_KHR_shader_subgroup' not in gl_ctx.extensions: pytest.skip('no subgroups')
     sm = build_manager(make_shader_dir({'m.tlang': SUBGROUP_SRC}), keep_sources=True)
-    assert '#extension' not in sm['m'].sources['cs_plain']
+    assert 'GL_KHR_shader_subgroup' not in sm['m'].sources['cs_plain']
     out = gl_ctx.buffer(bytes(8))
     sm.m.cs_subgroup.dispatch(1, Out=out)
     assert struct.unpack('2I', out.read()) == (32, 0)

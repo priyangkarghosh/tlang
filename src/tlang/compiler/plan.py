@@ -19,21 +19,25 @@ from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, 
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.extern_types import ExternEnum, ExternStruct
+from tlang.compiler.glsl_scan import macro_bodies, mask, source_location, used_macros
 from tlang.compiler.list_counts import rewrite_list_counts
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
 from tlang.compiler.texel_access import rewrite_texels
 from tlang.draw_state import DrawState
-from tlang.errors import TlangError
+from tlang.errors import TlangAttributeError, TlangError
 from tlang.frontend.function_manager import FunctionDef
 from tlang.frontend.interface_registry import BLOCK_KINDS, ExternConst, InterfaceDecl, InterfaceKind
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
-from tlang.shader_source_line import source_text
+from tlang.shader_source_line import number_modules, source_text
 from tlang.shader_stages import ShaderStage
-from tlang.shader_utils import subgroup_extensions
+from tlang.shader_utils import mask_comments_and_strings, subgroup_extensions
 
 logger = logging.getLogger(__name__)
+
+# core GLSL takes only a number after a #line, and this takes a name
+NAMED_LINES = 'GL_ARB_shading_language_include'
 
 # a value for each `[extern(precompile=[...])]`, as `(('FLAG', True),)`
 VariantKey = tuple[tuple[str, Any], ...]
@@ -49,6 +53,7 @@ class BuildOptions:
     printf_table: PrintfTable = field(default_factory=PrintfTable)
     printf_log: PrintfLog | None = None
     subgroup_size: int | None = None  # the card's, if it has subgroups
+    named_lines: bool = True  # whether a #line may name its module
 
 
 @dataclass(frozen=True)
@@ -59,6 +64,7 @@ class ArtifactPlan:
     entries: dict[ShaderStage, str]  # the function that each stage is
     bindings: Bindings
     state: DrawState = DrawState()
+    modules: tuple[str, ...] = ()  # those that a #line has the number of, from 1
 
     @property
     def is_kernel(self) -> bool:
@@ -109,6 +115,7 @@ class Planner:
         self._ctx, self._options, self._process = ctx, options, process
         self._rank, self._calls = rank, calls
         self._handles: dict[str, str] = {}
+        self._modules: list[str] = []  # those that a #line has the number of
 
         text, self._prints = rewrite_printf_calls(text, process.name, options.printf_table)
         if self._prints: text = self._printf_module() + text  # stripped where nothing calls it
@@ -148,7 +155,9 @@ class Planner:
             except TlangError as e:
                 unbound.update(entries.values())
                 failed(f"'{name}' failed to build", e)
-            else: artifacts.append(ArtifactPlan(name, bound, entries, bindings, state))
+            else:
+                modules = tuple(self._modules)
+                artifacts.append(ArtifactPlan(name, bound, entries, bindings, state, modules))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         module = describe_module(self._process, externs)
@@ -194,10 +203,24 @@ class Planner:
         src = remove_dead_globals(src)
 
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
+        if self._options.named_lines: wanted.add(f'{NAMED_LINES} : enable')
         extensions = ''.join(f'#extension {ext}\n' for ext in sorted(wanted))
         size = self._options.subgroup_size
+        if not size: _check_no_subgroup_size(src, name)
         constants = f'const int SUBGROUP_SIZE = {size};\n' if size else ''
+        if not self._options.named_lines: src = number_modules(src, self._modules)
         return f'#version {self._options.version}\n{extensions}{constants}{needed}{src}'
+
+
+def _check_no_subgroup_size(src: str, module: str) -> None:
+    masked = mask(src)
+    if 'SUBGROUP_SIZE' in macro_bodies(src): return  # the shader's own
+    if not re.search(r'\bSUBGROUP_SIZE\b', masked + used_macros(src, masked)): return
+    use = re.search(r'\bSUBGROUP_SIZE\b', mask_comments_and_strings(src))
+    raise TlangAttributeError(
+        "this driver has no subgroups, so there is no SUBGROUP_SIZE: use an [extern] int of your own",
+        source_location(src, use.start(), module),
+    )
 
 
 def _text(func: FunctionDef) -> str:

@@ -133,7 +133,7 @@ pipelines need no mark. The rules are in `references/resources.md`.
   A member may have a default, `uint _pad0 = 0u;`, which a call leaves out. It's a constructor's only: it fills no
   buffer and no `CellHeader h;`.
 - **`SUBGROUP_SIZE`** is a constant in every shader, the card's, so it may be an array's size or a work group's, as in
-  `[compute(SUBGROUP_SIZE)]`.
+  `[compute(SUBGROUP_SIZE)]`. A shader that uses it fails to build where the driver has no subgroups.
 - **`[varyings]`** is for `[in(Name)]` and `[out(Name)]`, of which a stage takes one each. A fragment stage's output is
   `[glsl(out vec4 colour;)]`.
 - **Geometry and tessellation stages array their inputs by themselves**: index `color[i]`, and declare no `[]`.

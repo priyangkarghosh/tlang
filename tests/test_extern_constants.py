@@ -36,7 +36,7 @@ from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.frontend.interface_registry import check_extern_value, parse_extern_default
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 GLSL_VERSION_FOR_CONST_LAYOUT = '440 core'
 

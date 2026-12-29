@@ -14,7 +14,7 @@ from tlang.frontend.interface_registry import InterfaceKind, parse_declarator_at
 from tlang.compiler.shader_processor import ShaderProcessor
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 
 def _processor(name: str, src: str, strict: bool = True) -> ShaderProcessor:
@@ -58,7 +58,7 @@ def test_shorthand_emitted_block_name_is_deterministic_across_two_builds():
     second_proc = _processor('demo', src)
     first = first_proc.interfaces.resolve('ptcPositions', None, first_proc.diagnostics)
     second = second_proc.interfaces.resolve('ptcPositions', None, second_proc.diagnostics)
-    assert first.emitted_name == second.emitted_name == 'ptcPositions__blk'
+    assert first.emitted_name == second.emitted_name == 'tlang_blkptcPositions'
 
 
 def test_struct_form_emitted_name_equals_its_handle():
@@ -90,7 +90,7 @@ def test_raw_glsl_buffer_block_is_untouched_by_the_interface_registry():
 def test_same_line_shorthand_emits_same_member_line_as_two_line_shorthand():
     same_line = _text(_processor('demo', "[buffer] vec2 ptcPositions[];\n"))
     two_line = _text(_processor('demo', "[buffer]\nvec2 ptcPositions[];\n"))
-    block = 'layout(std430) buffer ptcPositions__blk {\n    vec2 ptcPositions[];\n};'
+    block = 'layout(std430) buffer tlang_blkptcPositions {\n    vec2 ptcPositions[];\n};'
     assert block in same_line
     assert block in two_line
 
@@ -113,7 +113,7 @@ def test_same_line_name_override():
 def test_same_line_std140():
     proc = _processor('demo', "[buffer(std140)] ComputeDispatch dispatch[];\n")
     text = _text(proc)
-    assert 'layout(std140) buffer dispatch__blk {' in text
+    assert 'layout(std140) buffer tlang_blkdispatch {' in text
     assert 'ComputeDispatch dispatch[];' in text
     assert 'dispatch' in proc.interfaces
 
@@ -121,7 +121,7 @@ def test_same_line_std140():
 def test_same_line_sized_array():
     proc = _processor('demo', "[buffer] vec4 x[16];\n")
     text = _text(proc)
-    assert 'layout(std430) buffer x__blk {' in text
+    assert 'layout(std430) buffer tlang_blkx {' in text
     assert 'vec4 x[16];' in text
     assert 'x' in proc.interfaces
 
@@ -129,7 +129,7 @@ def test_same_line_sized_array():
 def test_same_line_scalar():
     proc = _processor('demo', "[buffer] uint numElements;\n")
     text = _text(proc)
-    assert 'layout(std430) buffer numElements__blk {' in text
+    assert 'layout(std430) buffer tlang_blknumElements {' in text
     assert 'uint numElements;' in text
     assert 'numElements' in proc.interfaces
 
@@ -147,8 +147,8 @@ def test_two_consecutive_same_line_declarations_do_not_bleed_into_each_other():
     assert data.members[0].name == 'data' and data.members[0].array == '[]'
     assert pos.members[0].name == 'pos' and pos.members[0].array == '[]'
     text = _text(proc)
-    assert 'layout(std430) buffer data__blk {' in text
-    assert 'layout(std430) buffer pos__blk {' in text
+    assert 'layout(std430) buffer tlang_blkdata {' in text
+    assert 'layout(std430) buffer tlang_blkpos {' in text
     assert 'uint data[];' in text
     assert 'vec2 pos[];' in text
 
@@ -266,7 +266,7 @@ def test_handle_is_member_name_lowercase():
     assert decl.kind is InterfaceKind.BUFFER
     assert decl.members[0].name == 'grid'
     assert decl.source_member == 'grid'
-    assert decl.emitted_name == 'grid__blk'
+    assert decl.emitted_name == 'tlang_blkgrid'
 
 
 def test_handle_is_member_name_camel_case():
@@ -297,9 +297,9 @@ def test_name_override_block_name_is_still_synthesized_from_the_member():
     of a name='...' override -- the override only ever changes the Python-side handle."""
     proc = _processor('demo', "[buffer(name='ElementCount')]\nuint numElements;\n")
     decl = proc.interfaces.resolve('ElementCount', None, proc.diagnostics)
-    assert decl.emitted_name == 'numElements__blk'
+    assert decl.emitted_name == 'tlang_blknumElements'
     text = _text(proc)
-    assert 'buffer numElements__blk {' in text
+    assert 'buffer tlang_blknumElements {' in text
     assert 'ElementCount' not in text  # the handle never appears in emitted GLSL
 
 
@@ -341,7 +341,7 @@ def test_registry_level_guard_rejects_an_explicit_empty_handle_override():
 def test_std140_shorthand():
     proc = _processor('demo', "[buffer(std140)]\nComputeDispatch dispatch[];\n")
     text = _text(proc)
-    assert 'layout(std140) buffer dispatch__blk {' in text
+    assert 'layout(std140) buffer tlang_blkdispatch {' in text
     assert 'ComputeDispatch dispatch[];' in text
 
 
@@ -353,14 +353,14 @@ def test_std140_shorthand():
 def test_sized_array_shorthand():
     proc = _processor('demo', "[buffer]\nvec4 x[16];\n")
     text = _text(proc)
-    assert 'layout(std430) buffer x__blk {' in text
+    assert 'layout(std430) buffer tlang_blkx {' in text
     assert 'vec4 x[16];' in text
 
 
 def test_scalar_shorthand():
     proc = _processor('demo', "[buffer]\nuint numElements;\n")
     text = _text(proc)
-    assert 'layout(std430) buffer numElements__blk {' in text
+    assert 'layout(std430) buffer tlang_blknumElements {' in text
     assert 'uint numElements;' in text
 
 
@@ -414,7 +414,7 @@ def test_constant_sized_array_shorthand():
     proc = _processor('demo', "[buffer]\nvec4 x[{{ N }}];\n")
     text = _text(proc)
     assert 'vec4 x[{{ N }}];' in text
-    assert 'layout(std430) buffer x__blk {' in text
+    assert 'layout(std430) buffer tlang_blkx {' in text
 
 
 # ---------------------------------------------------------------------------

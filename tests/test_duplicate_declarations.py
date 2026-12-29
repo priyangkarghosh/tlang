@@ -17,7 +17,7 @@ from tlang.errors import TlangAttributeError
 from tlang.compiler.shader_manager import ShaderManager
 
 # for a build that fails before it links
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 
 
 def _build(make_shader_dir, files: dict, strict: bool = True):

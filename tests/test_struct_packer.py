@@ -17,7 +17,7 @@ from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
 from tlang.errors import TlangAttributeError, TlangError
 
-NO_GL = SimpleNamespace(info={})
+NO_GL = SimpleNamespace(info={}, extensions=set())
 OPTIONS = BuildOptions(version='430 core')
 
 SOURCE = '''\

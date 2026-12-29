@@ -35,7 +35,7 @@ def _text(proc: ShaderProcessor) -> str:
 def test_memory_qualifier_on_same_line_shorthand():
     proc = _processor('demo', "[buffer] coherent uint xs[];\n")
     text = _text(proc)
-    assert 'buffer xs__blk {' in text
+    assert 'buffer tlang_blkxs {' in text
     assert '    coherent uint xs[];' in text
     decl = proc.interfaces.resolve('xs', None, proc.diagnostics)
     assert decl.name == 'xs'  # the handle is unchanged by the qualifier
@@ -45,7 +45,7 @@ def test_memory_qualifier_on_same_line_shorthand():
 def test_memory_qualifier_on_two_line_shorthand():
     proc = _processor('demo', "[buffer]\ncoherent uint xs[];\n")
     text = _text(proc)
-    assert 'buffer xs__blk {' in text
+    assert 'buffer tlang_blkxs {' in text
     assert '    coherent uint xs[];' in text
     decl = proc.interfaces.resolve('xs', None, proc.diagnostics)
     assert decl.name == 'xs'

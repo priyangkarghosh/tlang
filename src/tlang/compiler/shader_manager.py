@@ -21,7 +21,7 @@ from OpenGL.raw.GL.KHR.shader_subgroup import GL_SUBGROUP_SIZE_KHR
 from tlang.compiler.binding_registry import context_limits
 from tlang.compiler.build_cache import BuildCache, LogCapture, TreeRecord, cache_enabled, tree_key
 from tlang.compiler.compile_ahead import compiled_ahead
-from tlang.compiler.plan import BuildOptions, ShaderPlan
+from tlang.compiler.plan import NAMED_LINES, BuildOptions, ShaderPlan
 from tlang.compiler.shader import Shader
 from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
@@ -77,7 +77,8 @@ class ShaderManager(ShaderGroup):
         self._stdout: PrintfStream | None = PrintfStream(log) if log is not None else None
         if self._stdout is not None: own(self._stdout)
         subgroup_size = gl_raw.get_integer(GL_SUBGROUP_SIZE_KHR)
-        self._options = BuildOptions(version, strict, keep_sources, debug, table, log, subgroup_size)
+        named_lines = NAMED_LINES in ctx.extensions
+        self._options = BuildOptions(version, strict, keep_sources, debug, table, log, subgroup_size, named_lines)
         constants = dict(constants or {})
 
         t0 = time.perf_counter()
@@ -99,7 +100,8 @@ class ShaderManager(ShaderGroup):
                 key = tree_key(
                     sources, constants, version,
                     {'strict': strict, 'keep_sources': keep_sources, 'debug': debug,
-                     'debug_log_capacity': debug_log_capacity, 'subgroup_size': subgroup_size},
+                     'debug_log_capacity': debug_log_capacity, 'subgroup_size': subgroup_size,
+                     'named_lines': named_lines},
                     context_limits(ctx),
                 )
             except Exception as e:
