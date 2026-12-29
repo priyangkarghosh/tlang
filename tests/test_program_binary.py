@@ -109,9 +109,9 @@ def test_a_loaded_program_draws_from_a_vertex_array(gl_ctx):
 
 
 SHADERS = {f'{name}.tlang': f'''[buffer] uint data[];
-[uniform] float gain = 2.0;
-[compute(1)] void {name}() {{ data[0] = {value}u; }}
-''' .replace('[uniform]', 'uniform') for name, value in (('a', 7), ('b', 8))}
+uniform float gain = 2.0;
+[compute(1)] void {name}() {{ data[0] = {value}u * uint(gain) / 2u; }}
+''' for name, value in (('a', 7), ('b', 8))}
 
 
 def build(gl_ctx, d, **kwargs) -> ShaderManager:
@@ -208,13 +208,14 @@ def test_a_refused_binary_is_compiled_again(gl_ctx, make_shader_dir, compiles, m
 
 @pytest.mark.gl
 @pytest.mark.parametrize('patch', [
-    lambda m: m.setattr(program_binary._moderngl, 'make_uniform', None),
+    lambda m: m.setattr(program_binary, '_moderngl', None),
     lambda m: m.setattr('tlang.compiler.compile_ahead.takes_binaries', lambda: False),
 ], ids=['another moderngl', 'no binaries'])
-def test_it_builds_where_binaries_do_not_work(gl_ctx, make_shader_dir, monkeypatch, patch):
+def test_it_builds_where_binaries_do_not_work(gl_ctx, make_shader_dir, compiles, monkeypatch, patch):
     patch(monkeypatch)
     sm = build(gl_ctx, make_shader_dir(SHADERS))
     assert [result(gl_ctx, sm, name) for name in 'ab'] == [7, 8]
+    assert {'moderngl a', 'moderngl b'} <= set(compiles)
 
 
 @pytest.mark.gl
