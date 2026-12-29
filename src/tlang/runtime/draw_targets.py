@@ -215,6 +215,22 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
     return made
 
 
+def framebuffers_without_fbo(ctx: mgl.Context) -> tuple[mgl.Framebuffer, Any]:
+    """What to set `ctx.fbo` to when it has none or a released one, and moderngl's one in use."""
+    bound = gl_raw.get_integer(GL.GL_DRAW_FRAMEBUFFER_BINDING)
+    default, held = ctx.detect_framebuffer(0), ctx.mglo.fbo
+    # one of tlang's may have the name of the one that was released
+    is_ours = any(t.fb.glo == bound and t.fb.ctx is ctx for t in _framebuffers.values())
+    if not bound or is_ours: return default, default.mglo
+
+    # a Scope's own is held here, but so is one that was released, which GL can't bind
+    default.mglo.use()
+    held.use()
+    gl_raw.drain_errors()
+    is_live = gl_raw.get_integer(GL.GL_DRAW_FRAMEBUFFER_BINDING) == bound
+    return default, held if is_live else default.mglo
+
+
 def rasterize_into(
     ctx: mgl.Context, to: Any, resolved: ResolvedDrawState, clear: bool | Colour,
     viewport: Rect | None, scissor: Rect | None, vao_mglo: Any, vertices: int, instances: int,
@@ -226,8 +242,8 @@ def rasterize_into(
     before = ctx.fbo
     # else this one would stay in use, and moderngl would use it once it's released
     if gone := before is None or before.mglo.__class__ is InvalidObject:
-        before = ctx.detect_framebuffer(0)
-    used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
+        before, used = framebuffers_without_fbo(ctx)
+    else: used = ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
     fb_mglo = fb.mglo
     same_fb = not gone and used is fb_mglo
     blend, depth = resolved.blend, resolved.depth
@@ -283,9 +299,9 @@ class _Drawing:
         before = ctx.fbo
         # else this one would stay in use, and moderngl would use it once it's released
         if gone := before is None or before.mglo.__class__ is InvalidObject:
-            before = ctx.detect_framebuffer(0)
-        self._before = before
-        self._used = before.mglo if gone else ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
+            before, used = framebuffers_without_fbo(ctx)
+        else: used = ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
+        self._before, self._used = before, used
         fb_mglo = fb.mglo
         self._same_fb = not gone and self._used is fb_mglo
         try:

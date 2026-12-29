@@ -12,7 +12,7 @@ import tlang
 from tlang import Buffer, Double, Graph, Texture
 from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
 from tlang.runtime import draw_targets, gl_raw, texture
-from tlang.runtime.gl_raw import get_integer
+from tlang.runtime.gl_raw import drain_errors, get_integer
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 from tlang.runtime.texture import FORMATS
 
@@ -372,6 +372,61 @@ def test_a_draw_in_a_scope_puts_its_framebuffer_back(gl_ctx, k):
         k.plain.rasterize(4, to=light())
         assert get_integer(GL.GL_FRAMEBUFFER_BINDING) == other.glo
     other.release()
+
+
+def draw_in_a_graph(k, t):
+    g = Graph()
+    g.rasterize(k.plain, 4, to=t)
+    g.launch()
+
+
+DRAWS = {
+    'rasterize': lambda k, t: k.plain.rasterize(4, to=t),
+    'indirect': lambda k, t: k.plain.rasterize_indirect(
+        Buffer(np.array([4, 1, 0, 0], np.uint32)), to=t),
+    'graph': draw_in_a_graph,
+}
+
+
+@pytest.fixture
+def small_target(gl_ctx):
+    yield lambda: gl_ctx.framebuffer([gl_ctx.texture((8, 8), 4)])
+    gl_ctx.detect_framebuffer(0).use()
+    drain_errors()
+
+
+@pytest.mark.parametrize('draw', DRAWS.values(), ids=DRAWS)
+@pytest.mark.parametrize('is_released', [False, True])
+def test_a_scopes_framebuffer_is_put_back_without_a_ctx_fbo(
+        gl_ctx, k, small_target, draw, is_released):
+    other, gone, t = small_target(), small_target(), light()
+    if is_released:
+        gone.use()
+        gone.release()
+    else: gl_ctx.fbo = None
+
+    with gl_ctx.scope(other):
+        for _ in range(2):
+            draw(k, t)
+            assert get_integer(GL.GL_FRAMEBUFFER_BINDING) == other.glo
+            assert gl_ctx.mglo.fbo is other.mglo
+    assert (pixels(t) == 1).all()
+
+
+@pytest.mark.parametrize('draw', DRAWS.values(), ids=DRAWS)
+@pytest.mark.parametrize('is_first_draw', [False, True])
+def test_a_released_framebuffer_is_not_put_back(gl_ctx, k, small_target, draw, is_first_draw):
+    bystander, gone, t = small_target(), small_target(), light()
+    if not is_first_draw: draw(k, t)
+    gone.use()
+    gone.release()
+    # the first draw makes a framebuffer, which may take the name of the released one
+    if not is_first_draw: GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, bystander.glo)
+
+    draw(k, t)
+    assert gl_ctx.error == 'GL_NO_ERROR'
+    assert get_integer(GL.GL_FRAMEBUFFER_BINDING) == 0
+    assert (pixels(t) == 1).all()
 
 
 def test_the_depth_test(k):

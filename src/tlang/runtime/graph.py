@@ -24,7 +24,9 @@ from tlang.runtime.artifact import (
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
-from tlang.runtime.draw_targets import Colour, Rect, clear_target, target_of, targets_of
+from tlang.runtime.draw_targets import (
+    Colour, Rect, clear_target, framebuffers_without_fbo, target_of, targets_of,
+)
 from tlang.runtime.graph_ops import (
     Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
 )
@@ -786,9 +788,8 @@ class Graph:
     def _begin_draws(self) -> None:
         ctx = self.ctx
         before = ctx.fbo
-        if gone := before is None or before.mglo.__class__ is InvalidObject:
-            before = ctx.detect_framebuffer(0)
-        self._draw_saved = before, before.mglo if gone else ctx.mglo.fbo
+        is_gone = before is None or before.mglo.__class__ is InvalidObject
+        self._draw_saved = framebuffers_without_fbo(ctx) if is_gone else (before, ctx.mglo.fbo)
         self._draw_scissor = self._draw_whole = None
         self._draw_flags = 0
         ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
