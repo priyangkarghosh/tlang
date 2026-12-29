@@ -41,7 +41,7 @@ class Pipeline(Artifact):
     Example:
         shaders.present.rasterize(3, to=tlang.screen, _image=texture, exposure=1.5)
     """
-    __slots__ = ('_stages', '_state', '_resolved_for', '_resolved', '_empty', '_writes')
+    __slots__ = ('_stages', '_state', '_resolved_for', '_resolved', '_empty', '_end_bits')
 
     _KIND = 'Pipeline'
     _RAN = 'rendered'
@@ -55,7 +55,7 @@ class Pipeline(Artifact):
         self._resolved: ResolvedDrawState | None = None
         self._empty = self._ctx.vertex_array(self._mglo, [])  # a vertex array of no buffers
         own(self._empty)
-        self._writes: int | None = None  # the barrier for what its stages write, or 0
+        self._end_bits: int | None = None  # the barrier for what its stages write, or 0
 
     @property
     def stages(self) -> Mapping[str, str]:
@@ -117,24 +117,16 @@ class Pipeline(Artifact):
 
     def _write_bits(self) -> int:
         """The barrier for what its stages write, which is found once."""
-        if self._writes is None:
+        if self._end_bits is None:
             bits = ATOMIC_COUNTER_BARRIER_BIT if self._atomic_counters else 0
             if self._written_images: bits |= IMAGE_WRITE_BARRIER_BITS
-            if self._writes_a_buffer(): bits |= SHADER_STORAGE_BARRIER_BIT
-            self._writes = bits
-        return self._writes
-
-    def _writes_a_buffer(self) -> bool:
-        blocks = [b.name for b in map(self._mglo.__getitem__, self._mglo)
-                  if isinstance(b, StorageBlock)]
-        # a block that the scan didn't find may be written
-        if all(name in self._written_blocks and not any(self._written_blocks[name].values())
-               for name in blocks): return False
-
-        # the members written may be ones that the driver stripped
-        from tlang.runtime.graph_passes import usage_of
-        used = usage_of(self).blocks.values()
-        return any(is_written for ranges in used for *_, is_written in ranges)
+            blocks = [self._written_blocks.get(b.name) for b in map(self._mglo.__getitem__, self._mglo)
+                      if isinstance(b, StorageBlock)]
+            # a block that the scan didn't find may be written
+            if any(members is None or any(members.values()) for members in blocks):
+                bits |= SHADER_STORAGE_BARRIER_BIT
+            self._end_bits = bits
+        return self._end_bits
 
     def _rects(
         self, bindings: dict[str, Any], viewport: Rect | None, scissor: Rect | None,

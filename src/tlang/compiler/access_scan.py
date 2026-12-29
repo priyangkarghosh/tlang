@@ -282,6 +282,11 @@ def _written_members(source: _Source) -> dict[str, dict[str, bool]]:
         tail = close and INSTANCE_TAIL_PATTERN.match(source.text, close + 1)
         if not tail: continue
         written, instance = found.setdefault(block.group(3), {}), tail.group(1)
+
+        # a macro may declare members, which can't be seen here
+        declared = _INDEX.sub('', source.text[block.end():close])
+        written |= dict.fromkeys(macro_names.intersection(_IDENT.findall(declared)), True)
+
         for stmt in statements(source.text[block.end():close]):
             for member in statement_field_names(stmt):
                 if instance: name = rf'\b{instance}(?:{_INDEX.pattern})?\s*\.\s*{member}\b'

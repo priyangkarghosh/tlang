@@ -173,3 +173,16 @@ def test_a_program_writes_what_any_of_its_stages_does():
     fragment = {'Data': {'a': False, 'b': False}, 'More': {'c': True}}, ['lit']
     assert merge_writes([vertex, fragment]) == (
         {'Data': {'a': True, 'b': False}, 'More': {'c': True}}, ['lit', 'seen'])
+
+
+@pytest.mark.parametrize('members', ['uint a; MORE uint b;', 'uint a; MORE', 'MORE'])
+def test_a_block_whose_members_a_macro_declares_is_written(members):
+    src = (f'#version 450\n#define MORE uint more;\nlayout(std430) buffer Data {{ {members} }};\n'
+           'void main() { more = 1u; }\n')
+    assert any(scan_writes(src)[0]['Data'].values())
+
+
+def test_a_macro_as_an_array_size_writes_nothing():
+    src = ('#version 450\n#define N 4\nlayout(std430) buffer Data { uint a[N]; };\n'
+           'void main() { uint x = a[0]; }\n')
+    assert scan_writes(src)[0] == {'Data': {'a': False}}

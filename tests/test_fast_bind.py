@@ -173,8 +173,20 @@ def test_an_equal_tuple_of_textures_is_not_bound_again(rig, make_shader_dir, bui
     a, b, seen = texture(51), texture(102), Buffer(8)
 
     kernel.dispatch(_layers=(a, b), seen=seen)
-    generation = TEXTURES.generation
-    kernel.dispatch(_layers=(a, b), seen=seen)
-    assert TEXTURES.generation == generation
+    kernel.bind(_layers=(a, b))
+    assert kernel._bound_texture_generation == TEXTURES.generation
     kernel.dispatch(_layers=(b, a), seen=seen)
     assert np.frombuffer(seen.read(), 'f4') == pytest.approx([0.4, 0.2])
+
+
+@pytest.mark.gl
+def test_a_uniform_last_set_from_numpy_is_compared_as_any_other(rig, make_shader_dir, build_manager):
+    one = rig[0]
+    one.bind(scale=np.float32(1.0))
+    with pytest.raises(TlangBindingError): one.bind(scale=(1.0, 2.0))
+
+    source = 'uniform double x;\n[buffer] double seen[];\n[compute(1)] void cs() { seen[0] = x; }\n'
+    kernel = build_manager(make_shader_dir({'exact.tlang': source})).exact.cs
+    kernel.bind(x=np.float32(0.1))
+    kernel.bind(x=0.1)
+    assert kernel.mglo['x'].value == 0.1

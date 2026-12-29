@@ -71,9 +71,9 @@ class ArtifactPlan:
     entries: dict[ShaderStage, str]  # the function that each stage is
     bindings: Bindings
     code: str  # a hash of its GLSL, the same if only comments or line numbers differ
+    writes: Writes
     state: DrawState = DrawState()
     modules: tuple[str, ...] = ()  # those that a #line has the number of, from 1
-    writes: Writes = ({}, [])
 
     @property
     def is_kernel(self) -> bool:
@@ -173,7 +173,7 @@ class Planner:
                 code = hashed(*(part for pair in texts for part in pair))
                 writes = merge_writes(self._writes[entry] for entry in entries.values())
                 artifacts.append(
-                    ArtifactPlan(name, bound, entries, bindings, code, state, modules, writes))
+                    ArtifactPlan(name, bound, entries, bindings, code, writes, state, modules))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         module = describe_module(self._process, externs)

@@ -65,8 +65,8 @@ queries. `BinaryStore` keeps the binaries by a hash of the driver and `ArtifactP
 line numbers out, so an edit compiles only what it changed. Whatever can't be loaded is compiled by moderngl, which
 also reports the errors.
 
-`StageStore` does the same for the passes. `_reduced` takes a stage's text to its GLSL, and only its arguments may
-decide what it gives, as they are the key. A stage that logs a warning isn't kept, so that the warning is given again.
+`StageStore` does the same for the passes. `_reduced` takes a stage's text to its GLSL and what that writes, and only
+its arguments may decide what it gives, as they are the key. A stage that logs a warning isn't kept, so that the warning is given again.
 
 The cache's key, `tree_key`, hashes all that a build reads: the files, the constants, the options and the driver's
 limits. `_canonical` writes a constant as text that is the same in every process. An object whose classes are all

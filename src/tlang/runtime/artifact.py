@@ -101,8 +101,8 @@ def _block_step() -> int:
 
 
 def _is_immutable(value: Any) -> bool:
-    if type(value) is not tuple:
-        return type(value) in _SCALARS or isinstance(value, np.generic)
+    # numpy's scalars round what they are compared with
+    if type(value) is not tuple: return type(value) in _SCALARS
     try: hash(value)  # fails if it holds a list
     except TypeError: return False
     return True
@@ -283,12 +283,12 @@ class Artifact:
             if entry is None: continue
             kind, uniform = entry
             if kind == UNIFORM:
+                if values_equal(imm.get(name, _NOT_SET), value): continue
                 t = type(value)
                 if t in _SCALARS or t is tuple and _SCALARS.issuperset(map(type, value)):
-                    # it can't have changed in place, and numbers fit without a check
-                    if imm.get(name) != value: changed.append((name, kind, uniform, value))
+                    changed.append((name, kind, uniform, value))  # numbers need no check of kind
                     continue
-                same = self._is_set(name, value)
+                same = False
             elif kind == BUFFER:
                 held = ssbos.get(name)
                 same = held is not None and held[0] is value and held[1] == 0 and held[2] == -1
@@ -305,7 +305,7 @@ class Artifact:
                 raise mismatch_error(self._KIND, self._name, name, declared[name], value)
             changed.append((name, kind, uniform, value))
 
-        # every value fits, so none is left half bound
+        # each is of the right kind, so only a number that doesn't fit its uniform raises here
         for name, kind, uniform, value in changed:
             if uniform is not None: self._write_uniform(name, uniform, value)
             else: self._hold(name, kind, value)
@@ -363,8 +363,7 @@ class Artifact:
 
     def _is_set(self, name: str, value: Any) -> bool:
         # a list changed in place would equal itself and never be sent again
-        prev = self._uniform_cache.get(name, _NOT_SET)
-        return prev is not _NOT_SET and _is_immutable(value) and values_equal(prev, value)
+        return values_equal(self._immutable_uniforms.get(name, _NOT_SET), value)
 
     def _record_uniform(self, name: str, value: Any) -> None:
         self._uniform_cache[name] = value

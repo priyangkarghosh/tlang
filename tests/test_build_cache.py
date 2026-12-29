@@ -392,9 +392,9 @@ def _sample_record():
                             literal='true'),
     }
     kernel = ArtifactPlan('cs', {ShaderStage.COMP: '#version 430\nvoid main() {}\n'}, {ShaderStage.COMP: 'cs'},
-                          Bindings({'Out': 0}, {}, {'tex': 1, 'maps': (2, 3)}, {}, {'ctr': (0, 4)}), 'c0de')
+                          Bindings({'Out': 0}, {}, {'tex': 1, 'maps': (2, 3)}, {}, {'ctr': (0, 4)}), 'c0de', ({'Out': {'a': True}}, ['tex']))
     program = ArtifactPlan('gfx', {ShaderStage.VERT: 'v', ShaderStage.FRAG: 'f'},
-                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, Bindings({'B': 2}, {'U': 0}, {}, {'img': 0}, {}), 'c1de')
+                           {ShaderStage.VERT: 'vs', ShaderStage.FRAG: 'fs'}, Bindings({'B': 2}, {'U': 0}, {}, {'img': 0}, {}), 'c1de', ({}, []))
     variant = ShaderPlan('axis', {}, dict(externs), {}, (kernel,))
     shader = ShaderPlan('main', {'inVals': decl}, externs, {'TlangBuf_inVals': 'inVals'},
                         (kernel, program), {'cs': 'src'},
