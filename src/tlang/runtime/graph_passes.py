@@ -207,6 +207,42 @@ def _is_written(block_writes: Mapping[str, bool] | None, path: str) -> bool:
     return False
 
 
+# uses a buffer in each way that a driver may fail to report, and what it should then say
+_PROBE = '''#version 450
+layout(local_size_x = 1) in;
+struct Args { uvec4 used; uvec4 other; };
+layout(std430) buffer A { uint a[]; };
+layout(std430) buffer B { uint b[]; };
+layout(std430) buffer C { uint head; layout(offset = 64) uint items[]; } c;
+layout(std430) buffer D { Args d; };
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    a[i] = b[i + 1u];
+    c.items[0] = 1u;
+    d.used = uvec4(i);
+}
+'''
+_PROBE_USES = {('a[0]', 0), ('b[0]', 0), ('C.items[0]', 64), ('d.used', 0)}
+_exact: dict[tuple[str, str], bool] = {}  # per driver, whether it reports all of them
+
+
+def _probe(ctx: mgl.Context) -> list[tuple]:
+    """The members of the probe's buffers, their offsets and the stages that use them."""
+    kernel = ctx.compute_shader(_PROBE)
+    try:
+        return program_resources(kernel.glo, GL.GL_BUFFER_VARIABLE, GL.GL_OFFSET, *_REFERENCED)
+    finally: kernel.release()
+
+
+def _reports_all(ctx: mgl.Context) -> bool:
+    """Whether the driver can be trusted when it says that a part of a buffer is unused."""
+    driver = ctx.info['GL_RENDERER'], ctx.info['GL_VERSION']
+    if driver not in _exact:
+        used = {(name, offset) for name, offset, *stages in _probe(ctx) if any(stages)}
+        _exact[driver] = _PROBE_USES <= used
+    return _exact[driver]
+
+
 class _Usage:
     """What a kernel or pipeline reads and writes."""
 
@@ -230,19 +266,19 @@ class _Usage:
             member = name.removeprefix(blocks[index].name + '.').split('[')[0]
             held = members[index].setdefault(member, [offset, 0])
             held[0], held[1] = min(held[0], offset), held[1] | any(stages)
-        referenced = [any(stages) for _, *stages in program_resources(
-            artifact.glo, GL.GL_SHADER_STORAGE_BLOCK, *_REFERENCED)]
-        lists = set()
+        lists, is_exact = set(), _reports_all(artifact._ctx)
         for index, held in members.items():
             if (handle := handles.get(blocks[index].binding)) is None: continue
             if list_count(handle) in held: lists.add(handle)
-            # Mesa calls an unsized array with a variable index unused, though its block is used
-            unsure = referenced[index] and not any(used for _, used in held.values())
             starts = sorted(lo for lo, _ in held.values())
             block_writes = writes.get(blocks[index].name)
+            if not is_exact:
+                is_written = not held or any(_is_written(block_writes, m) for m in held)
+                self.blocks[handle] = [(0, inf, is_written)]
+                continue
             self.blocks[handle] = [
                 (lo, next((s for s in starts if s > lo), inf), _is_written(block_writes, member))
-                for member, (lo, used) in held.items() if used or unsure
+                for member, (lo, used) in held.items() if used
             ]
         self.lists = frozenset(lists)
 

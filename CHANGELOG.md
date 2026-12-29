@@ -208,8 +208,8 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
   counter overlapped it, and only its first element counted.
 - An array of images, `uniform writeonly image2D _out[3];`, has a unit for each and takes a tuple of textures, in a
   `Graph` too. Every element wrote to the first texture, or the tuple was refused.
-- A `Graph` orders passes that use a buffer of which the driver says that no member is used, as Mesa does of an
-  unsized array with a variable index. It put them side by side, with no barrier.
+- A `Graph` orders passes right on Mesa, which doesn't report every part of a buffer that a kernel uses. It put some
+  side by side, with no barrier. On such a driver it counts whole buffers as used, so fewer passes overlap.
 - A plain uniform is no array of one in errors and in `shaders.name_conflicts` on Mesa.
 - `shaders.layout('name').dtype` raises a `TlangError` where the driver lists only part of a nested array of structs,
   not numpy's `ValueError`.

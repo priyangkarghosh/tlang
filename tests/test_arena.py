@@ -146,7 +146,7 @@ def test_a_manager_is_released(gl_ctx, build_manager, make_shader_dir, made):
     graph.dispatch(fill, ids=ids)
     graph.launch()
     draw.rasterize(3, to=screen)
-    assert len(made) == 3 and not any(map(is_released, made))
+    assert sum(not is_released(m) for m in made) == 3  # not what a graph asks the driver with
 
     shaders.release()
     shaders.release()

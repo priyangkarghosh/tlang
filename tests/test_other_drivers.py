@@ -75,16 +75,20 @@ uniform sampler2D field;
 
 # what Mesa answers where NVIDIA says otherwise
 
-@pytest.fixture
-def unused_arrays(monkeypatch):
-    """The driver says that nothing uses an unsized array."""
+@pytest.fixture(params=['unused', 'missing'])
+def unused_arrays(monkeypatch, request):
+    """The driver says that nothing uses an unsized array, or doesn't list it."""
     ask = graph_passes.program_resources
 
     def answer(program, interface, *props, **kwargs):
-        return [(name, *values[:2], *[0] * (len(values) - 2)) if name.endswith('[0]') else (name, *values)
-                for name, *values in ask(program, interface, *props, **kwargs)]
+        def says(prop, value): return 0 if prop in graph_passes._REFERENCED else value
+        return [(name, *map(says, props, values)) if name.endswith('[0]') else (name, *values)
+                for name, *values in ask(program, interface, *props, **kwargs)
+                if request.param == 'unused' or not name.endswith('[0]')]
 
     monkeypatch.setattr(graph_passes, 'program_resources', answer)
+    monkeypatch.setattr(graph_passes, '_exact', {})
+    return request.param
 
 
 @pytest.mark.gl
@@ -104,7 +108,16 @@ def test_a_graph_orders_passes_whose_buffers_the_driver_calls_unused(
     graph.dispatch(shaders.peek, 4, src=src, dst=tlang.Buffer(32))
     fill, reads = str(graph).splitlines()[:2]
     assert 'fill' in fill and 'copy' not in fill and 'peek' not in fill
-    assert 'copy' in reads and 'peek' in reads  # reads still overlap
+    assert 'copy' in reads
+    if unused_arrays == 'unused': assert 'peek' in reads  # reads still overlap
+
+
+@pytest.mark.gl
+def test_the_driver_reports_what_is_used_or_is_not_trusted(gl_ctx):
+    said = graph_passes._probe(gl_ctx)
+    used = {(name, offset) for name, offset, *stages in said if any(stages)}
+    assert graph_passes._reports_all(gl_ctx) == (graph_passes._PROBE_USES <= used)
+    if 'NVIDIA' in gl_ctx.info['GL_VENDOR']: assert graph_passes._reports_all(gl_ctx), said
 
 
 @pytest.mark.gl

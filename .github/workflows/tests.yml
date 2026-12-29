@@ -53,4 +53,14 @@ jobs:
       - run: pip install -e .[dev] ${{ matrix.pins }}
       # without a context the tests are skipped, which would pass
       - run: xvfb-run -a python -c "import moderngl; print(moderngl.create_context(standalone=True, require=450).info['GL_RENDERER'])"
-      - run: xvfb-run -a python -m pytest -m gl
+      - run: xvfb-run -a python -m pytest -m gl 2>&1 | tee tests.log
+        shell: bash
+        env:
+          COLUMNS: '400'
+      # says what failed to those who aren't signed in, as they can't see a log
+      - if: failure()
+        run: |
+          grep -E '^(FAILED|ERROR|Fatal|=+ .*(passed|failed))|File ".*/tests/' tests.log | head -c 27000 | split -b 3000 - part.
+          for part in part.*; do
+            echo "::error title=Failed tests::$(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
+          done
