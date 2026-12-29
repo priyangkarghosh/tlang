@@ -16,11 +16,11 @@ from OpenGL import GL
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.artifact import Artifact, ImageRecord
-from tlang.runtime.draw_targets import screen, targets_of
+from tlang.runtime.draw_targets import attached_by, screen, targets_of
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import TEXTURE_TYPES
-from tlang.runtime.texture_views import first_level, storage_of
+from tlang.runtime.texture_views import Level, first_level, storage_of
 from tlang.shader_utils import list_count
 
 INDIRECT_BYTES = 16  # three uints, or a draw's four
@@ -143,9 +143,15 @@ class Draw(Shaded):
     options: dict[str, Any] = field(default_factory=dict)
 
     def find_accesses(self) -> list[Access]:
-        drawn = [r for target in targets_of(self.to) for r in resources_of(target)]
-        return super().find_accesses() + [
-            Access(r, 0, inf, True, mgl.FRAMEBUFFER_BARRIER_BIT) for r in drawn]
+        out = super().find_accesses()
+        for target in attached_by(self.to):
+            first, end = 0, inf
+            if isinstance(target, Level):
+                first = target.level + first_level(target.texture)
+                target, end = target.texture, first + 1
+            out += [Access(r, first, end, True, mgl.FRAMEBUFFER_BARRIER_BIT)
+                    for r in resources_of(target)]
+        return out
 
 
 def _vertex_buffers(vao: mgl.VertexArray) -> list[tuple[Resource, int]]:

@@ -265,6 +265,149 @@ def test_uploads_hold_as_many_buffers_as_the_gpu_is_behind(gl_ctx, monkeypatch, 
     assert sizes == [16] * made
 
 
+@pytest.mark.parametrize('format', FORMATS)
+@pytest.mark.parametrize('kind', [{}, dict(layers=2)])
+def test_every_format_is_read_as_it_was_uploaded(gl_ctx, format, kind):
+    if kind and (FORMATS[format].internal or format == 'depth'): return
+    t = Texture((5, 3), format, **kind)
+    whole, part = len(t.read(layer=0)), len(t.read(size=(2, 1), layer=0))
+    t.upload(bytes([64, 32, 64, 63] * whole)[:whole], layer=t.layers and 1)
+    assert whole == 15 * part // 2 and t.read() == t.gl.read()
+    assert t.read(layer=t.layers and 1) == t.gl.read()[-whole:] and any(t.read())
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+@pytest.mark.parametrize('format', [f for f, form in FORMATS.items() if not form.is_integer])
+def test_the_levels_are_built_from_the_first(gl_ctx, format):
+    t = Texture((8, 4), format, levels=4)
+    t.clear(1)
+    first, black = t.read(), Texture((8, 4), format, levels=4)
+    black.upload(first)
+    assert not any(black.read(level=1))
+    black.build_levels()
+    for level, size in enumerate([(8, 4), (4, 2), (2, 1), (1, 1)]):
+        assert black.read(level=level) == first[:len(first) * size[0] * size[1] // 32]
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+def test_the_levels_of_layers_and_of_a_3d_texture_are_built(gl_ctx):
+    for kind, last in (dict(size=(4, 4), layers=2), 2), (dict(size=(4, 4, 4)), 1):
+        t = Texture(**kind, format='r32f', levels=3)
+        t.upload(np.full(64 if last == 1 else 16, 6, np.float32), layer=t.layers and 1)
+        t.build_levels()
+        assert np.frombuffer(t.read(level=2), np.float32).tolist() == [0, 6][-last:]
+
+
+def test_the_levels_of_integers_are_refused(gl_ctx):
+    with pytest.raises(TlangError, match="the levels of <Texture r32ui 8x8> can't be built"):
+        Texture((8, 8), 'r32ui', levels=2).build_levels()
+
+
+def test_a_level_is_uploaded_read_and_copied(gl_ctx):
+    a, b = light(levels=3), light(layers=2, levels=2)
+    a.upload(np.full((2, 2, 4), 5, np.float32), level=1, at=(2, 1), size=(2, 2))
+    half = np.frombuffer(a.read(level=1), np.float32).reshape(4, 4, 4)
+    assert (half[1:3, 2:] == 5).all() and (half == 5).sum() == 16
+    assert not any(a.read()) and not any(a.read(level=2))
+    assert np.frombuffer(a.read(level=1, at=(1, 1), size=(2, 1)), np.float32).tolist() == [0] * 4 + [5] * 4
+
+    a.copy_to(b, from_level=1, at=(4, 3), layer=1)
+    assert (pixels(b)[1, 4:6, 6:] == 5).all() and (pixels(b) == 5).sum() == 16
+    a.copy_to(b, from_level=1, level=1)
+    assert b.read(level=1, layer=0) == a.read(level=1)
+
+    b.copy_to(a, from_layer=1, corner=(6, 4), size=(2, 2), at=(1, 0))
+    assert (pixels(a)[0, :2, 1:3] == 5).all() and (pixels(a) == 5).sum() == 16
+
+
+@pytest.mark.parametrize('use, says', [
+    (lambda t: t.read(level=2), 'no level 2'), (lambda t: t.read_late(level=2), 'no level 2'),
+    (lambda t: t.upload(bytes(4), level=-1), 'no level -1'),
+    (lambda t: t.copy_to(light(), from_level=2), 'no level 2'),
+    (lambda t: t.copy_to(light(), level=1), "can't copy 8x8 pixels"),
+    (lambda t: t.copy_to(light(), at=(1, 0)), r"can't copy .* at \(1, 0\): both"),
+    (lambda t: t.copy_to(light(), from_layer=1), "can't copy"),
+    (lambda t: t.read(layer=1), "can't give the pixels at=.*layer=1"),
+    (lambda t: t.read(at=(4, 0), size=(1, 1), level=1), "can't give the pixels .*level=1"),
+    (lambda t: t.read(size=(9, 1)), "can't give the pixels"),
+    (lambda t: Texture((4, 4, 4)).read(layer=1), 'read whole'),
+])
+def test_pixels_that_arent_there_are_refused(gl_ctx, use, says):
+    with pytest.raises(TlangError, match=says): use(light(levels=2))
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+def test_a_texture_is_read_late(gl_ctx):
+    t, whole, corner = light(levels=2), [], []
+    for n in range(1, 7):
+        t.clear(n)
+        whole.append(t.read_late())
+        corner.append(t.read_late(level=1, at=(3, 3), size=(1, 1)))
+    for reads, count in (whole, 256), (corner, 4):
+        assert reads[:2] == [None] * 2
+        assert [set(np.frombuffer(r, np.float32)) for r in reads[2:]] == [{1}, {2}, {3}, {4}]
+        assert {len(r) for r in reads[2:]} == {4 * count}
+    t.release()
+    assert gl_ctx.error == 'GL_NO_ERROR'
+
+
+@pytest.mark.parametrize('format, value, texel', [
+    ('rgba32f', (1, 2.5, 3, 4), np.array([1, 2.5, 3, 4], np.float32)),
+    ('rg8', (1, 0), np.array([255, 0], np.uint8)), ('r32i', [-7], np.array([-7], np.int32)),
+    ('rgba16ui', np.arange(4), np.arange(4, dtype=np.uint16)),
+    ('r11f_g11f_b10f', (1, 2, 4), np.array([1, 2, 4], np.float16)), ('depth', 1, np.float32([1])),
+])
+def test_a_texture_is_cleared_to_a_colour(gl_ctx, format, value, texel):
+    t = Texture((4, 4), format, levels=2)
+    t.clear(value)
+    assert t.read() == texel.tobytes() * 16 and t.read(level=1) == texel.tobytes() * 4
+
+
+@pytest.mark.parametrize('format, value, says', [
+    ('r32ui', 1.5, 'cleared to a whole number'), ('rgba8i', (1, 2, 3, 4.0), 'whole number'),
+    ('rgba8', (1, 2, 3), 'or to 4 in a tuple'), ('rgba8', 'red', "a number.*not to 'red'"),
+    ('rgba8', None, 'not to None'), ('depth', (1, 1), 'or to 1 in a tuple'),
+])
+def test_a_clear_to_what_doesnt_fit_is_refused(gl_ctx, format, value, says):
+    with pytest.raises(TlangError, match=says): Texture((4, 4), format).clear(value)
+
+
+def test_a_level_is_drawn_to(k):
+    t, flat, deep = light(levels=3), light(), Texture((8, 8), 'depth', levels=2)
+    k.plain.rasterize(4, to=t.level(1), _colour=(1, 2, 3, 4))
+    k.plain.rasterize(4, to=[t.level(2)], _colour=(5, 5, 5, 5), area=(0, 0, 1, 2))
+    assert np.frombuffer(t.read(level=1), np.float32).tolist() == [1, 2, 3, 4] * 16
+    assert np.frombuffer(t.read(level=2), np.float32).tolist() == ([5] * 4 + [0] * 4) * 2
+    assert not any(t.read())
+
+    to = [t.level(1), deep.level(1)]
+    k.nearest.rasterize(4, to=to, clear=True, _depth=0.0, _colour=(1, 1, 1, 1))
+    k.nearest.rasterize(4, to=to, _depth=0.5, _colour=(2, 2, 2, 2))
+    assert set(np.frombuffer(t.read(level=1), np.float32)) == {1}
+    assert np.frombuffer(deep.read(level=1), np.float32).tolist() == pytest.approx([0.5] * 16)
+
+    # the next texture may have its name
+    t.release()
+    assert not any(t in map(draw_targets._texture_of, targets) for targets in draw_targets._framebuffers)
+    k.plain.rasterize(4, to=flat, _colour=(1, 1, 1, 1))
+    assert (pixels(flat) == 1).all()
+
+
+def test_a_graph_draws_to_levels(k):
+    ts, seen, g = Double(lambda: light(levels=3)), Buffer(8), Graph()
+    g.swap(ts)
+    g.rasterize(k.plain, 4, to=ts.now.level(1), _colour=(1, 1, 1, 1))
+    g.rasterize(k.plain, 4, to=ts.now.level(2), _colour=(2, 2, 2, 2))
+    g.dispatch(k.peek, _tex=ts.now, items=seen)
+    for _ in range(2):
+        g.launch()
+        assert set(np.frombuffer(ts.now.read(level=1), np.float32)) == {1}
+        assert set(np.frombuffer(ts.now.read(level=2), np.float32)) == {2}
+        ts.now.clear()
+    # two levels don't get in each other's way, and what reads the texture waits for both
+    assert [row.split()[1:] for row in str(g).splitlines()] == [['plain', 'plain'], ['peek']]
+
+
 def test_an_upload_takes_any_layout_of_memory(gl_ctx):
     t, values = light(), np.arange(2048, dtype=np.float32).reshape(8, 16, 16)
     t.upload(values[:, ::2, ::4].copy(order='F'))

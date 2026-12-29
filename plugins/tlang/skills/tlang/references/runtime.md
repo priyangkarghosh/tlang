@@ -147,7 +147,9 @@ pages = Texture((w, h), 'rgba8', layers=4)          # an array
 art.upload(pixels)                                  # doesn't wait for the GPU
 pages.upload(pixels, at=(x, y), size=(16, 16), layer=2)
 art.copy_to(pages, layer=1)
-light.clear(1)
+light.clear((0.1, 0.1, 0.2, 1))                     # or one number for every channel
+light.build_levels()                                # of a texture with levels=, from its first
+late = light.read_late(size=(1, 1))                 # its pixels from 2 calls ago, or None. doesn't wait
 
 items = Buffer(shaders.layout('items').size(n))     # so many bytes, of zeros
 items = Buffer(array)                               # or what it holds
@@ -161,7 +163,13 @@ lights.grow()                                       # to a recent count. a Graph
 
 They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` are the moderngl objects.
 
-- `repeat=True` makes a texture tile. `levels=` gives it mip levels, and `light.level(1)` binds one as an image.
+- `repeat=True` makes a texture tile. `levels=` gives it mip levels, and `light.level(1)` is one of them, to bind as an
+  image or to draw to: `rasterize(3, to=light.level(1))`.
+- Only `build_levels()` fills the further levels from the first. Call it after changing a texture that is drawn smaller,
+  or it turns black there. GL doesn't average integers, so an integer texture's are written one by one.
+- `upload()` and `read()` take a `level=`, a `layer=`, and an area as `at=` and `size=`. `copy_to()` takes `corner=`,
+  `from_layer=` and `from_level=` of the texture it copies, and `at=`, `layer=` and `level=` of the one it copies to.
+- `clear()` takes a number for every channel, or a tuple of one for each. It clears every level.
 - A `'depth'` texture is for a draw's depth test.
 - `size` has three numbers for a 3D texture.
 - `read_late(size, offset)` is for one call a frame of each part, and each part comes back on its own. A buffer keeps

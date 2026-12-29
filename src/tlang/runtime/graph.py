@@ -43,7 +43,7 @@ from tlang.runtime.resource_kinds import (
     read_and_written,
 )
 from tlang.runtime.texture import Texture
-from tlang.runtime.texture_views import forget_views
+from tlang.runtime.texture_views import Level, forget_views
 
 END_BARRIER_BITS = int(GL.GL_ALL_BARRIER_BITS)  # around an opaque call
 _BUFFER_END_BITS = (
@@ -124,6 +124,7 @@ def _swapped_in(value: Any, swapped: Mapping[int, Any]) -> Any:
         value.now, value.last = (_swapped_in(part, swapped) for part in value)
     if isinstance(value, (tuple, list)):
         parts = [_swapped_in(part, swapped) for part in value]
+        if isinstance(value, Level): return Level(*parts)
         return parts if isinstance(value, list) else tuple(parts)
     return swapped.get(id(value), value)
 

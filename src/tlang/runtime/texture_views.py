@@ -6,12 +6,29 @@
 
 import ctypes
 from functools import cache
-from typing import Any
+from typing import Any, NamedTuple
 
 from OpenGL import GL
 
 # GL name of a view -> that of the texture it shows
 _viewed: dict[int, int] = {}
+
+
+class Level(NamedTuple):
+    """A mip level of a texture, as an image is bound."""
+    texture: Any
+    read: bool
+    write: bool
+    level: int
+
+    @property
+    def size(self) -> tuple[int, ...]:
+        return size_at(self.texture.size, self.level)
+
+
+def size_at(size: tuple[int, ...], level: int) -> tuple[int, ...]:
+    """The size of a mip level of a texture of `size`."""
+    return tuple(max(1, n >> level) for n in size)
 
 
 def alias(texture: Any, view: Any) -> None:

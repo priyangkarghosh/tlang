@@ -27,6 +27,10 @@ _SIGNATURES = {
     'glClearNamedFramebufferiv': (_U, _U, _I, _V),
     'glClearNamedFramebufferuiv': (_U, _U, _I, _V),
     'glClearNamedBufferData': (_U, _U, _U, _U, _V),
+    'glTextureSubImage2D': (_U, _I, _I, _I, _I, _I, _U, _U, _V),
+    'glTextureSubImage3D': (_U, _I, _I, _I, _I, _I, _I, _I, _U, _U, _V),
+    'glGetTextureSubImage': (_U, _I, _I, _I, _I, _I, _I, _I, _U, _U, _I, _V),
+    'glPixelStorei': (_U, _I), 'glFlush': (),
     'glFenceSync': (_U, _U), 'glClientWaitSync': (_V, _U, ctypes.c_uint64), 'glDeleteSync': (_V,),
     'glProgramUniform1f': (_U, _I, _F),
     'glProgramUniform2f': (_U, _I, _F, _F),
@@ -42,6 +46,9 @@ _SIGNATURES = {
     'glProgramUniform4ui': (_U, _I, _U, _U, _U, _U),
 }
 _RESULTS = {'glFenceSync': _V, 'glClientWaitSync': _U}  # the rest return nothing
+
+# Windows exports these from the library itself
+_GL_1_1 = {'glFlush', 'glPixelStorei'}
 
 # gl_type -> (glProgramUniform name, arity, kind: 'f'|'i'|'u')
 _UNIFORM_FAST = {
@@ -131,10 +138,9 @@ def uniform_writer(program_glo: int, uniform: Any) -> UniformWriter | None:
 def gl_function(name: str) -> Callable[..., Any]:
     """A GL function by name."""
     # PyOpenGL's wrapper costs more than most of these calls
-    # Windows exports GL 1.1 calls from the library itself
-    if name == 'glFlush': return ctypes.CFUNCTYPE(None)((name, platform.PLATFORM.GL))
-    address = platform.PLATFORM.getExtensionProcedure(name.encode())
-    return ctypes.CFUNCTYPE(_RESULTS.get(name), *_SIGNATURES[name])(address)
+    signature = ctypes.CFUNCTYPE(_RESULTS.get(name), *_SIGNATURES[name])
+    if name in _GL_1_1: return signature((name, platform.PLATFORM.GL))
+    return signature(platform.PLATFORM.getExtensionProcedure(name.encode()))
 
 
 def texture_runs(units: Mapping[int, int | None], stale: Iterable[int]) -> list[dict[int, int]]:

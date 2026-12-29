@@ -21,6 +21,7 @@ from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.graph_ops import gl_function
+from tlang.runtime.texture_views import Level
 
 Colour = tuple[float, ...]
 Rect = tuple[int, int, int, int]
@@ -119,21 +120,34 @@ _single_fb: dict[Any, Target] = {}
 _depths: weakref.WeakKeyDictionary[mgl.Framebuffer, bool] = weakref.WeakKeyDictionary()
 
 
+def _is_one(to: Any) -> bool:
+    return not isinstance(to, (tuple, list)) or isinstance(to, Level)
+
+
+def _texture_of(target: Any) -> Any:
+    return target.texture if isinstance(target, Level) else target
+
+
+def attached_by(to: Any) -> tuple[Any, ...]:
+    """The textures and levels, or the screen, that `to` is."""
+    return (to,) if _is_one(to) else tuple(to)
+
+
 def targets_of(to: Any) -> tuple[Any, ...]:
-    """The textures, or the screen, that `to` is."""
-    return tuple(to) if isinstance(to, (tuple, list)) else (to,)
+    """The textures, or the screen, that `to` is or has a level of."""
+    return tuple(map(_texture_of, attached_by(to)))
 
 
 def forget_target(texture: Any) -> None:
     """Drops what draws to a texture, as it is about to be released."""
-    _single_fb.pop(texture, None)
-    for targets in [t for t in _framebuffers if texture in t]:
+    for target in [t for t in _single_fb if _texture_of(t) is texture]: del _single_fb[target]
+    for targets in [t for t in _framebuffers if texture in map(_texture_of, t)]:
         _framebuffers.pop(targets).fb.release()
 
 
 def target_of(to: Any, ctx: mgl.Context, state: ResolvedDrawState, program: str) -> Target:
     """What `to` is, for a program that draws with `state`."""
-    if isinstance(to, (tuple, list)): target = _target(tuple(to))
+    if not _is_one(to): target = _target(tuple(to))
     elif (found := _single_fb.get(to)) is not None: target = found
     elif isinstance(to, mgl.Framebuffer): target = Target(to)
     elif to is screen: target = Target(_window(ctx))
@@ -168,7 +182,7 @@ def _has_depth(fb: mgl.Framebuffer) -> bool:
 def _target(targets: tuple[Any, ...]) -> Target:
     if (found := _framebuffers.get(targets)) is not None: return found
     fb = _make(targets)
-    formats = [t.format for t in targets]
+    formats = [_texture_of(t).format for t in targets]
     kinds = tuple('u' if f.endswith('ui') else 'i' if f.endswith('i') else 'f'
                   for f in formats if f != 'depth')
     target = _framebuffers[targets] = Target(
@@ -195,22 +209,32 @@ def clear_target(target: Target, clear: bool | Colour, depth: float) -> None:
 
 def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
     ctx = mgl.get_context()
-    for target in targets:
+    for target in map(_texture_of, targets):
         if not hasattr(target, 'layers') or not hasattr(target, 'format'):
             raise TlangError(f'a pipeline draws to Textures or the screen, not {target!r}')
         if is_released(target): raise TlangError(f'{target} was released')
-    colours = [t for t in targets if t.format != 'depth']
-    depths = [t for t in targets if t.format == 'depth']
+    colours = [t for t in targets if _texture_of(t).format != 'depth']
+    depths = [t for t in targets if _texture_of(t).format == 'depth']
     if len(depths) > 1:
         raise TlangError(f'a draw has one depth texture, and to= has {len(depths)}')
 
-    # moderngl attaches no arrays, so a plain texture stands in for each until it's made
-    stand_ins = {i: ctx.texture(t.size, 4) for i, t in enumerate(colours) if t.layers}
-    made = ctx.framebuffer([stand_ins.get(i, t.gl if hasattr(t, 'gl') else t)
-                            for i, t in enumerate(colours)], depths[0].gl if depths else None)
-    for i, stand_in in stand_ins.items():
-        gl_raw.call(GL.glNamedFramebufferTexture, made.glo, GL.GL_COLOR_ATTACHMENT0 + i,
-                    colours[i].glo, 0)
+    # moderngl attaches no arrays or further levels: a plain texture stands in until it's made
+    stand_ins: dict[int, tuple[Any, Any]] = {}  # by attachment, with what it stands in for
+
+    def attachable(attachment: int, target: Any) -> Any:
+        if not isinstance(target, Level) and not target.layers: return getattr(target, 'gl', target)
+        size = target.size[:2]
+        is_depth = attachment == GL.GL_DEPTH_ATTACHMENT
+        stand_in = ctx.depth_texture(size) if is_depth else ctx.texture(size, 4)
+        stand_ins[attachment] = stand_in, target
+        return stand_in
+
+    made = ctx.framebuffer(
+        [attachable(GL.GL_COLOR_ATTACHMENT0 + i, t) for i, t in enumerate(colours)],
+        attachable(GL.GL_DEPTH_ATTACHMENT, depths[0]) if depths else None)
+    for attachment, (stand_in, target) in stand_ins.items():
+        glo, level = _texture_of(target).glo, target.level if isinstance(target, Level) else 0
+        gl_raw.call(GL.glNamedFramebufferTexture, made.glo, attachment, glo, level)
         stand_in.release()
     return made
 

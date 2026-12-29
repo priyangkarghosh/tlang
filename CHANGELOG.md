@@ -60,6 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out: `pack_into(data, offset, interior=-1, start=0, ...)`. It takes each member by name, so Python keeps no copy of
   their order, and is as fast as a `struct.Struct`.
 - `shaders.fx.pipelines`: the pipelines under a group, by name, as `kernels` has its kernels.
+- `texture.build_levels()` fills a texture's further mip levels from its first. They were black unless a kernel wrote
+  each.
+- `rasterize(3, to=texture.level(1))` draws to a mip level.
+- `texture.upload()` and `read()` take a `level=`, and `read()` a `layer=` and an area, `at=` and `size=`. `copy_to()`
+  takes `at=` and `level=` of the texture it copies to, and `from_layer=` and `from_level=` of its own.
+- `texture.read_late()` gives what `read()` gave 2 calls ago, without waiting for the GPU.
+- `texture.clear((r, g, b, a))` clears to a colour.
 
 ### Changed
 - A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
@@ -199,6 +206,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PyOpenGL that it was tested with, from 3.1.9 to 4.0.
 - `Buffer.read_late()` keeps the parts of a buffer apart. Reads of different offsets in one frame gave each other's
   bytes, and reads of different sizes gave none.
+- `texture.clear()` with a value that doesn't fit the format, such as a float for integers, raises a `TlangError`. It
+  raised a `TypeError` of ctypes'.
 
 ## [1.3.26]
 
