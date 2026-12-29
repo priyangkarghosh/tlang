@@ -131,6 +131,7 @@ def rewrite_texels(src: str, module: str) -> Texels:
     edits: list[tuple[int, int, str]] = []
     stored: set[str] = set()
     written: dict[str, str] = {}
+    value_end = 0  # of the last write
     for m in found:
         name, start, opens = m.group(1), m.start(1), m.start()
         if start in hidden or (unit := unit_at(name, start)) is None: continue
@@ -155,6 +156,10 @@ def rewrite_texels(src: str, module: str) -> Texels:
                 raise TlangSyntaxError(wrong, source_location(src, start, module))
 
         if write:
+            if start < value_end or text[:start].rstrip().endswith('='):
+                raise TlangSyntaxError(
+                    f"a write to a texel of '{name}' has no value for another to take: write each in a "
+                    f"statement of its own", source_location(src, start, module))
             vector = re.split('image|sampler', kind)[0] + 'vec'
             stored.add(vector)
             if 'sampler' in kind:
@@ -162,6 +167,7 @@ def rewrite_texels(src: str, module: str) -> Texels:
                 edits.append((start, start + len(name), image))
             # one in a macro ends with it
             end = _value_end(text, write.end(), next((e for s, e in macros if s <= start < e), len(text)))
+            value_end = end
             edits += (start, start, 'imageStore('), (opens, opens + 1, ', ')
             edits += (closes, write.end(), f', tlang_{vector}4('), (end, end, '))')
         else:

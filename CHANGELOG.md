@@ -211,6 +211,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A uniform or buffer with the name of an argument, such as `clear` or `barrier`, is warned of. Passed in the call, it
   is the argument.
 - A name that starts with an underscore says how to reach it: `shaders['_util'].group`.
+- A texel may be written after a comma, as in `_a[q] = x, _b[q] = y;`. It gave the driver's error.
+- `_a[q] = _b[q] = v;` is an error that says to write two statements, as a write to a texel has no value.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 - tlang works with PyOpenGL 4.0, where making a `Texture` raised `ctypes.ArgumentError`. It asks for a version of
   PyOpenGL that it was tested with, from 3.1.9 to 4.0.

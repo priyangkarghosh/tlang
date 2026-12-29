@@ -82,6 +82,7 @@ line of the declaration, and the next four `KeyError`s. A packer's are a `TypeEr
 | Message | Do |
 |---|---|
 | `'_out' is an image, whose texels can't be changed in place` | read it, then write it with `=`, or use `imageAtomicAdd` |
+| `a write to a texel of '_b' has no value for another to take` | not `_a[q] = _b[q] = v;` but a statement for each |
 | `'_out' is an image, which takes a whole texel at a time` | build the `vec4`, then write it |
 | `'tex' is a sampler2D parameter, which can't be written` | write the uniform by its own name |
 | `'_maps' is a sampler2D array, which can't be written` | declare an `image2D` |

@@ -159,6 +159,22 @@ def function_spans(masked: str) -> list[tuple[str, int, int, int, int]] | None:
 # a type, or the comma after a declarator
 _BEFORE_NAME = re.compile(r'(?:([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+|,\s*)$')
 _STATEMENTS = frozenset({'return', 'case', 'else', 'do'})
+_COMMA = re.compile(r'\s*,')
+_DECLARES = re.compile(r'\s*(?:layout\s*\([^)]*\)\s*)?([A-Za-z_]\w*)(?:\s*\[[^\]]*\])*\s+[A-Za-z_]')
+
+
+def _is_declaration(masked: str, end: int) -> bool:
+    """Whether the statement that `end` is in declares variables, and so what comes after its commas."""
+    depth, start = 0, end
+    while start:
+        char = masked[start - 1]
+        # the end of a block, or of a list of values that a comma follows
+        if char in ')]' or char == '}' and (depth or _COMMA.match(masked, start)): depth += 1
+        elif char in '([{' and depth: depth -= 1
+        elif not depth and char in ';{}(': break
+        start -= 1
+    m = _DECLARES.match(masked, start, end)
+    return m is not None and m.group(1) not in _STATEMENTS
 
 
 def redeclared(masked: str, names: Iterable[str]) -> Iterator[tuple[str, int]]:
@@ -166,5 +182,6 @@ def redeclared(masked: str, names: Iterable[str]) -> Iterator[tuple[str, int]]:
     for m in re.finditer(rf'(?<![\w.])({"|".join(names)})\s*(?:\[[^\]]*\]\s*)*([=;,)])', masked):
         before = _BEFORE_NAME.search(masked, max(0, m.start() - 80), m.start())
         if before is None: continue
-        if before.group(1) not in _STATEMENTS if before.group(1) else m.group(2) in '=;':
-            yield m.group(1), m.start()
+        if before.group(1): is_declared = before.group(1) not in _STATEMENTS
+        else: is_declared = m.group(2) in '=;' and _is_declaration(masked, before.start())
+        if is_declared: yield m.group(1), m.start()

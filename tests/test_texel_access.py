@@ -80,6 +80,15 @@ def test_a_read(code, glsl):
     ('for (int i = 0; i < 4; i++) _out[q + i] = v;',
      'for (int i = 0; i < 4; i++) imageStore(_out, q + i, tlang_vec4(v));'),
     ('for (;; _out[q] = v) {}', 'for (;; imageStore(_out, q, tlang_vec4(v))) {}'),
+    # after a comma
+    ('_out[q] = v, _out[p] = w;',
+     'imageStore(_out, q, tlang_vec4(v)), imageStore(_out, p, tlang_vec4(w));'),
+    ('int i = 0, j; x = f(a, b), _out[q] = v;',
+     'int i = 0, j; x = f(a, b), imageStore(_out, q, tlang_vec4(v));'),
+    ('for (int i = 0; i < 4; i++, _out[q] = v) {}',
+     'for (int i = 0; i < 4; i++, imageStore(_out, q, tlang_vec4(v))) {}'),
+    ('if (x) {} i++, _out[q] = v;', 'if (x) {} i++, imageStore(_out, q, tlang_vec4(v));'),
+    ('if (x) y = 1; else i++, _out[q] = v;', 'if (x) y = 1; else i++, imageStore(_out, q, tlang_vec4(v));'),
     ('do _out[q] = v; while (x);', 'do imageStore(_out, q, tlang_vec4(v)); while (x);'),
     # over several lines
     ('_out[q]\n    = a\n    + b;', 'imageStore(_out, q, tlang_vec4(\na\n    + b));'),
@@ -105,6 +114,12 @@ def test_a_write(code, glsl):
     '/* _out[q] = v; */',
     'float _a[4]; _a[1] = 2.0;',
     'vec4 _out[2], x; _out[0] = x;',
+    'vec4 x, _out[2]; _out[0] = x;',
+    'vec4 x = f(a, b), _out[2] = vec4[2](x, x); _out[0] = x;',
+    'float x[2] = {1.0, 2.0}, _a[2] = {3.0, 4.0}; _a[0] = x[1];',
+    'const highp vec4 x = v, _a[1] = vec4[1](x); y = _a[0];',
+    'if (z) {} vec4[2] x, _a = x; _a[0] = v;',
+    'for (int i = 0, _b[2] = int[2](1, 2); i < _b[1]; i++) {}',
 ])
 def test_the_rest_is_left_alone(code):
     assert body(code) == code
@@ -166,6 +181,10 @@ def test_macros():
     ('_out[q][0] = 1.0;', 'whole texel'),
     ('_a[q].r = v;', "'_a' is a sampler2D, which takes a whole texel"),
     ('_a[q] *= v;', r"'_a' is a sampler2D, .* in place, .* write it with '='$"),
+    ('_out[q] = _ids[q] = v;', "texel of '_ids' has no value .* a statement of its own"),
+    ('_out[q] = _outs[1][q] = _ids[q] = v;', "texel of '_outs' has no value"),
+    ('x = _out[q] = v;', "texel of '_out' has no value"),
+    ('_out[q] = f(_ids[q] = v);', "texel of '_ids' has no value"),
     ('_shares[1][q] = v;', "'_shares' is a sampler2D array, which can't be written"),
 ])
 def test_a_write_that_cannot_be_says_why(code, words):
@@ -273,6 +292,22 @@ def test_texels_on_the_gpu(gl_ctx, build_manager, make_shader_dir):
     assert struct.unpack('24f', result.read()) == (
         1, 1, 1, 1, 2, 3, 0, 0, 4, 4, 4, 0, 5, 5, 5, 5, 6, 7, 0, 0, 6, 6, 6, 6)
     assert struct.unpack('2I', count.read()) == (7, 1)
+
+
+@pytest.mark.gl
+def test_writes_after_a_comma_on_the_gpu(gl_ctx, build_manager, make_shader_dir):
+    m = build_manager(make_shader_dir({'m.tlang': '''
+uniform writeonly image2D _a;
+uniform writeonly image2D _b;
+[compute(1)] void k() {
+    ivec2 q = ivec2(0);
+    _a[q] = 1.0, _b[q] = vec4(2);
+    for (int i = 1; i < 3; _a[q + ivec2(i, 0)] = i, _b[q + ivec2(i, 0)] = i * 2, i++) {}
+}
+'''})).m
+    a, b = (gl_ctx.texture((3, 1), 1, dtype='f4') for _ in range(2))
+    m.k.dispatch(_a=a, _b=b)
+    assert struct.unpack('3f', a.read()) == (1, 1, 2) and struct.unpack('3f', b.read()) == (2, 2, 4)
 
 
 @pytest.mark.gl
