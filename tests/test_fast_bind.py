@@ -11,6 +11,7 @@ import struct
 import numpy as np
 import pytest
 
+from tlang import Buffer
 from tlang.errors import TlangBindingError
 from tlang.runtime.binding_shadow import TEXTURES
 
@@ -160,3 +161,20 @@ def test_nothing_is_bound_if_a_later_value_does_not_fit(rig):
     with pytest.raises(TlangBindingError): one.bind(scale=5.0, tex=3)
     with pytest.raises(TlangBindingError): one.bind(scale=5.0, offset=(texture(2), 1.0))
     assert one.mglo['scale'].value == 1.0
+
+
+@pytest.mark.gl
+def test_an_equal_tuple_of_textures_is_not_bound_again(rig, make_shader_dir, build_manager):
+    _, _, texture, result = rig
+    source = ('uniform sampler2D _layers[2];\n[buffer] float seen[];\n[compute(1)] void cs() {\n'
+              '    seen[0] = texelFetch(_layers[0], ivec2(0), 0).r;\n'
+              '    seen[1] = texelFetch(_layers[1], ivec2(0), 0).r;\n}\n')
+    kernel = build_manager(make_shader_dir({'layers.tlang': source})).layers.cs
+    a, b, seen = texture(51), texture(102), Buffer(8)
+
+    kernel.dispatch(_layers=(a, b), seen=seen)
+    generation = TEXTURES.generation
+    kernel.dispatch(_layers=(a, b), seen=seen)
+    assert TEXTURES.generation == generation
+    kernel.dispatch(_layers=(b, a), seen=seen)
+    assert np.frombuffer(seen.read(), 'f4') == pytest.approx([0.4, 0.2])

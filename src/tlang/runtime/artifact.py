@@ -292,7 +292,9 @@ class Artifact:
             elif kind == BUFFER:
                 held = ssbos.get(name)
                 same = held is not None and held[0] is value and held[1] == 0 and held[2] == -1
-            elif kind == SAMPLER: same = textures.get(name) is value
+            elif kind == SAMPLER:
+                texture = textures.get(name)
+                same = texture is value or type(value) is tuple and texture == value
             elif kind == IMAGE:
                 image = images.get(name)
                 same = (image is not None and image[0] is value and image[1] is True
