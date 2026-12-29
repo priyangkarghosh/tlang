@@ -19,6 +19,7 @@ from moderngl import Buffer, Context, get_context
 from OpenGL.raw.GL.KHR.shader_subgroup import GL_SUBGROUP_SIZE_KHR
 
 from tlang.compiler.binding_registry import context_limits
+from tlang.compiler.binary_store import BinaryStore
 from tlang.compiler.build_cache import BuildCache, LogCapture, TreeRecord, cache_enabled, tree_key
 from tlang.compiler.compile_ahead import compiled_ahead
 from tlang.compiler.own_names import OwnNames, clashing_arguments
@@ -109,8 +110,10 @@ class ShaderManager(ShaderGroup):
 
         self.cache_status = 'off'
         store: BuildCache | None = None
+        self._binaries: BinaryStore | None = None
         key = ''
         if cache_enabled(cache):
+            self._binaries = BinaryStore(cache_dir)
             try:
                 key = tree_key(
                     sources, constants, version,
@@ -139,8 +142,7 @@ class ShaderManager(ShaderGroup):
             with capture.capture() if store is not None else nullcontext():
                 plans = planner.plan(sources)
             self._failures, self._blocked = planner.failures, planner.blocked
-            with compiled_ahead(ctx, [a for plan in plans.values() for a in plan.all_artifacts()]):
-                self._link(plans)
+            self._link(plans)
             if store is not None and not self._failures:
                 formats, callsites = table.snapshot()
                 store.put(key, TreeRecord(plans, formats, callsites, capture.lines))
@@ -213,15 +215,18 @@ class ShaderManager(ShaderGroup):
         return sources
 
     def _link(self, plans: Mapping[str, ShaderPlan]) -> None:
-        for name, plan in plans.items():
-            try: shader = Shader(self._ctx, plan, self._options)
-            except Exception as e:
-                # tlang's own are logged where they happen
-                if not isinstance(e, TlangError): logger.error("Shader module '%s' failed while linking: %s", name, e)
-                self._failures[name] = [e]
-                continue
-            self._shaders[name] = shader
-            if not shader.ok: self._failures[name] = shader.failures
+        artifacts = [a for plan in plans.values() for a in plan.all_artifacts()]
+        with compiled_ahead(self._ctx, artifacts, self._binaries) as compiled:
+            for name, plan in plans.items():
+                try: shader = Shader(self._ctx, plan, self._options, compiled)
+                except Exception as e:
+                    # tlang's own are logged where they happen
+                    if not isinstance(e, TlangError):
+                        logger.error("Shader module '%s' failed while linking: %s", name, e)
+                    self._failures[name] = [e]
+                    continue
+                self._shaders[name] = shader
+                if not shader.ok: self._failures[name] = shader.failures
 
     def _load(self, record: TreeRecord) -> bool:
         """Links a cached tree, and logs its warnings if all of it links. Returns whether it did.

@@ -365,7 +365,7 @@ def test_disk_store_prunes_oldest_entries_over_the_size_cap(tmp_path, monkeypatc
     for i in range(5):
         store.put(f'{i:064x}', record)
         os.utime(tmp_path / f'{i:064x}.tree', (i + 1, i + 1))
-    build_cache.prune_directory(tmp_path, '*.tree')
+    build_cache.prune_directory(tmp_path)
     total = sum(p.stat().st_size for p in tmp_path.glob('*.tree'))
     assert total <= 0.001 * 1024 * 1024
     assert (tmp_path / f'{4:064x}.tree').exists()
@@ -541,7 +541,7 @@ def test_prune_ignores_fresh_temps_and_removes_stale_ones(tmp_path):
     for path in (young, old):
         path.write_bytes(b'x' * 100)
     os.utime(old, (1, 1))
-    build_cache.prune_directory(tmp_path, '*.tree')
+    build_cache.prune_directory(tmp_path)
     assert young.exists() and not old.exists()
 
 

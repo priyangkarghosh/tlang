@@ -85,7 +85,7 @@ frame.launch(exposure=1.5)  # every frame
 - **printf.** `printf("depth %f\n", d)` in a shader prints from Python when built with `debug=True`,
   and costs nothing otherwise.
 - **Errors that point at your source.** The driver's messages name the line of your `.tlang` file.
-- **Fast startup.** Builds are cached on disk.
+- **Fast startup.** Builds and compiled programs are cached on disk, and an edit compiles only what it changed.
 
 ## Install
 

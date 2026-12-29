@@ -14,10 +14,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Mapping, Sequence
 
 import regex as re
-from moderngl import Context
+from moderngl import ComputeShader, Context, Program
 
 from tlang.compiler.access_scan import scan_writes
 from tlang.compiler.binding_registry import finish_link
+from tlang.compiler.compile_ahead import Compiled
 from tlang.compiler.plan import ArtifactPlan, BuildOptions, ShaderPlan, VariantKey
 from tlang.errors import SourceLocation, TlangCompileError, TlangError, TlangLinkError
 from tlang.frontend.interface_registry import ExternConst, InterfaceDecl
@@ -81,8 +82,11 @@ def _name_modules(message: str, modules: Sequence[str]) -> str:
 class Shader:
     """A module's kernels and pipelines, and what it declares."""
 
-    def __init__(self, ctx: Context, plan: ShaderPlan, options: BuildOptions) -> None:
+    def __init__(
+        self, ctx: Context, plan: ShaderPlan, options: BuildOptions, compiled: Compiled | None = None,
+    ) -> None:
         self._ctx = ctx
+        self._compiled = compiled
         self._name = plan.name
         self._options = options
         self._interfaces = dict(plan.interfaces)
@@ -101,10 +105,11 @@ class Shader:
         self._sources: dict[str, str] = dict(plan.sources)
         self._failures: list[Exception] = list(plan.errors)
 
-        self._variants = {key: Shader(ctx, variant, options) for key, variant in plan.variants.items()}
+        self._variants = {key: Shader(ctx, variant, options, compiled) for key, variant in plan.variants.items()}
         for variant in self._variants.values():
             self._failures += variant._failures
         self._link_all(plan)
+        self._compiled = None  # its binaries aren't needed any more
 
     @property
     def ok(self) -> bool:
@@ -187,13 +192,7 @@ class Shader:
     def _link(self, plan: ArtifactPlan) -> None:
         logger.info("-> Linking %s '%s'", 'kernel' if plan.is_kernel else 'program', plan.name)
         sources = plan.sources
-        linked = self._ctx.compute_shader(sources[ShaderStage.COMP]) if plan.is_kernel else self._ctx.program(
-            vertex_shader=sources.get(ShaderStage.VERT),
-            fragment_shader=sources.get(ShaderStage.FRAG),
-            geometry_shader=sources.get(ShaderStage.GEOM),
-            tess_control_shader=sources.get(ShaderStage.TESC),
-            tess_evaluation_shader=sources.get(ShaderStage.TESE),
-        )
+        linked = self._compiled and self._compiled.program(plan) or self._compile(plan)
         own(linked)
         bindings = finish_link(linked, f'{self._name}.{plan.name}', plan.bindings)
         handle = lambda name: self._handles.get(name, name)
@@ -213,6 +212,17 @@ class Shader:
             artifact._state = plan.state
             self._pipelines[plan.name] = artifact
         self._attach_printf_log(artifact)
+
+    def _compile(self, plan: ArtifactPlan) -> Program | ComputeShader:
+        sources = plan.sources
+        if plan.is_kernel: return self._ctx.compute_shader(sources[ShaderStage.COMP])
+        return self._ctx.program(
+            vertex_shader=sources.get(ShaderStage.VERT),
+            fragment_shader=sources.get(ShaderStage.FRAG),
+            geometry_shader=sources.get(ShaderStage.GEOM),
+            tess_control_shader=sources.get(ShaderStage.TESC),
+            tess_evaluation_shader=sources.get(ShaderStage.TESE),
+        )
 
     def _driver_error(self, plan: ArtifactPlan, message: str) -> TlangError:
         """The driver's `message`, with the line of the .tlang file that it's at."""

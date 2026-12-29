@@ -48,7 +48,8 @@ are in `tlang/__init__.py`.
      │                         reaches (CallGraph) → DCE → allocate bindings,
      │                         for one ShaderPlan per module
      │
-     ├─ compiled_ahead         all of them at once, on the driver's threads
+     ├─ compiled_ahead         the binaries of all programs: from the BinaryStore, or compiled at
+     │                         once on the driver's threads
      │
      └─ Shader                 per kernel and program: link → verify → wrap
             ├─ Kernel          compute entry points
@@ -57,6 +58,11 @@ are in `tlang/__init__.py`.
 
 `TreePlanner` drives it as far as the plans, and `ShaderManager` links those. All of it happens
 when a `ShaderManager` is made. The cache keeps the plans, so a hit only links.
+
+moderngl compiles only from source, one program at a time. So tlang compiles them itself, and loads each binary into
+an empty program that moderngl made (`program_binary.py`). It fills in what moderngl reads of a program by the same
+queries. `BinaryStore` keeps the binaries by a hash of the driver and the sources, so an edit compiles only what it
+changed. Whatever can't be loaded is compiled by moderngl, which also reports the errors.
 
 The cache's key, `tree_key`, hashes all that a build reads: the files, the constants, the options and the driver's
 limits. `_canonical` writes a constant as text that is the same in every process. An object whose classes are all

@@ -41,6 +41,8 @@ MAX_DECOMPRESSED = 256 * 1024 * 1024
 # a temporary file this old is from a write that never ended
 STALE_TEMP_SECONDS = 3600
 TEMP_PREFIX = '.tmp-'
+# the files that it may delete
+ENTRIES = ('*.tree', '*.program')
 # packages that shape the GLSL or its reflection
 DEPENDENCIES = ('jinja2', 'regex', 'moderngl')
 # CPython's Py_TPFLAGS_HEAPTYPE: a class written in Python, not in C
@@ -280,12 +282,26 @@ def _size_limit() -> float:
     return mb * 1024 * 1024
 
 
-def prune_directory(directory: Path, pattern: str) -> None:
+def write_whole(path: Path, blob: bytes) -> None:
+    """Writes a file so that no one reads a part of it. Makes its folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=TEMP_PREFIX, suffix=path.suffix)
+    try:
+        with os.fdopen(fd, 'wb') as f: f.write(blob)
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+
+
+def prune_directory(directory: Path) -> None:
     """Deletes the entries unused longest, once they are over TLANG_CACHE_MAX_MB."""
     limit = _size_limit()
     now = time.time()
     entries = []
-    for path in directory.glob(pattern):
+    # by name, as the folder may be the user's own
+    for path in (path for pattern in ENTRIES for path in directory.glob(pattern)):
         try: st = path.stat()
         except OSError: continue
         if path.name.startswith(TEMP_PREFIX):
@@ -338,17 +354,8 @@ class BuildCache:
     def put(self, key: str, record: TreeRecord) -> None:
         self._remember(key, record)
         try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            blob = encode_record(record, key)
-            fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=TEMP_PREFIX, suffix='.tree')
-            try:
-                with os.fdopen(fd, 'wb') as f: f.write(blob)
-                os.replace(tmp, self._path(key))
-            except BaseException:
-                try: os.unlink(tmp)
-                except OSError: pass
-                raise
-            prune_directory(self.directory, '*.tree')
+            write_whole(self._path(key), encode_record(record, key))
+            prune_directory(self.directory)
         except Exception as e:
             logger.warning("Could not write shader cache entry under %s: %s", self.directory, e)
 

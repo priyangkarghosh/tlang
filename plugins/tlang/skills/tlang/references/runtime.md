@@ -21,7 +21,7 @@ file that makes the call. The rest are keywords:
 | `strict` | `True` | a shader that fails raises, once all have been tried. With `False`, see `shaders.failures` |
 | `keep_sources` | `False` | keeps every stage's GLSL, in `shaders['fx.blur'].sources`. Those that fail are always kept |
 | `debug` | `False` | `printf` prints |
-| `cache` | `True` | reuses the last build if nothing changed. `TLANG_CACHE=0` turns it off too |
+| `cache` | `True` | keeps the build and its compiled programs on disk, for the next start to reuse. `TLANG_CACHE=0` turns it off too |
 
 ## Getting kernels and pipelines
 

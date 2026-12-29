@@ -2,20 +2,26 @@
 # @file          compile_ahead.py
 # @author        Priyangkar Ghosh
 # @created       2026-12-11
-# @description   Compiles programs side by side, on the driver's own threads.
+# @description   Compiles programs side by side, on the driver's own threads, or takes them from a
+#                store.
 # @license       MIT
 # -------------------------------------------------------------
 
+import hashlib
 import logging
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import Iterable, Iterator
 
-from moderngl import Context
+from moderngl import ComputeShader, Context, Program
 from OpenGL import GL
 from OpenGL.GL.ARB.parallel_shader_compile import glMaxShaderCompilerThreadsARB
 from OpenGL.GL.KHR.parallel_shader_compile import glMaxShaderCompilerThreadsKHR
 
+from tlang.compiler.binary_store import BinaryStore
 from tlang.compiler.plan import ArtifactPlan
+from tlang.compiler.program_binary import (
+    ProgramBinary, load_program, loadable, read_binary, takes_binaries,
+)
 from tlang.runtime.gl_raw import call, clear_stale_errors
 from tlang.shader_stages import ShaderStage
 
@@ -33,31 +39,84 @@ _STAGES = {
 }
 
 
-@contextmanager
-def compiled_ahead(ctx: Context, artifacts: Iterable[ArtifactPlan]) -> Iterator[None]:
-    """Within this, moderngl finds the programs in the driver's cache.
+class Compiled:
+    """The programs of a build that are compiled already, by their sources."""
 
-    moderngl compiles one at a time, waiting for each. Any error is left for it to find.
+    def __init__(self, ctx: Context, store: BinaryStore | None) -> None:
+        self._ctx, self._store = ctx, store
+        info = ctx.info
+        names = 'GL_VENDOR', 'GL_RENDERER', 'GL_VERSION'
+        self._driver = ''.join(f'{info.get(name)}\0' for name in names)
+        self.binaries: dict[str, ProgramBinary] = {}
+
+    def key(self, artifact: ArtifactPlan) -> str:
+        """A hash of the driver and all that it compiles."""
+        sources = sorted((stage.value, source) for stage, source in artifact.sources.items())
+        text = self._driver + ''.join(f'{stage}\0{source}\0' for stage, source in sources)
+        return hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+
+    def program(self, artifact: ArtifactPlan) -> Program | ComputeShader | None:
+        """A program of its own for `artifact`, or None if it's still to compile."""
+        if not self.binaries: return None
+        if (binary := self.binaries.get(key := self.key(artifact))) is None: return None
+        program = load_program(self._ctx, binary, artifact.is_kernel)
+        if program is None and self._store is not None: self._store.forget(key)
+        return program
+
+
+@contextmanager
+def compiled_ahead(
+    ctx: Context, artifacts: Iterable[ArtifactPlan], store: BinaryStore | None = None,
+) -> Iterator[Compiled]:
+    """Gives the programs that `store` has or that compile. Any error is left for moderngl to find.
+
+    moderngl compiles one at a time, waiting for each. Within this, it finds those that it still
+    has to compile in the driver's cache.
     """
-    programs: list[int] = []
+    compiled, programs = Compiled(ctx, store), {}
     try:
-        _start(ctx, list(artifacts), programs)
-        for program in programs: GL.glGetProgramiv(program, GL.GL_LINK_STATUS)  # waits
+        _compile(ctx, {compiled.key(a): a for a in artifacts}, store, compiled.binaries, programs)
     except Exception as e:
         logger.info("Compiling one at a time: %s", e)
-    try: yield
+    try: yield compiled
     finally:
-        for program in programs: call(GL.glDeleteProgram, program)
+        for program in programs.values(): call(GL.glDeleteProgram, program)
 
 
-def _start(ctx: Context, artifacts: list[ArtifactPlan], programs: list[int]) -> None:
+def _compile(
+    ctx: Context, artifacts: dict[str, ArtifactPlan], store: BinaryStore | None,
+    binaries: dict[str, ProgramBinary], programs: dict[str, int],
+) -> None:
+    ready: set[str] = set()
+    if takes_binaries(): ready = {key for key, plan in artifacts.items() if loadable(plan)}
+    if store is not None: binaries.update(store.get(ready))
+
+    missing = {key: artifact for key, artifact in artifacts.items() if key not in binaries}
+    _start(ctx, missing, ready, programs)
+    made: dict[str, ProgramBinary] = {}
+    for key, program in programs.items():
+        linked = GL.glGetProgramiv(program, GL.GL_LINK_STATUS)  # waits
+        if not linked or key not in ready: continue
+        if (binary := read_binary(program)) is not None: made[key] = binary
+    binaries.update(made)
+    if store is not None: store.put(made)
+
+
+def _start(
+    ctx: Context, artifacts: dict[str, ArtifactPlan], ready: set[str], programs: dict[str, int],
+) -> None:
     set_threads = next((fn for name, fn in _SET_THREADS.items() if name in ctx.extensions), None)
-    if set_threads is None or len(artifacts) < 2: return
+    # what can't be loaded is compiled twice, which only pays off side by side
+    if set_threads is None or len(artifacts) < 2:
+        artifacts = {key: plan for key, plan in artifacts.items() if key in ready}
+    if not artifacts: return
 
     clear_stale_errors('parallel compile')
-    set_threads(_ALL_THREADS)
-    for artifact in artifacts:
-        programs.append(program := GL.glCreateProgram())
+    if set_threads is not None: set_threads(_ALL_THREADS)
+    for key, artifact in artifacts.items():
+        programs[key] = program = GL.glCreateProgram()
+        if key in ready:
+            GL.glProgramParameteri(program, GL.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL.GL_TRUE)
         for stage, source in artifact.sources.items():
             shader = GL.glCreateShader(_STAGES[stage])
             GL.glShaderSource(shader, source)
