@@ -107,9 +107,9 @@ def view(gl_ctx):
         # a texture, and a view of some of its levels
         t, v = GL.GLuint(), GL.GLuint()
         GL.glCreateTextures(GL.GL_TEXTURE_2D, 1, t)
-        GL.glTextureStorage2D(t, 4, GL.GL_R32UI, 64, 64)
+        GL.glTextureStorage2D(t.value, 4, GL.GL_R32UI, 64, 64)
         GL.glGenTextures(1, v)
-        GL.glTextureView(v, GL.GL_TEXTURE_2D, t, GL.GL_R32UI, first, levels, 0, 1)
+        GL.glTextureView(v.value, GL.GL_TEXTURE_2D, t.value, GL.GL_R32UI, first, levels, 0, 1)
         sizes = (64, 64), (64 >> first, 64 >> first)
         t, v = (gl_ctx.external_texture(g.value, s, 1, 0, 'u4') for g, s in zip((t, v), sizes))
         for x in (t, v): x.filter = 0x2600, 0x2600

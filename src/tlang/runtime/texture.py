@@ -273,11 +273,11 @@ def _colour(size: Size, fmt: _Format, internal: int, levels: int, source: Textur
         if source is None:
             GL.glCreateTextures(target, 1, name)
             forget_name(name.value)
-            GL.glTextureStorage2D(name, levels, internal, *size)
+            GL.glTextureStorage2D(name.value, levels, internal, *size)
         else:
             GL.glGenTextures(1, name)
-            GL.glTextureView(name, target, source.glo, internal, 0, levels, 0, 1)
-        GL.glTextureParameteri(name, GL.GL_TEXTURE_MAX_LEVEL, levels - 1)
+            GL.glTextureView(name.value, target, source.glo, internal, 0, levels, 0, 1)
+        GL.glTextureParameteri(name.value, GL.GL_TEXTURE_MAX_LEVEL, levels - 1)
         ctx = mgl.get_context()
         return ctx.external_texture(name.value, size, fmt.components, 0, fmt.dtype)
     except (GLError, mgl.Error):

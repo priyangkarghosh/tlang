@@ -23,8 +23,8 @@ dependencies = [
     "moderngl>=5.12",
     "jinja2",
     "regex",
-    "PyOpenGL",
-    "PyOpenGL-accelerate",
+    "PyOpenGL>=3.1.9,<4.1",
+    "PyOpenGL-accelerate>=3.1.9,<4.1",
     "numpy",
 ]
 

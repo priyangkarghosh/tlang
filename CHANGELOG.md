@@ -195,6 +195,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the argument.
 - A name that starts with an underscore says how to reach it: `shaders['_util'].group`.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
+- tlang works with PyOpenGL 4.0, where making a `Texture` raised `ctypes.ArgumentError`. It asks for a version of
+  PyOpenGL that it was tested with, from 3.1.9 to 4.0.
 - `Buffer.read_late()` keeps the parts of a buffer apart. Reads of different offsets in one frame gave each other's
   bytes, and reads of different sizes gave none.
 

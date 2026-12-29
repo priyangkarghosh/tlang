@@ -161,6 +161,19 @@ def test_views_share_pixels_and_have_their_own_sampling_state(gl_ctx):
     assert not any(GL.glIsTexture(name) for name in names)
 
 
+@pytest.mark.parametrize('name', ['glTextureStorage2D', 'glTextureView', 'glTextureParameteri'])
+def test_gl_gets_the_names_of_textures_as_ints(gl_ctx, monkeypatch, name):
+    call, given = getattr(GL, name), []
+    def checked(*args):
+        given.extend(args)
+        return call(*args)
+
+    # PyOpenGL 4 refuses a ctypes object where GL wants a number
+    monkeypatch.setattr(GL, name, checked)
+    Texture((4, 4), 'r32ui').view('r32f').release()
+    assert given and all(isinstance(value, int) for value in given)
+
+
 def test_invalid_views_fail_before_gl(gl_ctx):
     t = Texture((4, 4), 'rgba8')
     with pytest.raises(TlangError, match='incompatible'): t.view('rgba16f')
