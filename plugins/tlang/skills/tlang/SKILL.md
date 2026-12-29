@@ -167,8 +167,9 @@ pipelines need no mark. The rules are in `references/resources.md`.
 - `packed.view('rgb9_e5', linear=True)` samples the bits of a 2D `r32ui` texture as RGB. Compatible
   colour views share all mip levels. Graphs track them automatically. Write a mip with `packed.level(i)`.
   Releasing the source releases its views.
-- **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's `pipeline.render(vao)`, not
-  `vao.render()`, which draws with whatever is bound.
+- **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's
+  `pipeline.render(vao, to=texture)`. Without `to=` that ignores the program's `shape`, `blend` and `depth`, and
+  `vao.render()` draws with whatever is bound.
 - **`viewport=(x, y, w, h)` fits the whole picture into part of the target, and `scissor=` crops it.** Set
   `tlang.screen.size` when the window is resized, or draws keep covering its first size.
 - **For a frame of many passes, use a `Graph`**: no barriers to place, and little CPU time.

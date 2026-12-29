@@ -8,6 +8,7 @@
 
 import ctypes
 import warnings
+from contextlib import AbstractContextManager
 from typing import Any, Mapping
 
 from moderngl import Buffer, VertexArray
@@ -16,9 +17,17 @@ from OpenGL import GL
 from tlang.draw_state import DrawState
 from tlang.runtime import gl_raw
 from tlang.runtime.artifact import Artifact
+from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.draw_targets import (
     SHAPES, Colour, Rect, ResolvedDrawState, checked_rect, drawing, rasterize_into, resolve_state,
 )
+
+COMMAND_UINTS = 5  # of an indirect draw, as moderngl steps through them
+
+
+def _with_given(bindings: dict[str, Any], **options: Any) -> dict[str, Any]:
+    """`bindings` with the options given, which without a target are names as any other."""
+    return bindings | {name: value for name, value in options.items() if value is not None}
 
 
 class Pipeline(Artifact):
@@ -116,24 +125,72 @@ class Pipeline(Artifact):
 
     def render(
         self, vao: VertexArray, mode: int | None = None, vertices: int = -1, first: int = 0,
-        instances: int = -1, **bindings: Any,
+        instances: int = -1, *, to: Any = None, clear: bool | Colour | None = None,
+        viewport: Rect | None = None, scissor: Rect | None = None, **bindings: Any,
     ) -> None:
-        """Binds `bindings`, then runs `vao.render()`."""
-        self._prepare(bindings)
-        vao.render(mode, vertices, first, instances)
+        """Binds `bindings`, then runs `vao.render()`.
+
+        With `to` it draws there as `rasterize()` does, with the program's shape, blending and depth
+        test, and takes its `clear`, `viewport` and `scissor`. Without, GL's own state applies.
+        """
+        if to is None:
+            if not (clear is viewport is scissor is None):
+                bindings = _with_given(bindings, clear=clear, viewport=viewport, scissor=scissor)
+            self._prepare(bindings)
+            vao.render(mode, vertices, first, instances)
+            return
+
+        self._check_vertex_array(vao)
+        with self._drawing_vertices(bindings, to, clear, viewport, scissor):
+            vao.mglo.render(self._mode(mode), vertices, first, instances)
 
     def render_indirect(
         self, vao: VertexArray, buffer: Buffer, mode: int | None = None, count: int = -1,
-        first: int = 0, **bindings: Any,
+        first: int = 0, *, to: Any = None, clear: bool | Colour | None = None,
+        viewport: Rect | None = None, scissor: Rect | None = None, **bindings: Any,
     ) -> None:
-        """Binds `bindings`, then runs `vao.render_indirect()`."""
+        """Like `render()`, with `vao.render_indirect()`."""
+        if to is None:
+            if not (clear is viewport is scissor is None):
+                bindings = _with_given(bindings, clear=clear, viewport=viewport, scissor=scissor)
+            self._prepare(bindings)
+            vao.render_indirect(buffer, mode, count, first)
+            return
+
+        self._check_vertex_array(vao)
+        self._check_commands(buffer, count, first)
+        with self._drawing_vertices(bindings, to, clear, viewport, scissor):
+            vao.mglo.render_indirect(buffer.mglo, self._mode(mode), count, first)
+
+    def _drawing_vertices(
+        self, bindings: dict[str, Any], to: Any, clear: bool | Colour | None,
+        viewport: Rect | None, scissor: Rect | None,
+    ) -> AbstractContextManager[None]:
+        viewport, scissor = self._rects(bindings, viewport, scissor)
         self._prepare(bindings)
-        vao.render_indirect(buffer, mode, count, first)
+        clear = False if clear is None else clear
+        return drawing(to, self._state, clear, scissor, self._ctx, viewport)
+
+    def _mode(self, mode: int | None) -> int:
+        return SHAPES[self._state.shape] if mode is None else mode
+
+    def _check_vertex_array(self, vao: Any) -> None:
+        if not isinstance(vao, VertexArray):
+            raise self._error(f'renders a vertex array, not {vao!r:.60}')
+        if is_released(vao): raise self._error('was given a vertex array that was released')
+        if vao.program is self._mglo: return
+        raise self._error("was given another program's vertex array: make it of this pipeline's "
+                          "`mglo`, as in ctx.vertex_array(pipeline.mglo, ...)")
+
+    def _check_commands(self, buffer: Any, count: int, first: int) -> None:
+        if not hasattr(buffer, 'mglo'):
+            raise self._error(f'takes a Buffer of commands, not {buffer!r:.60}')
+        self._check_counts(buffer, 4 * COMMAND_UINTS * first, COMMAND_UINTS * max(count, 1))
 
     def transform(
         self, vao: VertexArray, buffer: Buffer, mode: int | None = None, vertices: int = -1,
         first: int = 0, instances: int = -1, buffer_offset: int = 0, **bindings: Any,
     ) -> None:
-        """Binds `bindings`, then runs `vao.transform()`."""
+        """Binds `bindings`, then runs `vao.transform()`, which draws nothing."""
         self._prepare(bindings)
         vao.transform(buffer, mode, vertices, first, instances, buffer_offset)

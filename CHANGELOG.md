@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   framebuffer. The `shape`, `blend` and `depth` test are settings of `[program(...)]`, whatever GL is set to.
 - `viewport=(x, y, w, h)` on a draw, which fits the whole picture into part of the target, for a split screen, a
   minimap or a letterbox.
+- `pipeline.render()` and `render_indirect()` take `to=`, `clear=`, `viewport=` and `scissor=`. With `to=` they use the
+  program's `shape`, `blend` and `depth`, which they ignored whatever the guide said. Without it they draw as before,
+  with GL's own state. `graph.render()` and `graph.render_indirect()` add such a draw to a `Graph`.
 - `tlang.screen.size` can be set, so that draws cover the window after it is resized.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one. A texture needs no image
   declared beside its sampler to be written, and has one name in Python.

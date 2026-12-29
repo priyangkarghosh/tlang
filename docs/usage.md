@@ -528,11 +528,26 @@ tlang.screen.size = width, height        # in pixels, not in the window's own un
 | `blend` | `off`, `over` (colours multiplied by their alpha), `alpha` (those that aren't) or `add` |
 | `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
 
-A draw uses these whatever GL was set to. After it, blending and the depth test are off.
+`rasterize()` uses these whatever GL was set to. After it, blending and the depth test are off.
 
-For vertex attributes, make a vertex array of `pipeline.mglo` and draw with `pipeline.render(vao, vertices=3)`,
-`render_indirect()` or `transform()`, which are its own with the pipeline's resources bound first. Don't call
-`vao.render()`, which draws with whatever is bound.
+### With a vertex array
+
+For vertex attributes, make a vertex array of `pipeline.mglo` and render it to a target:
+
+```python
+vao = ctx.vertex_array(k.lit.mglo, [(vbo, '3f 3f', 'position', 'normal')])
+k.lit.render(vao, to=[colour, depth], clear=True, camera=camera)
+k.lit.render_indirect(vao, commands, to=[colour, depth])   # five uints a draw, as moderngl reads them
+```
+
+With `to=` such a draw is as `rasterize()` is: it uses the program's `shape`, `blend` and `depth`, and takes `clear=`,
+`viewport=` and `scissor=`. A `mode=` replaces the shape.
+
+**Without `to=` it uses none of them.** `pipeline.render(vao)` binds the pipeline's resources, then draws to the
+framebuffer in use with the vertex array's mode and whatever blending and depth test GL was left at. That is for a
+program that sets GL itself. `pipeline.transform(vao, buffer)` is for transform feedback, which draws nothing.
+
+Don't call `vao.render()`, which draws with whatever is bound.
 
 ## Laying out a frame
 
@@ -565,7 +580,7 @@ first argument. A kernel takes each resource from its dispatch, then from `graph
 | set a uniform every frame | `graph.launch(time=t)` |
 | replace a resource, such as after a resize | `graph.bind(_scene=new)`, or `graph.clear()` and lay it out again |
 | keep last frame's of a texture or buffer | `graph.swap(double)` of a `Double`, whose `now` and `last` the passes use |
-| rasterize between passes | `graph.rasterize(pipeline, 3, to=texture)` |
+| rasterize between passes | `graph.rasterize(pipeline, 3, to=texture)`, or `graph.render(pipeline, vao, to=texture)` |
 | copy or run other code between passes | `graph.call(function, reads=[...], writes=[...])` |
 | bind the pipeline of a draw in `graph.call()` | `pipeline.bind(**graph.bindings)` |
 | let passes that use different parts of one resource, reads included, overlap | `with graph.disjoint():` |

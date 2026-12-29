@@ -29,7 +29,7 @@ from tlang.runtime.graph_ops import (
     Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
 )
 from tlang.runtime.graph_passes import (
-    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, lists_of, resources_of,
+    Access, Call, Dispatch, Draw, Pass, Resource, Shaded, VertexDraw, lists_of, resources_of,
 )
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel, invalidate_bindings
 from tlang.runtime.list import _COMMANDS_COMPLETE, UPDATE_BARRIER, List, _SharedFence
@@ -65,6 +65,8 @@ _BARRIER_LABELS = (
     (int(mgl.TEXTURE_FETCH_BARRIER_BIT), 'TEX'),
     (int(mgl.COMMAND_BARRIER_BIT), 'CMD'),
     (int(mgl.FRAMEBUFFER_BARRIER_BIT), 'FB'),
+    (int(mgl.VERTEX_ATTRIB_ARRAY_BARRIER_BIT), 'VTX'),
+    (int(mgl.ELEMENT_ARRAY_BARRIER_BIT), 'IDX'),
     (UPDATE_BARRIER, 'BUF_UPD'),
     (int(mgl.TEXTURE_UPDATE_BARRIER_BIT), 'TEX_UPD'),
 )
@@ -284,6 +286,36 @@ class Graph:
             pipeline.name, artifact=pipeline, bindings=bindings, indirect=(buffer, offset), to=to,
             options=dict(clear=clear, viewport=viewport, scissor=scissor)))
 
+    def render(
+        self, pipeline: Pipeline, vao: mgl.VertexArray, mode: int | None = None,
+        vertices: int = -1, first: int = 0, instances: int = -1, *, to: Any,
+        clear: bool | Colour = False, viewport: Rect | None = None, scissor: Rect | None = None,
+        **bindings: Any,
+    ) -> None:
+        """Adds a `pipeline.render()` with a target."""
+        self._add_vertices(pipeline, vao, mode, bindings, viewport, scissor, to=to, clear=clear,
+                           size=(vertices, first, instances))
+
+    def render_indirect(
+        self, pipeline: Pipeline, vao: mgl.VertexArray, buffer: Any, mode: int | None = None,
+        count: int = -1, first: int = 0, *, to: Any, clear: bool | Colour = False,
+        viewport: Rect | None = None, scissor: Rect | None = None, **bindings: Any,
+    ) -> None:
+        """Adds a `pipeline.render_indirect()` with a target."""
+        _drawable(pipeline)._check_commands(buffer, count, first)
+        self._add_vertices(pipeline, vao, mode, bindings, viewport, scissor, to=to, clear=clear,
+                           size=(count, first), commands=buffer)
+
+    def _add_vertices(
+        self, pipeline: Pipeline, vao: mgl.VertexArray, mode: int | None, bindings: dict[str, Any],
+        viewport: Rect | None, scissor: Rect | None, *, clear: bool | Colour, **draw: Any,
+    ) -> None:
+        _drawable(pipeline)._check_vertex_array(vao)
+        viewport, scissor = pipeline._rects(bindings, viewport, scissor)
+        self._add_shaded(VertexDraw(
+            pipeline.name, artifact=pipeline, bindings=bindings, vao=vao, mode=pipeline._mode(mode),
+            options=dict(clear=clear, viewport=viewport, scissor=scissor), **draw))
+
     def _add_shaded(self, p: Shaded) -> None:
         p.artifact._check_names(p.bindings)
         if p.artifact.atomic_counters or p.artifact.uniform_blocks:
@@ -402,6 +434,9 @@ class Graph:
         if isinstance(p, Draw):
             if isinstance(p.to, Double): p.to = p.to.now
             p.resources += targets_of(p.to)
+        if isinstance(p, VertexDraw):
+            _check_released((p.vao,))
+            if p.commands is not None: p.resources.append(p.commands)
         _check_released(p.resources)
 
     def _order(self) -> None:
@@ -448,6 +483,9 @@ class Graph:
             other = swapped.get(id(value), value)
             for r, to in zip(resources_of(value), resources_of(other)):
                 place.setdefault(r, set()).add(to)
+        for p in self._passes if swapped else ():
+            if not isinstance(p, VertexDraw): continue
+            for r, _ in p.fixed: place.setdefault(r, set()).add(r)
         taken = [to for places in place.values() for to in places]
         if len(taken) == len(place) == len(set(taken)): return {}
         return {r: ('swapped', 0) for pair in self._swaps for v in pair for r in resources_of(v)}
@@ -502,6 +540,7 @@ class Graph:
                          if name not in names]
         held: dict[int, Any] = {id(r): r for pair in self._swaps for r in pair}
         for p in shaded: held |= {id(r): r for r in p.resources}
+        held |= {id(p.vao): p.vao for p in shaded if isinstance(p, VertexDraw)}
         for p in self._passes:
             if isinstance(p, Call) and p.clear_buffer is not None:
                 held[id(p.clear_buffer)] = p.clear_buffer
@@ -719,6 +758,15 @@ class Graph:
                     if srgb != cur_srgb:
                         ops.append((self._set_srgb, (srgb,)))
                         cur_srgb = srgb
+                    if isinstance(p, VertexDraw):
+                        # moderngl's own, which binds these
+                        for slot in ('program', 'vao', 'draw_indirect'): bound.pop(slot, None)
+                        vao = p.vao.mglo
+                        if p.commands is None: ops.append((vao.render, (p.mode, *p.size)))
+                        else:
+                            commands = take(p.commands).mglo
+                            ops.append((vao.render_indirect, (commands, p.mode, *p.size)))
+                        continue
                     put('vao', pipe._empty.glo, 'glBindVertexArray', pipe._empty.glo)
                     if p.indirect is None:
                         ops.append((

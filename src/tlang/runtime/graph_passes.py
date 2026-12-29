@@ -4,6 +4,7 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import ctypes
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from math import inf
@@ -13,6 +14,7 @@ import moderngl as mgl
 from OpenGL import GL
 
 from tlang.errors import TlangError
+from tlang.runtime import gl_raw
 from tlang.runtime.artifact import Artifact, ImageRecord
 from tlang.runtime.draw_targets import screen, targets_of
 from tlang.runtime.kernel import Kernel
@@ -144,6 +146,39 @@ class Draw(Shaded):
         drawn = [r for target in targets_of(self.to) for r in resources_of(target)]
         return super().find_accesses() + [
             Access(r, 0, inf, True, mgl.FRAMEBUFFER_BARRIER_BIT) for r in drawn]
+
+
+def _vertex_buffers(vao: mgl.VertexArray) -> list[tuple[Resource, int]]:
+    """The buffers of a vertex array, each with the barrier that reading it needs."""
+    before, name = (ctypes.c_int * 1)(), (ctypes.c_int * 1)()
+    gl_raw.call(GL.glGetIntegerv, GL.GL_VERTEX_ARRAY_BINDING, before)
+    gl_raw.call(GL.glBindVertexArray, vao.glo)
+    found: set[tuple[int, int]] = set()
+    try:
+        for at in range(gl_raw.get_integer('GL_MAX_VERTEX_ATTRIBS') or 0):
+            gl_raw.call(GL.glGetVertexAttribiv, at, GL.GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, name)
+            found.add((name[0], mgl.VERTEX_ATTRIB_ARRAY_BARRIER_BIT))
+        gl_raw.call(GL.glGetIntegerv, GL.GL_ELEMENT_ARRAY_BUFFER_BINDING, name)
+        found.add((name[0], mgl.ELEMENT_ARRAY_BARRIER_BIT))
+    finally: gl_raw.call(GL.glBindVertexArray, before[0])
+    return [(('buffer', glo), bits) for glo, bits in sorted(found) if glo]
+
+
+@dataclass(eq=False)
+class VertexDraw(Draw):
+    """A pipeline's run over a vertex array."""
+    vao: Any = None
+    mode: int = 0
+    commands: Any = None  # the buffer of an indirect one
+    fixed: list[tuple[Resource, int]] = field(default_factory=list)  # its buffers, never swapped
+
+    def find_accesses(self) -> list[Access]:
+        self.fixed = _vertex_buffers(self.vao)
+        out = super().find_accesses()
+        out += [Access(r, 0, inf, False, bits) for r, bits in self.fixed]
+        if self.commands is not None:
+            out.append(Access(_resource(self.commands), 0, inf, False, mgl.COMMAND_BARRIER_BIT))
+        return out
 
 
 def _is_written(block_writes: Mapping[str, bool] | None, path: str) -> bool:

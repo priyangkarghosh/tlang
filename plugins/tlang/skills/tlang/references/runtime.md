@@ -201,9 +201,24 @@ tlang.screen.size = width, height        # in pixels, not in the window's own un
 | `blend` | `off`, `over` (colours multiplied by their alpha), `alpha` (those that aren't) or `add` |
 | `depth` | `off`, `less`, `less_equal`, `greater` or `greater_equal` |
 
-For vertex attributes, make a vertex array of `pipeline.mglo` and draw with `pipeline.render(vao, vertices=3)`,
-`render_indirect()` or `transform()`, which are its own with the pipeline's resources bound first. Don't call
-`vao.render()`, which draws with whatever is bound.
+### With a vertex array
+
+For vertex attributes, make a vertex array of `pipeline.mglo` and render it to a target:
+
+```python
+vao = ctx.vertex_array(k.lit.mglo, [(vbo, '3f 3f', 'position', 'normal')])
+k.lit.render(vao, to=[colour, depth], clear=True, camera=camera)
+k.lit.render_indirect(vao, commands, to=[colour, depth])   # five uints a draw, as moderngl reads them
+```
+
+With `to=` such a draw is as `rasterize()` is: it uses the program's `shape`, `blend` and `depth`, and takes `clear=`,
+`viewport=` and `scissor=`. A `mode=` replaces the shape.
+
+**Without `to=` it uses none of them.** `pipeline.render(vao)` binds the pipeline's resources, then draws to the
+framebuffer in use with the vertex array's mode and whatever blending and depth test GL was left at. That is for a
+program that sets GL itself. `pipeline.transform(vao, buffer)` is for transform feedback, which draws nothing.
+
+Don't call `vao.render()`, which draws with whatever is bound.
 
 ## Graph
 
@@ -231,7 +246,8 @@ depend on each other. A launch replays GL calls that were worked out once, so it
 - A kernel may be in it several times. Each dispatch must give the same uniforms.
 - `graph.swap(double)` swaps a `Double` before every launch, for this frame's and last's. See below.
 - `graph.rasterize(pipeline, 3, to=texture)` and `graph.rasterize_indirect(pipeline, counts, to=texture)` add
-  a pipeline's.
+  a pipeline's. `graph.render(pipeline, vao, to=texture)` and `graph.render_indirect(pipeline, vao, commands,
+  to=texture)` add one with a vertex array, and wait for what writes its vertices.
 - `graph.call(function, reads=[...], writes=[...])` runs a function, such as a copy. Without
   `reads`, nothing overlaps it. In it, `pipeline.bind(**graph.bindings)` binds what the graph has.
 - `with graph.disjoint():` lets passes overlap that use different parts of one resource. tlang can't

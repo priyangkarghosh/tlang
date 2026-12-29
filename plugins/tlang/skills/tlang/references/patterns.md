@@ -53,8 +53,14 @@ void fs_main() {
 ```python
 pipeline = shaders.mesh.lit
 vao = ctx.vertex_array(pipeline.mglo, [(vbo, '3f 3f', 'position', 'normal')])
-pipeline.render(vao, camera=tuple(matrix.T.flat))      # of a numpy matrix: GLSL wants its columns
+
+colour, depth = tlang.Texture((w, h), 'rgba8'), tlang.Texture((w, h), 'depth')
+pipeline.render(vao, to=[colour, depth], clear=True,
+                camera=tuple(matrix.T.flat))           # of a numpy matrix: GLSL wants its columns
 ```
+
+`to=` is what makes `depth='less'` count, and the depth texture is what it tests against. Without `to=`, a `render()`
+draws with GL's own state.
 
 ## Another module's functions
 
