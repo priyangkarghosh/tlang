@@ -29,7 +29,7 @@ from tlang.runtime.draw_targets import (
     Colour, Rect, clear_target, framebuffers_without_fbo, target_of, targets_of,
 )
 from tlang.runtime.graph_ops import (
-    Op, SharedOps, UniformWriter, gl_function, texture_runs, uniform_writer,
+    Op, SharedOps, UniformWriter, gl_function, replayed, texture_runs, uniform_writer,
 )
 from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, VertexDraw, lists_of, resources_of,
@@ -620,7 +620,7 @@ class Graph:
                        self._end_barrier_bits)
             for swapped in swaps
         ]
-        self._ops = [[op for _, ops in plan for op in ops] for plan in self._plans]
+        self._ops = [[replayed(op) for _, ops in plan for op in ops] for plan in self._plans]
         self._writes = -1
 
     def _epoch_barriers(self, *, has_pinned_write: bool = False) -> tuple[list[int], int]:

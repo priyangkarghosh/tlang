@@ -3,6 +3,7 @@
 # @description   Graph: the order it finds, and that a launch does what dispatching in turn does.
 # -------------------------------------------------------------
 
+import ctypes
 import random
 
 import numpy as np
@@ -12,7 +13,7 @@ from OpenGL import GL
 from tlang import Double, Graph, ShaderManager, Texture, alias
 from tlang.errors import TlangBindingError, TlangError
 from tlang.runtime.graph import _swapped_in
-from tlang.runtime.graph_ops import gl_function
+from tlang.runtime.graph_ops import gl_function, replayed
 from tlang.runtime.graph_passes import _reports_all
 
 pytestmark = pytest.mark.gl
@@ -988,8 +989,9 @@ def test_graph_call_buffer_clear_emits_native_clear(gl_ctx, k):
     g.launch()
 
     clear_fn = gl_function('glClearNamedBufferData')
-    assert any(fn is clear_fn for fn, _ in g._ops[0])
-    assert not any(fn == g._run for fn, _ in g._ops[0])
+    calls = [fn for _, ops in g._plans[0] for fn, _ in ops]
+    assert any(fn is clear_fn for fn in calls)
+    assert not any(fn == g._run for fn in calls)
     assert held(out) == [5] * N
 
     # growing the buffer rebuilds the native clear with the new glo/size
@@ -997,6 +999,21 @@ def test_graph_call_buffer_clear_emits_native_clear(gl_ctx, k):
     b.write(np.full(N * 2, 9, np.uint32).tobytes())
     g.launch()
     assert held(out) == [5] * N
+
+
+def test_replayed_calls_pass_what_the_signature_says(gl_ctx):
+    del gl_ctx  # GL's functions load with a context
+    range_fn = gl_function('glBindBufferRange')
+    fn, args = replayed((range_fn, (0x90D2, 1, 0xFFFFFFFF, 256, 1 << 33)))
+    assert fn is not range_fn and not fn.argtypes
+    assert args[:3] == (0x90D2, 1, 0xFFFFFFFF)
+    assert [(type(a), a.value) for a in args[3:]] == [
+        (ctypes.c_ssize_t, 256), (ctypes.c_ssize_t, 1 << 33)]
+
+    names = (ctypes.c_uint * 2)(3, 4)
+    assert replayed((gl_function('glBindTextures'), (0, 2, names)))[1] == (0, 2, names)
+    for op in ((range_fn, (1, 2)), (range_fn, (1, 'a', 3, 4, 5)), (print, ('a',))):
+        assert replayed(op) is op  # so that the call itself raises
 
 
 def test_explain_shows_barriers_and_blocking_hazards(gl_ctx, k, buf):

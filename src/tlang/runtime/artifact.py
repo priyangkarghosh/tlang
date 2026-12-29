@@ -17,6 +17,7 @@ import numpy as np
 from moderngl import (
     Buffer, ComputeShader, Context, Program, Texture, Uniform, UniformBlock,
 )
+from _moderngl import InvalidObject
 from OpenGL.GL import (
     GL_ATOMIC_COUNTER_BUFFER, GL_ATOMIC_COUNTER_BUFFER_BINDING, glBindBufferRange, glGetIntegeri_v,
 )
@@ -270,7 +271,7 @@ class Artifact:
         declared = self._declarations
         if declared is None: declared = self.resource_declarations
         plan = self._plan
-        if self._names is not None: self._names.check(given, self)
+        names = self._names
         if self._buffer_source is not None: given = self._with_sourced(given)
 
         changed: list[tuple[str, str, Uniform | None, Any]] = []
@@ -280,12 +281,21 @@ class Artifact:
         images = self._image_bindings
         for name, value in given.items():
             entry = plan.get(name)
-            if entry is None: continue
+            if entry is None:
+                # those it uses need no check of their names
+                if names is not None: names.check(given, self)
+                names = None
+                continue
             kind, uniform = entry
             if kind == UNIFORM:
-                if values_equal(imm.get(name, _NOT_SET), value): continue
+                held = imm.get(name, _NOT_SET)
+                if held is value: continue  # most were given as the same object before
                 t = type(value)
-                if t in _SCALARS or t is tuple and _SCALARS.issuperset(map(type, value)):
+                if t in _SCALARS:
+                    if held != value: changed.append((name, kind, uniform, value))
+                    continue
+                if values_equal(held, value): continue
+                if t is tuple and _SCALARS.issuperset(map(type, value)):
                     changed.append((name, kind, uniform, value))  # numbers need no check of kind
                     continue
                 same = False
@@ -516,12 +526,14 @@ class Artifact:
                     u = units[name]
                     if isinstance(u, tuple):
                         for tex, unit in zip(texture, u, strict=True):
-                            if slots.get(unit) is tex and not is_released(tex): continue
+                            if slots.get(unit) is tex and tex.mglo.__class__ is not InvalidObject:
+                                continue
                             wrote = True
                             tex.use(unit)
                             slots[unit] = tex
                     else:
-                        if slots.get(u) is texture and not is_released(texture): continue
+                        if slots.get(u) is texture \
+                                and texture.mglo.__class__ is not InvalidObject: continue
                         wrote = True
                         texture.use(u)
                         slots[u] = texture

@@ -118,9 +118,39 @@ def uniform_writer(program_glo: int, uniform: Any) -> UniformWriter | None:
 def gl_function(name: str) -> Callable[..., Any]:
     """A GL function by name."""
     # PyOpenGL's wrapper costs more than most of these calls
-    signature = ctypes.CFUNCTYPE(_RESULTS.get(name), *_SIGNATURES[name])
+    fn = _load(name, *_SIGNATURES[name])
+    _names[id(fn)] = name
+    return fn
+
+
+def _load(name: str, *takes: Any) -> Callable[..., Any]:
+    signature = ctypes.CFUNCTYPE(_RESULTS.get(name), *takes)
     if name in _GL_1_1: return signature((name, platform.PLATFORM.GL))
     return signature(platform.PLATFORM.getExtensionProcedure(name.encode()))
+
+
+# by the id of what `gl_function` gave, which it keeps. ctypes' functions have no hash
+_names: dict[int, str] = {}
+_load_untyped = cache(_load)
+
+
+def replayed(op: Op) -> Op:
+    """The same call with its arguments converted once, for one that is made again and again."""
+    # ctypes takes longer to convert arguments than most of these calls take
+    fn, args = op
+    name = _names.get(id(fn))
+    if name is None: return op
+    kinds = _SIGNATURES[name]
+    if len(args) != len(kinds): return op
+    try: return _load_untyped(name), tuple(map(_converted, kinds, args))
+    except TypeError: return op  # the call itself says what is wrong
+
+
+def _converted(kind: Any, value: Any) -> Any:
+    # without a signature an int goes as a C int, which is as good as any type no wider
+    fits = kind is not _F and ctypes.sizeof(kind) <= ctypes.sizeof(ctypes.c_int)
+    if fits and isinstance(value, int): return int(value)
+    return value if isinstance(value, ctypes.Array) or value is None else kind(value)
 
 
 def texture_runs(units: Mapping[int, int | None], stale: Iterable[int]) -> list[dict[int, int]]:

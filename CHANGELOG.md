@@ -85,6 +85,8 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
 - `Texture(size, 'depth', compare='less_equal')` works with a `sampler2DShadow`.
 
 ### Changed
+- `Graph.launch()` takes less CPU time, as the arguments of its GL calls are converted once, when it is laid out. So do
+  `bind()`, `rasterize()` and `dispatch()` when they are given what they were given before.
 - A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
   GLSL reserves names with two underscores together. Python binds it by `name`, as before.
 - A draw's `area=` is called `scissor=`, as it crops the picture. `area=` still works, with a `DeprecationWarning`.
