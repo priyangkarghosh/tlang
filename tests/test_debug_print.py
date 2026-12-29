@@ -427,7 +427,7 @@ def debug_shader(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'dbg.tlang': PRINTF_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=64)
     shader = sm['dbg']
     assert shader is not None
     return sm, shader
@@ -463,7 +463,7 @@ void slow() {
     if (gl_GlobalInvocationID.x < 12u) printf("done");
 }
 '''})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=8)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=8)
     dst = gl_ctx.buffer(reserve=256)
     return sm.stdout, lambda: sm.m.slow.dispatch(4000, dst=dst)
 
@@ -568,7 +568,7 @@ def test_release_mode_has_no_log_block_and_kernel_still_runs(gl_ctx, make_shader
     from tlang import ShaderManager
 
     d = make_shader_dir({'dbg_release.tlang': PRINTF_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), keep_sources=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), keep_sources=True)
     shader = sm['dbg_release']
     assert shader is not None
     assert sm.stdout is None
@@ -601,7 +601,7 @@ def test_overflow_is_reported_and_arrived_records_are_intact(gl_ctx, make_shader
     capacity = 8
     n = 100
     d = make_shader_dir({'dbg_overflow.tlang': PRINTF_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=capacity)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=capacity)
     shader = sm['dbg_overflow']
     assert shader is not None
 
@@ -637,7 +637,7 @@ def test_torn_record_never_decoded_under_live_streaming(gl_ctx, make_shader_dir)
     from tlang import ShaderManager
 
     d = make_shader_dir({'dbg_torn.tlang': PRINTF_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=256)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=256)
     shader = sm['dbg_torn']
     assert shader is not None
     assert sm.stdout.capacity == 256
@@ -679,7 +679,7 @@ void cs_same() {
 }
 '''
     d = make_shader_dir({'dbg_dedup.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=64)
     shader = sm['dbg_dedup']
     kernel = shader.kernels['cs_same']
     out = gl_ctx.buffer(reserve=8 * 4)
@@ -699,7 +699,7 @@ def test_streaming_to_a_custom_sink_and_stopping_cleanly(gl_ctx, make_shader_dir
     from tlang import ShaderManager
 
     d = make_shader_dir({'dbg_stream.tlang': PRINTF_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=64)
     shader = sm['dbg_stream']
     kernel = shader.kernels['cs_printf_single']
     out_b = gl_ctx.buffer(reserve=8 * 4)
@@ -740,7 +740,7 @@ void cs_flood() {
 }
 '''
     d = make_shader_dir({'dbg_rate.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=256)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=256)
     shader = sm['dbg_rate']
     kernel = shader.kernels['cs_flood']
     n = 200
@@ -812,7 +812,7 @@ def test_mixed_type_calls_produce_correct_values_at_every_arity(gl_ctx, make_sha
     from tlang import ShaderManager
 
     d = make_shader_dir({'dbg_mixed.tlang': MIXED_ARITY_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=64)
     shader = sm['dbg_mixed']
     assert shader is not None
 
@@ -846,7 +846,7 @@ def test_an_included_helper_may_print(gl_ctx, make_shader_dir, debug):
     from tlang import ShaderManager
 
     directory = str(make_shader_dir(_PRINTING_TREE))
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=directory, debug=debug, debug_log_capacity=64, keep_sources=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=directory, debug=debug, debug_log_capacity=64, keep_sources=True)
     shader = sm['use']
     shader.kernels['prints'].dispatch(1)
     gl_ctx.finish()

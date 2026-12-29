@@ -83,7 +83,7 @@ void down() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(_out, p, tex
 
 @pytest.fixture
 def k(make_shader_dir, build_manager):
-    sm = build_manager(make_shader_dir(SHADERS), version='460 core')
+    sm = build_manager(make_shader_dir(SHADERS), version='450 core')
     return sm.main
 
 
@@ -175,7 +175,7 @@ def test_bind_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_manag
 uniform vec2 at;
 [compute(1)]
 void put() { dst[0] = uint(at.x); }
-"""}), version='460 core')
+"""}), version='450 core')
     b, g, at = buf(), Graph(gl_ctx), make([1.0, 0.0])
     g.dispatch(sm.c.put, dst=b)
     for x in (1, 5, 6):
@@ -196,7 +196,7 @@ def test_a_launch_sees_a_list_in_a_tuple_changed_in_place(gl_ctx, make_shader_di
 uniform vec2 at[2];
 [compute(1)]
 void put() { dst[0] = uint(at[0].x + at[1].y); }
-"""}), version='460 core')
+"""}), version='450 core')
     b, g, at = buf(), Graph(gl_ctx), ([1.0, 0.0], [0.0, 1.0])
     g.dispatch(sm.c.put, dst=b)
     for x in (1, 5, 6):
@@ -212,7 +212,7 @@ def test_a_launch_sees_a_value_changed_in_place(gl_ctx, make_shader_dir, build_m
 uniform vec2 at;
 [compute(1)]
 void put() { dst[0] = uint(at.x); }
-"""}), version='460 core')
+"""}), version='450 core')
     b, g, at = buf(), Graph(gl_ctx), make([1.0, 0.0])
     g.dispatch(sm.c.put, dst=b)
     for x in (1, 5, 6):
@@ -288,7 +288,7 @@ layout(binding = 5) uniform usampler2D e;
 [compute(1)]
 void put() { ivec2 p = ivec2(0); dst[0] = texelFetch(a, p, 0).x + texelFetch(b, p, 0).x + texelFetch(c, p, 0).x
              + texelFetch(d, p, 0).x + texelFetch(e, p, 0).x; }
-"""}), version='460 core')
+"""}), version='450 core')
     mine, g = tex(), Graph(gl_ctx)
     g.dispatch(sm.c.put, dst=buf(), a=tex(), b=tex(), c=tex(), d=tex(), e=tex())
     mine.use(2)
@@ -573,7 +573,7 @@ def test_a_uniform_may_have_a_dispatch_arguments_name(gl_ctx, make_shader_dir, b
 uniform int offset;
 [compute(1)]
 void put() { dst[0] = uint(offset); }
-"""}), version='460 core')
+"""}), version='450 core')
     b, g = buf(), Graph(gl_ctx)
     g.dispatch(sm.c.put, dst=b, offset=3)
     g.launch()
@@ -603,7 +603,7 @@ uniform int amount;
 [compute(1)]
 void say() { printf("amount %d", amount); }
 """})
-    sm = ShaderManager(ctx=gl_ctx, version='460 core', dir=str(shaders), debug=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(shaders), debug=True)
     g = Graph(gl_ctx)
     g.dispatch(sm.p.say)
     for amount in (3, 4): g.launch(amount=amount)
@@ -617,7 +617,7 @@ def test_a_graph_refuses_an_atomic_counter(gl_ctx, make_shader_dir, build_manage
 layout(binding = 0, offset = 0) uniform atomic_uint hits;
 [compute(1)]
 void tally() { atomicCounterIncrement(hits); }
-"""}), version='460 core')
+"""}), version='450 core')
     with pytest.raises(TlangError, match='tally'): Graph(gl_ctx).dispatch(sm.c.tally, hits=buf())
 
 
@@ -652,7 +652,7 @@ layout(std430) buffer Padded { uint head; layout(offset = 64) uint items[]; } pa
 void put() { padded.items[0] = 1u; }
 [compute(1)]
 void get() { dst[0] = padded.items[0]; }
-"""}), version='460 core')
+"""}), version='450 core')
     a, g = buf(), Graph(gl_ctx)
     g.dispatch(sm.c.put, Padded=a)
     g.dispatch(sm.c.get, Padded=a, dst=buf())
@@ -965,7 +965,7 @@ void read_items_with_shadow() {
 [compute(1)]
 void read_items() { fixed_args.b.x = items[0]; }
 """
-    sm = build_manager(make_shader_dir({'s.tlang': src}), version='460 core')
+    sm = build_manager(make_shader_dir({'s.tlang': src}), version='450 core')
     f, it, g = buf(0), buf(7), Graph(gl_ctx)
     g.dispatch(sm.s.write_a, fixed_args=f)
     g.dispatch(sm.s.write_b, fixed_args=f)
@@ -1025,7 +1025,7 @@ def test_nested_tuple_launch_uniform_is_cached(
 uniform ivec4 boxes[2];
 [compute(1)]
 void put() { dst[0] = uint(boxes[0].x + boxes[1].w); }
-"""}), version='460 core')
+"""}), version='450 core')
     b, g = buf(), Graph(gl_ctx)
     g.dispatch(sm.t.put, dst=b)
     boxes = ((1, 2, 3, 4), (5, 6, 7, 8))

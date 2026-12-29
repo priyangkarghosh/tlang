@@ -37,7 +37,7 @@ def test_one_broken_module_leaves_others_usable_under_strict_false(gl_ctx, make_
         'good_b.tlang': GOOD_B_SRC,
         'broken.tlang': BROKEN_SRC,
     })
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)
 
     good_a = sm['good_a']
     good_b = sm['good_b']
@@ -68,7 +68,7 @@ def test_strict_true_names_every_broken_module(gl_ctx, make_shader_dir):
     })
 
     with pytest.raises(TlangError) as exc_info:
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
 
     msg = str(exc_info.value)
     assert 'broken' in msg
@@ -82,7 +82,7 @@ def test_shader_ok_true_for_healthy_false_for_broken_kernel(gl_ctx, make_shader_
         'good_a.tlang': GOOD_A_SRC,
         'broken.tlang': BROKEN_SRC,
     })
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)
 
     good_a = sm['good_a']
     assert good_a is not None
@@ -101,7 +101,7 @@ def test_fully_healthy_tree_unchanged(gl_ctx, make_shader_dir):
         'good_a.tlang': GOOD_A_SRC,
         'good_b.tlang': GOOD_B_SRC,
     })
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
 
     for name in ('good_a', 'good_b'):
         shader = sm[name]

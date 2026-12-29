@@ -74,4 +74,4 @@ buffer Out {{ float o[]; }};
 void cs() {{ {use} = 1.0; }}
 """})
     with pytest.raises(TlangBindingError, match=message):
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))

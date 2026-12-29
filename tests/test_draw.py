@@ -80,7 +80,7 @@ void store() { _tex[ivec2(gl_GlobalInvocationID.xy)] = _colour; }
 
 @pytest.fixture
 def k(make_shader_dir, build_manager):
-    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core').main
+    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='450 core').main
 
 
 def light(**kwargs) -> Texture:
@@ -749,7 +749,7 @@ def test_what_cant_be_drawn_to_is_refused(gl_ctx, k):
 def test_a_wrong_setting_is_refused(build_manager, make_shader_dir, setting, says):
     text = SHADER.replace("blend='add'", setting)
     with pytest.raises(TlangAttributeError, match=says):
-        build_manager(make_shader_dir({'m.tlang': text}), version='460 core')
+        build_manager(make_shader_dir({'m.tlang': text}), version='450 core')
 
 
 def test_the_screen_prints():
@@ -843,7 +843,7 @@ def test_a_rectangle_that_isnt_one_is_refused(k, rect):
 
 def test_a_uniform_named_as_an_argument_is_still_set(build_manager, make_shader_dir):
     source = SHADER.replace('_colour', 'viewport')
-    plain, t = build_manager(make_shader_dir({'m.tlang': source}), version='460 core').m.plain, light()
+    plain, t = build_manager(make_shader_dir({'m.tlang': source}), version='450 core').m.plain, light()
     plain.rasterize(4, to=t, viewport=(1, 2, 3, 4), scissor=(0, 0, 4, 8))
     assert (pixels(t)[0, :, :4] == [1, 2, 3, 4]).all() and not pixels(t)[0, :, 4:].any()
 

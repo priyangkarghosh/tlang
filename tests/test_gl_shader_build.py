@@ -15,8 +15,10 @@
 import struct
 
 import pytest
+from OpenGL.raw.GL.KHR.shader_subgroup import GL_SUBGROUP_SIZE_KHR
 
 import tlang
+from tlang.runtime import gl_raw
 
 pytestmark = pytest.mark.gl
 
@@ -100,7 +102,7 @@ def main_shader(gl_ctx, tmp_path_factory):
     (d / 'lib.tlang').write_text(LIB_SRC, encoding='utf-8')
     (d / 'main.tlang').write_text(MAIN_SRC, encoding='utf-8')
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'BLOCK_SIZE': 4}, keep_sources=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), constants={'BLOCK_SIZE': 4}, keep_sources=True)
     shader = sm['main']
     assert shader is not None
     return shader
@@ -216,7 +218,7 @@ def test_graphics_program_links_and_binds_ssbo(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'gfx.tlang': GFX_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm['gfx']
     assert shader is not None
 
@@ -231,6 +233,7 @@ def test_a_pipeline_has_the_function_of_each_stage(build_manager, make_shader_di
 
 
 def test_the_subgroup_size_is_a_constant(gl_ctx, make_shader_dir, build_manager):
+    if gl_raw.get_integer(GL_SUBGROUP_SIZE_KHR) is None: pytest.skip('the driver has no subgroups')
     source = """
 [buffer] uint sizes[];
 shared uint held[SUBGROUP_SIZE];
@@ -240,7 +243,7 @@ shared uint held[SUBGROUP_SIZE];
     sizes[1] = held[gl_SubgroupInvocationID];
 }
 """
-    shaders = build_manager(make_shader_dir({'main.tlang': source}), version='460 core')
+    shaders = build_manager(make_shader_dir({'main.tlang': source}), version='450 core')
     kernel, sizes = shaders.main.k, tlang.Buffer(8)
     kernel.dispatch(sizes=sizes)
     assert kernel.local_size == (shaders.subgroup_size, 1, 1)

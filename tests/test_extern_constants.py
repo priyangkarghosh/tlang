@@ -50,7 +50,7 @@ def test_an_if_directive_that_names_one_is_an_error(make_shader_dir, line):
     from tlang import ShaderManager
     files = {'lib.tlang': '[extern] bool FAST = true;\n', 'm.tlang': f'[include(lib)]\n{line}\n#endif\n'}
     with pytest.raises(TlangAttributeError, match=r"^m:2: an #if can't see \[extern\] 'FAST'"):
-        ShaderManager(make_shader_dir(files), ctx=NO_GL, version='460 core')
+        ShaderManager(make_shader_dir(files), ctx=NO_GL, version='450 core')
 
 
 def _text(proc: ShaderProcessor) -> str:
@@ -228,7 +228,7 @@ def test_shader_manager_exposes_resolved_externs(make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': "[extern] int BLOCK_SIZE;\n"})
-    sm = ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), constants={'BLOCK_SIZE': 256})
+    sm = ShaderManager(ctx=NO_GL, version='450 core', dir=str(d), constants={'BLOCK_SIZE': 256})
     shader = sm['demo']
     assert shader is not None
     assert shader.externs['BLOCK_SIZE'].value == 256
@@ -298,7 +298,7 @@ def test_jinja_templating_still_works_alongside_extern(make_shader_dir):
     )
     d = make_shader_dir({'demo.tlang': src})
     sm = ShaderManager(
-        ctx=NO_GL, version='430 core', dir=str(d),
+        ctx=NO_GL, version='450 core', dir=str(d),
         constants={'BLOCK_SIZE': 256, 'DOUBLE': 8},
     )
     shader = sm['demo']
@@ -365,7 +365,7 @@ def test_gl_array_sized_by_extern_constant_compiles(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': EXTERN_ARRAY_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'N': 64})
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), constants={'N': 64})
     shader = sm['demo']
     assert shader is not None
     assert shader.ok

@@ -36,7 +36,7 @@ def kernels(source: str) -> list[str]:
     ("[compute(x=8, x=4)]\n" + KERNEL, "'x' is given twice"),
     ("float x; [compute]\n" + KERNEL, 'at the start of a line'),
     ("[extern] int X = 1; [extern] int Y = 2;\n", 'at the start of a line'),
-    ("#version 460\n", 'tlang writes the #version, so remove it'),
+    ("#version 450\n", 'tlang writes the #version, so remove it'),
     ('# include "math.glsl"\n', r'write \[include\(module\)\]'),
     ("/* the kernel\n[compute]\n" + KERNEL, r"^m:2: a '/\*' here never ends"),
     ('#define X "\n[compute]\n', 'no function follows it'),

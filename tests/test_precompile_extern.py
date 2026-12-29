@@ -192,7 +192,7 @@ def one_axis_shader(gl_ctx, tmp_path_factory):
 
     d = tmp_path_factory.mktemp('one_axis')
     (d / 'demo.tlang').write_text(ONE_AXIS_SRC, encoding='utf-8')
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     return sm.demo
 
 
@@ -202,7 +202,7 @@ def mode_axis_shader(gl_ctx, tmp_path_factory):
 
     d = tmp_path_factory.mktemp('mode_axis')
     (d / 'demo.tlang').write_text(MODE_AXIS_SRC, encoding='utf-8')
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     return sm.demo
 
 
@@ -212,7 +212,7 @@ def two_axis_shader(gl_ctx, tmp_path_factory):
 
     d = tmp_path_factory.mktemp('two_axis')
     (d / 'demo.tlang').write_text(TWO_AXIS_SRC, encoding='utf-8')
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     return sm.demo
 
 
@@ -234,7 +234,7 @@ def test_module_with_no_precompile_axis_is_unaffected(gl_ctx, tmp_path_factory):
     )
     d = tmp_path_factory.mktemp('no_axis')
     (d / 'demo.tlang').write_text(src, encoding='utf-8')
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm['demo']
     kernel = shader.kernels['cs_plain']
     buf = gl_ctx.buffer(reserve=4)

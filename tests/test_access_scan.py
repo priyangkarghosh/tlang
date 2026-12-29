@@ -12,12 +12,12 @@ NAMED = 'layout(std430, binding = 0) buffer Args { uint count; uvec4 groups[]; }
 
 
 def writes(body: str, head: str = BLOCK, before: str = '') -> set[str]:
-    (members,) = scan_writes(f'#version 460\n{head}{before}void main() {{\n{body}\n}}\n')[0].values()
+    (members,) = scan_writes(f'#version 450\n{head}{before}void main() {{\n{body}\n}}\n')[0].values()
     return {name for name, written in members.items() if written}
 
 
 def images(head: str, body: str) -> set[str]:
-    return scan_writes(f'#version 460\n{head}void main() {{ {body} }}')[1]
+    return scan_writes(f'#version 450\n{head}void main() {{ {body} }}')[1]
 
 
 @pytest.mark.parametrize('body', [

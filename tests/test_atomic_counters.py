@@ -204,7 +204,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
     from tlang import ShaderManager
 
     d = make_shader_dir({f'{name}.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     return sm[name]
 
 
@@ -292,7 +292,7 @@ def test_conflicting_pin_raises_at_build_time(gl_ctx, make_shader_dir):
 
     d = make_shader_dir({'conflict_counter.tlang': CONFLICT_SRC})
     with pytest.raises(TlangBindingError):
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
 
 
 UNUSED_COUNTER_SRC = '''\
@@ -417,7 +417,7 @@ def test_a_kernel_reads_back_what_a_pipeline_counted(gl_ctx, make_shader_dir):
     '''
 
     d = make_shader_dir({'draw_counter.tlang': RASTER_SRC, 'readback.tlang': READBACK_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     pipeline = sm['draw_counter'].pipelines['draw']
     reader = sm['readback'].kernels['cs_read']
 

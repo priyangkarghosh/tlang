@@ -129,7 +129,7 @@ def test_int64_atomic_compswap_compiles(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'atomic64.tlang': ATOMIC_INT64_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm['atomic64']
     assert shader is not None
 

@@ -157,7 +157,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
     from tlang import ShaderManager
 
     d = make_shader_dir({f'{name}.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     return sm[name]
 
 
@@ -254,7 +254,7 @@ def test_two_names_pinned_to_same_unit_raises_at_build_time(gl_ctx, make_shader_
 
     d = make_shader_dir({'conflict.tlang': CONFLICT_SRC})
     with pytest.raises(TlangBindingError):
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
 
 
 MIXED_SRC = '''\
@@ -353,7 +353,7 @@ def test_pipeline_bind_texture_routes_correct_texture_via_render(gl_ctx, make_sh
     from tlang import ShaderManager
 
     d = make_shader_dir({'draw.tlang': RASTER_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm['draw']
     pipeline = shader.pipelines['draw']
 

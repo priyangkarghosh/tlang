@@ -128,7 +128,7 @@ shared uint scratch[optics.dirs];
 void cs() { scratch[0] = optics.dirs + uint(optics.trace.steps); data[0] = scratch[0] + uint(optics.flip); }
 '''
     d = make_shader_dir({'cfg.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'optics': given})
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), constants={'optics': given})
     buf = gl_ctx.buffer(data=bytes(4))
     sm.cfg.cs.dispatch(Data=buf)
     assert struct.unpack('I', buf.read(4))[0] == 512 + 256 + 1
@@ -141,7 +141,7 @@ def test_gl_a_build_given_an_object_is_cached(gl_ctx, make_shader_dir, caplog):
 
     def build() -> ShaderManager:
         folder = make_shader_dir({'cfg.tlang': CFG_SRC})
-        return ShaderManager(folder, {'optics': OpticsCfg()}, ctx=gl_ctx, version='430 core')
+        return ShaderManager(folder, {'optics': OpticsCfg()}, ctx=gl_ctx, version='450 core')
 
     build()
     assert 'Could not write' not in caplog.text

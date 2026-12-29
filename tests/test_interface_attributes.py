@@ -338,7 +338,7 @@ def test_cross_module_same_name_different_signature_raises(make_shader_dir):
         ),
     })
     with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=NO_GL, version='450 core', dir=str(d), strict=True)
     msg = str(exc_info.value)
     assert 'VertexOut' in msg
     assert 'a:2' in msg and 'b:2' in msg
@@ -355,4 +355,4 @@ def test_cross_module_identical_signature_is_not_a_conflict(make_shader_dir):
             "void vs_main() { }\n"
         ),
     })
-    ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=True)  # must not raise
+    ShaderManager(ctx=NO_GL, version='450 core', dir=str(d), strict=True)  # must not raise

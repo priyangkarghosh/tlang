@@ -24,7 +24,7 @@ CORPUS = [
     '',
     'void main() { x = 1; }',
     '// line comment\nint a; /* block\n spans \r\n lines */ int b;',
-    '#version 460 core\n#line 1 "mod"\n  #define X 3\nint y = X; // tail',
+    '#version 450 core\n#line 1 "mod"\n  #define X 3\nint y = X; // tail',
     'printf("str with // and /* inside", 1); "esc \\" quote"',
     'unicode: // é中\U0001f600\n/* é\n\U0001f600 */ x',
     '/* unterminated comment\nint z;',
@@ -81,7 +81,7 @@ def _pbd_build(tree: Path, monkeypatch, mask_impl) -> tuple[list, list]:
         constants = ConfigBase.dict.__func__(ShaderConstants)
     finally:
         sys.path.remove(str(tree))
-    ShaderManager(ctx=_FakeCtx(), version='460 core', dir=str(tree / 'shaders'), constants=constants, strict=False, cache=False)
+    ShaderManager(ctx=_FakeCtx(), version='450 core', dir=str(tree / 'shaders'), constants=constants, strict=False, cache=False)
     return masked, artifacts
 
 

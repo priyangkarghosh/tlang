@@ -18,7 +18,7 @@ from tlang.compiler.tree import TreePlanner
 from tlang.errors import TlangAttributeError, TlangError
 
 NO_GL = SimpleNamespace(info={}, extensions=set())
-OPTIONS = BuildOptions(version='430 core')
+OPTIONS = BuildOptions(version='450 core')
 
 SOURCE = '''\
 struct Pair { vec2 a; float b; };

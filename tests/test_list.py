@@ -74,7 +74,7 @@ def test_a_list_that_isnt_one_name_of_any_number_is_refused(src, says):
 def test_writes_to_a_lists_count_and_items_are_seen():
     head = _text("[list] uint ids[];\n")
     body = rewrite_list_counts('uint at = atomicAdd(ids.count, 1u); ids[at] = at;', ['ids'])
-    (written,) = scan_writes(f'#version 460\n{head}void main() {{ {body} }}')[0].values()
+    (written,) = scan_writes(f'#version 450\n{head}void main() {{ {body} }}')[0].values()
     assert written == {'tlang_countids': True, 'ids': True}
 
 
@@ -115,7 +115,7 @@ void pair() { pairs[0] = Pair(pairs.count, vec3(1.0)); }
 
 @pytest.fixture
 def k(gl_ctx, make_shader_dir, build_manager):
-    yield build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core')
+    yield build_manager(make_shader_dir({'main.tlang': SHADER}), version='450 core')
 
 
 def _held(held: List, k, name: str = 'ids') -> tuple[int, list[int]]:

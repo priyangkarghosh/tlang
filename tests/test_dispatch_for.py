@@ -76,7 +76,7 @@ def main_shader(gl_ctx, tmp_path_factory):
     d = tmp_path_factory.mktemp('dispatch_for_project')
     (d / 'main.tlang').write_text(MAIN_SRC, encoding='utf-8')
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm['main']
     assert shader is not None
     return shader
@@ -105,7 +105,7 @@ def test_local_size_resolves_templated_constant(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'templated.tlang': TEMPLATED_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), constants={'BS': 128})
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), constants={'BS': 128})
     shader = sm['templated']
     assert shader is not None
 
@@ -149,7 +149,7 @@ def test_dispatch_for_raises_on_unbound_required_buffer(gl_ctx, make_shader_dir)
     # Fresh, unbound build so this test doesn't depend on bind order against the shared
     # module-scoped kernels used above.
     d = make_shader_dir({'unbound.tlang': MAIN_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm['unbound']
     assert shader is not None
     kernel = shader.kernels['cs_touch']

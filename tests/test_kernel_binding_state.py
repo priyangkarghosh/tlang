@@ -50,7 +50,7 @@ def _build(gl_ctx, make_shader_dir, name, src):
     from tlang import ShaderManager
 
     d = make_shader_dir({f'{name}.tlang': src})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     shader = sm[name]
     assert shader is not None
     return shader

@@ -113,7 +113,7 @@ In Claude Code, install the skill with `/plugin marketplace add priyangkarghosh/
 
 ```bash
 pip install -e .[dev]
-python -m pytest                # needs a GPU
+python -m pytest                # needs OpenGL 4.5
 python -m pytest -m "not gl"    # doesn't
 python scripts/gen_attribute_docs.py  # after changing an attribute
 ```

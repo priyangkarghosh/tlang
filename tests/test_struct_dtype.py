@@ -15,7 +15,7 @@ from tlang.compiler.shader_group import ShaderGroup
 from tlang.compiler.tree import TreePlanner
 
 NO_GL = SimpleNamespace(info={}, extensions=set())
-OPTIONS = BuildOptions(version='430 core')
+OPTIONS = BuildOptions(version='450 core')
 
 # each struct is a buffer's item, as `[buffer] Name itemsName[];`
 STRUCTS = {

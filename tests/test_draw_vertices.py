@@ -47,7 +47,7 @@ void order() { commands[0] = 3u; commands[1] = 1u; commands[2] = 0u; commands[3]
 
 @pytest.fixture
 def k(make_shader_dir, build_manager):
-    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core').main
+    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='450 core').main
 
 
 def light() -> Texture: return Texture((8, 8), 'rgba32f')

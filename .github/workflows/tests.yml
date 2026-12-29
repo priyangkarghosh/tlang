@@ -1,0 +1,56 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # each with the oldest and the newest versions that pyproject.toml allows
+  without-gl:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - versions: oldest
+            pins: moderngl==5.12.0 PyOpenGL==3.1.9 PyOpenGL-accelerate==3.1.9
+          - versions: newest
+            pins: ''
+    name: Without GL, ${{ matrix.versions }} versions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: sudo apt-get update && sudo apt-get install -y libgl1 libegl1
+      - run: pip install -e .[dev] ${{ matrix.pins }}
+      - run: python -m pytest -m "not gl"
+
+  mesa:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - versions: oldest
+            pins: moderngl==5.12.0 PyOpenGL==3.1.9 PyOpenGL-accelerate==3.1.9
+          - versions: newest
+            pins: ''
+    name: On Mesa's software driver, ${{ matrix.versions }} versions
+    # three tests expect finer detail on which part of a buffer is used than Mesa gives
+    continue-on-error: true
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgl1 libegl1 libgl1-mesa-dri
+      - run: pip install -e .[dev] ${{ matrix.pins }}
+      # without a context the tests are skipped, which would pass
+      - run: xvfb-run -a python -c "import moderngl; print(moderngl.create_context(standalone=True, require=450).info['GL_RENDERER'])"
+      - run: xvfb-run -a python -m pytest -m gl

@@ -57,7 +57,7 @@ def _text(src: str) -> str:
 def _planner(
     sources: dict[str, str], constants: dict | None = None, options: BuildOptions | None = None,
 ) -> tuple[TreePlanner, dict]:
-    planner = TreePlanner(NO_GL, options or BuildOptions(version='430 core'), constants or {})
+    planner = TreePlanner(NO_GL, options or BuildOptions(version='450 core'), constants or {})
     return planner, planner.plan(sources)
 
 
@@ -194,7 +194,7 @@ def test_names_that_only_look_like_an_enum_are_left_alone():
     printf("Profile.AIR %d Profile\\n", RADIAL);
     /* Profile.LINEAR
        Profile */'''
-    options = BuildOptions(version='430 core')
+    options = BuildOptions(version='450 core')
     glsl = _code(_source({'lib': LIB, 'main': _kernel(body, above)}, options=options))
     assert 'struct Look { float Profile; int RADIAL; };' in glsl
     assert 'int RADIAL = 3;                          // Profile.RADIAL, in a comment' in glsl

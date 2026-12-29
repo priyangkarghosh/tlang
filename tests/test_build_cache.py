@@ -96,7 +96,7 @@ def _build(gl_ctx, d, constants=None, **kwargs):
 
     kwargs.setdefault('keep_sources', True)
     return ShaderManager(
-        ctx=gl_ctx, version='430 core', dir=str(d),
+        ctx=gl_ctx, version='450 core', dir=str(d),
         constants=dict(CONSTANTS if constants is None else constants), **kwargs,
     )
 
@@ -221,7 +221,7 @@ def test_every_input_invalidates(gl_ctx, make_shader_dir, monkeypatch, change):
     elif change == 'constant_type':
         constants['EXTRA'] = 1.0
     elif change == 'version':
-        kwargs['version'] = '450 core'
+        kwargs['version'] = '440 core'
     elif change == 'keep_sources':
         kwargs['keep_sources'] = False
     elif change == 'strict':
@@ -338,7 +338,7 @@ def test_printf_table_restored_on_a_hit(gl_ctx, make_shader_dir):
     d = make_shader_dir({'pf.tlang': PRINTF_SRC})
     results = []
     for expected in ('miss', 'memo'):
-        sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True, debug_log_capacity=64)
+        sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True, debug_log_capacity=64)
         assert sm.cache_status == expected
         kernel = sm['pf'].kernels['cs_pf']
         kernel.bind(PfOut=gl_ctx.buffer(reserve=4))
@@ -353,8 +353,8 @@ def test_debug_flag_is_part_of_the_key(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'pf.tlang': PRINTF_SRC})
-    ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), debug=True)
+    ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), debug=True)
     assert sm.cache_status == 'miss'
 
 
@@ -638,7 +638,7 @@ def test_constants_whose_text_is_the_same_have_different_keys():
 def test_constants_that_cannot_be_hashed_build_uncached(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
     directory = make_shader_dir({'m.tlang': "[compute(1)]\nvoid k() { int x = {{ f() }}; }\n"})
-    sm = ShaderManager(ctx=gl_ctx, version='460 core', dir=str(directory), constants={'f': lambda: 1}, cache=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(directory), constants={'f': lambda: 1}, cache=True)
     assert sm.cache_status == 'off'
 
 

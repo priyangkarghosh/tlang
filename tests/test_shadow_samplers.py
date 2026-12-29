@@ -42,7 +42,7 @@ void read_both() { for (int i = 0; i < 2; ++i) lit[i] = textureLod(_plains[i], v
 
 @pytest.fixture
 def shaders(build_manager, make_shader_dir):
-    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core')
+    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='450 core')
 
 
 def deep(depth: float = 0.5, **kwargs) -> Texture:

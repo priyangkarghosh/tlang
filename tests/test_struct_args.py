@@ -31,7 +31,7 @@ struct S { int a; int b = 2; int c; };
 def _planner(
     sources: dict[str, str], constants: dict | None = None, options: BuildOptions | None = None,
 ) -> tuple[TreePlanner, dict]:
-    planner = TreePlanner(NO_GL, options or BuildOptions(version='430 core'), constants or {})
+    planner = TreePlanner(NO_GL, options or BuildOptions(version='450 core'), constants or {})
     return planner, planner.plan(sources)
 
 
@@ -262,7 +262,7 @@ def test_an_include_doesnt_see_the_structs_of_the_module_that_includes_it():
 
 
 def test_a_printf_keeps_its_text():
-    options = BuildOptions(version='430 core')
+    options = BuildOptions(version='450 core')
     glsl = _code(_source({'lib': LIB, 'main': _kernel('printf("S(a=1) %d\\n", S(1, c=3).b);')},
                          options=options))
     assert 'S(1, 2, 3).b' in glsl

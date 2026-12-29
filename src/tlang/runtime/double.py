@@ -11,7 +11,7 @@ class Double[T]:
     """Two of a texture or buffer: the newest, and the one before it.
 
     Example:
-        light = Double(lambda: ctx.texture(size, 4, dtype='f2'))
+        light = Double(lambda: Texture(size, 'rgba16f'))
 
         light.swap()
         blur.dispatch_for(w, h, _in=light.last, _out=light.now)

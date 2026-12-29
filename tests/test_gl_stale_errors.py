@@ -165,5 +165,5 @@ void cs_img() { imageStore(img, ivec2(0), vec4(1.0)); }
     br._limits.pop(gl_ctx, None)
     _leave_pending_error(gl_ctx)
     with caplog.at_level(logging.WARNING, logger='tlang'):
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), cache=False)
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), cache=False)
     assert not [r for r in caplog.records if 'not reported' in r.getMessage()]

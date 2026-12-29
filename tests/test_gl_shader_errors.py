@@ -35,7 +35,7 @@ def test_exceeding_stage_block_limit_raises_naming_artifact(gl_ctx, make_shader_
     d = make_shader_dir({'overflow.tlang': src})
 
     with pytest.raises(TlangBindingError) as exc_info:
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
 
     msg = str(exc_info.value)
     assert msg.startswith('overflow.cs_overflow: ')
@@ -49,7 +49,7 @@ def test_compile_error_raises_with_stage_and_entry_point(gl_ctx, make_shader_dir
     d = make_shader_dir({'bad.tlang': src})
 
     with pytest.raises(TlangCompileError) as exc_info:
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
 
     err = exc_info.value
     assert err.entry_point == 'cs_bad'
@@ -63,7 +63,7 @@ def test_compile_error_strict_false_logs_and_continues(gl_ctx, make_shader_dir):
     src = "[compute(1)]\nvoid cs_bad() {\n    int x = ;\n}\n"
     d = make_shader_dir({'bad2.tlang': src})
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)
     with pytest.raises(AttributeError, match="no 'cs_bad', as module 'bad2' failed to build"):
         sm.bad2.cs_bad
 
@@ -89,12 +89,12 @@ void fs_bad() { printf("%d"); }
 [fragment]
 void fs_good() { gl_FragDepth = 0.5; }
 """})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)
     assert [str(e).split()[0] for e in sm.failures['demo']] == ['demo:4:', 'demo:10:']
     shader = sm['demo']
     assert not shader.ok and list(shader.kernels) == ['cs_good'] and list(shader.pipelines) == ['good']
     with pytest.raises(TlangAttributeError, match='demo:4:'):
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
 
 
 def test_a_programs_stage_that_fails_to_compile_is_named(gl_ctx, make_shader_dir):
@@ -108,7 +108,7 @@ void vs() { gl_Position = vec4(0); }
 void fs() { gl_FragDepth = broken_ident; }
 """})
     with pytest.raises(TlangCompileError, match="demo:5: Failed to compile fragment shader 'fs' of program 'p'") as exc_info:
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     err = exc_info.value
     assert err.entry_point == 'fs' and err.stage == 'fragment'
     assert 'broken_ident' in err.source
@@ -127,4 +127,4 @@ def test_an_error_in_glsl_has_its_own_line(gl_ctx, make_shader_dir, attrs, line)
     use = 'float x = a;' if 'float a = ' in attrs else 'float x = b;'
     d = make_shader_dir({'demo.tlang': f"{attrs}[compute]\nvoid cs() {{ {use} }}\n"})
     with pytest.raises(TlangCompileError, match=f'^demo:{line}: '):
-        ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+        ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))

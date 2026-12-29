@@ -171,7 +171,7 @@ def test_gl_coherent_buffer_member_builds_and_dispatches(gl_ctx, make_shader_dir
     d = make_shader_dir({'demo.tlang': COHERENT_BUFFER_SRC.format()})
     from tlang import ShaderManager
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
     sh = sm['demo']
     kernel = sh.kernels['cs_go']
 

@@ -22,7 +22,7 @@ NO_GL = SimpleNamespace(info={}, extensions=set())
 
 def _build(make_shader_dir, files: dict, strict: bool = True):
     d = make_shader_dir(files)
-    return ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=strict)
+    return ShaderManager(ctx=NO_GL, version='450 core', dir=str(d), strict=strict)
 
 
 def test_duplicate_const_raises_naming_both_modules_and_lines(make_shader_dir):

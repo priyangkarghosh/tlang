@@ -12,7 +12,7 @@ def gl_ctx():
     """A standalone GL context, which every test shares."""
     moderngl = pytest.importorskip("moderngl")
     try:
-        ctx = moderngl.create_context(require=430, standalone=True)
+        ctx = moderngl.create_context(require=450, standalone=True)
     except Exception as exc:
         pytest.skip(f"Could not create a standalone GL context: {exc}")
 
@@ -38,7 +38,7 @@ def make_shader_dir(tmp_path):
 def build_manager(gl_ctx):
     """Makes a `ShaderManager` in the shared context."""
 
-    def _build(dir_path, constants=None, strict=True, version="430 core", keep_sources=False):
+    def _build(dir_path, constants=None, strict=True, version="450 core", keep_sources=False):
         from tlang import ShaderManager
 
         return ShaderManager(

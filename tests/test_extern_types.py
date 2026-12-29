@@ -23,7 +23,7 @@ from tlang.errors import TlangAttributeError, TlangSyntaxError
 
 # for a build of modules with no kernels, which links nothing
 NO_GL = SimpleNamespace(info={}, extensions=set())
-OPTIONS = BuildOptions(version='430 core')
+OPTIONS = BuildOptions(version='450 core')
 
 GRID = '''\
 [extern] enum Held : int {
@@ -304,7 +304,7 @@ def test_gl_a_cache_hit_reads_the_same(gl_ctx, make_shader_dir):
     folder = make_shader_dir({'toaster/grid.tlang': GRID, 'main.tlang': KERNEL})
 
     def build() -> ShaderManager:
-        return ShaderManager(folder, {'CELL_PAD': 2}, ctx=gl_ctx, version='430 core')
+        return ShaderManager(folder, {'CELL_PAD': 2}, ctx=gl_ctx, version='450 core')
 
     fresh, hit = build(), build()
     assert (fresh.cache_status, hit.cache_status) == ('miss', 'memo')

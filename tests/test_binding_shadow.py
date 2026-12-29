@@ -43,7 +43,7 @@ void cs_pair() { other_data[1] = 444u; second_data[0] = 555u; }
 @pytest.fixture
 def shader(gl_ctx, make_shader_dir):
     d = make_shader_dir({'shadow.tlang': SRC})
-    sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     s = sm['shadow']
     assert s is not None
     return s
@@ -220,7 +220,7 @@ void cs_qr() { wrap_q[1] = 33u; wrap_r[1] = 44u; }
 def test_indices_shared_through_wrap_and_clash_never_cross_wire(gl_ctx, make_shader_dir, monkeypatch):
     monkeypatch.setitem(gl_ctx.info, 'GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS', 2)
     d = make_shader_dir({'wrapgl.tlang': WRAP_SRC})
-    sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     s = sm['wrapgl']
     assert s is not None
     q, r, qr = s.kernels['cs_q'], s.kernels['cs_r'], s.kernels['cs_qr']
@@ -261,7 +261,7 @@ void cs_y() { rel_y[0] = 6u; }
 @pytest.fixture
 def rel_kernels(gl_ctx, make_shader_dir):
     d = make_shader_dir({'rel.tlang': REL_SRC})
-    sm = tlang.ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     s = sm['rel']
     assert s is not None
     return s.kernels['cs_x'], s.kernels['cs_y']
@@ -319,7 +319,7 @@ void k_a() { imageStore(img, ivec2(0), texelFetch(tex, ivec2(0), 0) + uvec4(1u))
 [compute(1)]
 void k_b() { imageStore(img, ivec2(0), imageLoad(img, ivec2(0)) + texelFetch(tex, ivec2(0), 0)); }
 '''
-    sm = tlang.ShaderManager(ctx=gl_ctx, version='460 core', dir=str(make_shader_dir({'ti.tlang': src})))
+    sm = tlang.ShaderManager(ctx=gl_ctx, version='450 core', dir=str(make_shader_dir({'ti.tlang': src})))
     ka, kb = sm.ti.k_a, sm.ti.k_b
     tex = gl_ctx.texture((1, 1), 1, data=struct.pack('I', 10), dtype='u4')
     img = gl_ctx.texture((1, 1), 1, data=bytes(4), dtype='u4')

@@ -431,7 +431,7 @@ def test_shorthand_handle_colliding_with_an_included_modules_handle_reports_a_us
     from tlang import ShaderManager
 
     with pytest.raises(TlangAttributeError) as exc_info:
-        ShaderManager(ctx=NO_GL, version='430 core', dir=str(d), strict=True)
+        ShaderManager(ctx=NO_GL, version='450 core', dir=str(d), strict=True)
     msg = str(exc_info.value)
     assert 'ptcPositions' in msg
     assert 'base' in msg
@@ -459,7 +459,7 @@ def test_gl_shorthand_buffer_binds_by_handle_and_dispatches(gl_ctx, make_shader_
     d = make_shader_dir({'demo.tlang': BUFFER_SHORTHAND_SRC.format()})
     from tlang import ShaderManager
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
     sh = sm['demo']
     kernel = sh.kernels['cs_go']
 
@@ -494,7 +494,7 @@ def test_gl_same_line_shorthand_buffer_binds_by_handle_and_dispatches(gl_ctx, ma
     d = make_shader_dir({'demo.tlang': SAME_LINE_BUFFER_SHORTHAND_SRC.format()})
     from tlang import ShaderManager
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
     sh = sm['demo']
     kernel = sh.kernels['cs_go']
 

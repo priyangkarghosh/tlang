@@ -41,7 +41,7 @@ def made(gl_ctx, monkeypatch):
 
 
 def build(gl_ctx, d, **kwargs) -> ShaderManager:
-    return ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), cache=False, **kwargs)
+    return ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), cache=False, **kwargs)
 
 
 def test_kernels_and_programs_are_compiled_ahead_and_freed(gl_ctx, make_shader_dir, made):

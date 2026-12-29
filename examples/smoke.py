@@ -32,7 +32,7 @@ def uints(buffer): return np.frombuffer(buffer.read(), np.uint32)
 
 
 checks['every element is counted'] = (uints(counts) == 2).all() and (uints(scratch) == 4).all()
-checks['a buffer of two members'] = list(uints(totals)) == [1, 2]
+checks['a buffer of two members'] = list(uints(totals)[:2]) == [1, 2]
 
 # a frame of three passes
 pattern, invert, picture = (Texture(SIZE, 'rgba16f') for _ in range(3))

@@ -32,7 +32,7 @@ void read() { out_[0] = _field[ivec2(0)].r; }
 
 @pytest.fixture
 def k(make_shader_dir, build_manager):
-    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core').main
+    return build_manager(make_shader_dir({'main.tlang': SHADER}), version='450 core').main
 
 
 @pytest.fixture
@@ -107,4 +107,4 @@ def test_a_missing_one_is_named_as_in_the_shader(k):
 
 
 def test_the_name_means_one_thing_to_every_kernel(k, build_manager, make_shader_dir):
-    assert not build_manager(make_shader_dir({'m.tlang': SHADER}), version='460 core').name_conflicts
+    assert not build_manager(make_shader_dir({'m.tlang': SHADER}), version='450 core').name_conflicts

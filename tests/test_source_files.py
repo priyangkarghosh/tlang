@@ -25,10 +25,10 @@ def test_a_form_feed_is_not_a_line():
 def test_a_byte_order_mark_is_not_part_of_the_source(tmp_path):
     (tmp_path / 'm.tlang').write_bytes(b'\xef\xbb\xbf[include(missing)]\n')
     with pytest.raises(TlangDependencyError, match='missing'):
-        ShaderManager(ctx=NO_GL, version='460 core', dir=str(tmp_path), cache=False)
+        ShaderManager(ctx=NO_GL, version='450 core', dir=str(tmp_path), cache=False)
 
 
 def test_a_file_that_is_not_text_is_named(tmp_path):
     (tmp_path / 'm.tlang').write_bytes(b'// caf\xe9\n')
     with pytest.raises(TlangSyntaxError, match='m.*not UTF-8'):
-        ShaderManager(ctx=NO_GL, version='460 core', dir=str(tmp_path), cache=False)
+        ShaderManager(ctx=NO_GL, version='450 core', dir=str(tmp_path), cache=False)

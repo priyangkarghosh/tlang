@@ -188,7 +188,7 @@ def test_macros():
     ('_shares[1][q] = v;', "'_shares' is a sampler2D array, which can't be written"),
 ])
 def test_a_write_that_cannot_be_says_why(code, words):
-    src = f'#version 460\n#line 1 "lib"\n{UNITS}#line 7 "m"\nvoid main() {{\n    {code}\n}}\n'
+    src = f'#version 450\n#line 1 "lib"\n{UNITS}#line 7 "m"\nvoid main() {{\n    {code}\n}}\n'
     with pytest.raises(TlangSyntaxError, match=words) as error:
         rewrite_texels(src, 'x')
     assert str(error.value).startswith('m:8: ')

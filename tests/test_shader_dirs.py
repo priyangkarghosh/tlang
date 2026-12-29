@@ -42,7 +42,7 @@ def test_modules_merge_across_folders(gl_ctx, tmp_path):
     game = write(tmp_path / 'game', {'fx/kernel.tlang': KERNEL})
     relative = os.path.relpath(game, Path(__file__).parent)
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=[str(engine), relative])
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=[str(engine), relative])
     assert 'lib.math' in sm and 'fx.kernel' in sm
 
     buf = gl_ctx.buffer(data=bytes(4))
@@ -56,7 +56,7 @@ def test_a_name_in_two_folders_raises(tmp_path):
     b = write(tmp_path / 'b', {'fx/blur.tlang': LIB})
 
     with pytest.raises(TlangDependencyError) as err:
-        ShaderManager(ctx=NO_GL, version='430 core', dir=[str(a), str(b)])
+        ShaderManager(ctx=NO_GL, version='450 core', dir=[str(a), str(b)])
     assert str(a / 'fx' / 'blur.tlang') in str(err.value) and str(b / 'fx' / 'blur.tlang') in str(err.value)
 
 
@@ -69,7 +69,7 @@ def test_a_namespace_starts_its_modules_names(gl_ctx, tmp_path):
     engine = write(tmp_path / 'engine', {'lib/math.tlang': LIB, 'fx/kernel.tlang': SPACED})
     game = write(tmp_path / 'game', {'lib/math.tlang': 'uint seven() { return 8u; }\n', 'fx/kernel.tlang': SPACED})
 
-    sm = ShaderManager({'engine': engine, '': [game]}, ctx=gl_ctx, version='430 core')
+    sm = ShaderManager({'engine': engine, '': [game]}, ctx=gl_ctx, version='450 core')
     assert set(sm) == {'engine.lib.math', 'engine.fx.kernel', 'lib.math', 'fx.kernel'}
 
     for kernel in (sm.engine.fx.kernel.run, sm.fx.kernel.run):
@@ -82,7 +82,7 @@ def test_an_include_gives_the_namespace(tmp_path):
     from tlang import ShaderManager
     engine = write(tmp_path / 'engine', {'lib/math.tlang': LIB, 'fx/kernel.tlang': KERNEL})
     with pytest.raises(TlangDependencyError, match='lib.math'):
-        ShaderManager({'engine': engine}, ctx=NO_GL, version='430 core', cache=False)
+        ShaderManager({'engine': engine}, ctx=NO_GL, version='450 core', cache=False)
 
 
 @pytest.mark.parametrize('space', ['a-b', 'a.', '1a', 'a/b'])
@@ -90,4 +90,4 @@ def test_a_namespace_that_no_include_could_name_raises(tmp_path, space):
     from tlang import ShaderManager
     engine = write(tmp_path / 'engine', {'lib/math.tlang': LIB})
     with pytest.raises(TlangDependencyError, match='namespace'):
-        ShaderManager({space: engine}, ctx=NO_GL, version='430 core')
+        ShaderManager({space: engine}, ctx=NO_GL, version='450 core')

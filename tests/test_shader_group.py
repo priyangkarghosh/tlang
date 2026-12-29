@@ -28,7 +28,7 @@ def shaders(gl_ctx, make_shader_dir):
         'optics/probes/order.tlang': kernel_src('probe_order'),
         'render/present.tlang': kernel_src('present'),
     })
-    return ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    return ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
 
 
 def test_group_holds_the_kernels_under_its_prefix(shaders):
@@ -70,7 +70,7 @@ def test_bind_reaches_every_kernel(gl_ctx, shaders):
 def test_a_name_two_modules_share_raises(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
     d = make_shader_dir({'a/one.tlang': kernel_src('same'), 'a/two.tlang': kernel_src('same')})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     with pytest.raises(AttributeError, match="'same' is in both"):
         sm.a.same
     assert sm.a.one.same is not sm.a.two.same
@@ -113,7 +113,7 @@ VARIANT_SRC = (
 def variant_shaders(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
     d = make_shader_dir({'cascade/reciprocal.tlang': VARIANT_SRC, 'cascade/one.tlang': kernel_src('plain')})
-    return ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    return ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
 
 
 def test_index_picks_a_variant_in_declaration_order(gl_ctx, variant_shaders):
@@ -148,6 +148,6 @@ def test_a_module_wins_over_a_kernel_of_its_name(gl_ctx, make_shader_dir):
     from tlang import Kernel, ShaderGroup
     from tlang import ShaderManager
     d = make_shader_dir({'render/present.tlang': kernel_src('present')})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     assert isinstance(sm.render.present, ShaderGroup)
     assert isinstance(sm.render.present.present, Kernel)

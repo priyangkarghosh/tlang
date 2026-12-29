@@ -43,7 +43,7 @@ def test_default_build_drops_healthy_sources(gl_ctx, make_shader_dir):
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': HEALTHY_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
     sh = sm['demo']
     assert sh is not None and sh.ok
 
@@ -55,7 +55,7 @@ def test_keep_sources_true_retains_everything_with_line_directives(gl_ctx, make_
     from tlang import ShaderManager
 
     d = make_shader_dir({'demo.tlang': HEALTHY_SRC})
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), keep_sources=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), keep_sources=True)
     sh = sm['demo']
     assert sh is not None and sh.ok
 
@@ -73,7 +73,7 @@ def test_failed_entry_point_source_is_retained_under_default(gl_ctx, make_shader
     # strict=False: the tree still builds, with the broken kernel simply absent from
     # `sh.kernels` and its error collected in `sh.failures` / `sm.failures` instead of
     # raised -- must remain fully diagnosable with keep_sources left at its default.
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)
     sh = sm['demo']
     assert sh is not None and not sh.ok
 
@@ -109,8 +109,8 @@ void cs_extra_{i}() {{
     )
 
     d = make_shader_dir({'demo.tlang': big_src})
-    sm_default = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d))
-    sm_keep = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), keep_sources=True)
+    sm_default = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d))
+    sm_keep = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), keep_sources=True)
 
     def retained_bytes(sm) -> int:
         return sum(
@@ -134,7 +134,7 @@ def test_a_failed_kernels_error_has_the_source_the_driver_got(gl_ctx, make_shade
 [compute(1)]
 void cs_bad() { data[0] = broken_ident; }
 """})
-    sh = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)['demo']
+    sh = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)['demo']
     [err] = sh.failures
     assert 'binding = ' in err.source
     assert err.source == sh.sources['cs_bad']
@@ -154,6 +154,6 @@ void fs_bad() { gl_FragDepth = early.x + broken_ident; }
 [fragment]
 void fs_good() { gl_FragDepth = late.x; }
 """})
-    sh = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=False)['demo']
+    sh = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=False)['demo']
     assert 'good' in sh.pipelines and 'bad' not in sh.pipelines
     assert 'binding = 1' in sh.sources['vs']

@@ -33,7 +33,7 @@ layout(binding=0, offset=4) uniform atomic_uint misses;
 
 @pytest.fixture
 def k(gl_ctx, make_shader_dir, build_manager):
-    yield build_manager(make_shader_dir({'main.tlang': SHADER}), version='460 core').main
+    yield build_manager(make_shader_dir({'main.tlang': SHADER}), version='450 core').main
     assert gl_ctx.error == 'GL_NO_ERROR'
 
 

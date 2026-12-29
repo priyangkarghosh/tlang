@@ -93,7 +93,7 @@ def test_gl_struct_buffers_bind_by_instance_and_dispatch(gl_ctx, make_shader_dir
     d = make_shader_dir({'lib.tlang': GL_LIB_SRC, 'main.tlang': GL_MAIN_SRC})
     from tlang import ShaderManager
 
-    sm = ShaderManager(ctx=gl_ctx, version='430 core', dir=str(d), strict=True)
+    sm = ShaderManager(ctx=gl_ctx, version='450 core', dir=str(d), strict=True)
     kernel = sm['main'].kernels['cs_sum']
     assert {'counts', 'pairList', 'pairListPrev'} <= set(kernel.bindings)
 
