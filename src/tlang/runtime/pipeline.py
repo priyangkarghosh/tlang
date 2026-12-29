@@ -7,6 +7,7 @@
 # -------------------------------------------------------------
 
 import ctypes
+import warnings
 from typing import Any, Mapping
 
 from moderngl import Buffer, VertexArray
@@ -16,7 +17,7 @@ from tlang.draw_state import DrawState
 from tlang.runtime import gl_raw
 from tlang.runtime.artifact import Artifact
 from tlang.runtime.draw_targets import (
-    SHAPES, Colour, Rect, ResolvedDrawState, drawing, rasterize_into, resolve_state,
+    SHAPES, Colour, Rect, ResolvedDrawState, checked_rect, drawing, rasterize_into, resolve_state,
 )
 
 
@@ -53,33 +54,60 @@ class Pipeline(Artifact):
 
     def rasterize(
         self, vertices: int, /, *, to: Any, instances: int = 1, clear: bool | Colour = False,
-        area: Rect | None = None, **bindings: Any,
+        viewport: Rect | None = None, scissor: Rect | None = None, area: Rect | None = None,
+        **bindings: Any,
     ) -> None:
         """Binds `bindings`, then draws this many vertices, which the shader makes.
 
         `to` is a `Texture`, several, or `tlang.screen`. `clear` empties it first, or fills it with
-        a colour. `area` is the (x, y, width, height) drawn to, all of it by default.
+        a colour. `viewport` is the (x, y, width, height) that the picture is fitted into, and
+        `scissor` the one it is cropped to. `area` is the old name of `scissor`.
         """
+        if not (viewport is scissor is area is None):
+            viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
-        rasterize_into(self._ctx, to, self._draw_state(), clear, area, vao.mglo, vertices, instances)
+        rasterize_into(self._ctx, to, self._draw_state(), clear, viewport, scissor, vao.mglo,
+                       vertices, instances)
 
     def rasterize_indirect(
         self, buffer: Any, offset: int = 0, /, *, to: Any, clear: bool | Colour = False,
-        area: Rect | None = None, **bindings: Any,
+        viewport: Rect | None = None, scissor: Rect | None = None, area: Rect | None = None,
+        **bindings: Any,
     ) -> None:
         """Like `rasterize()`, with the counts at `offset` bytes in `buffer`.
 
         They are four uints: vertices, instances, first vertex and first instance.
         """
         self._check_counts(buffer, offset, 4)
+        if not (viewport is scissor is area is None):
+            viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
-        with drawing(to, self._state, clear, area, self._ctx):
+        with drawing(to, self._state, clear, scissor, self._ctx, viewport):
             # moderngl draws with index counts
             gl_raw.clear_stale_errors('draw')
             GL.glUseProgram(self.glo)
             GL.glBindVertexArray(vao.glo)
             GL.glBindBuffer(GL.GL_DRAW_INDIRECT_BUFFER, buffer.glo)
             GL.glDrawArraysIndirect(SHAPES[self._state.shape], ctypes.c_void_p(offset))
+
+    def _rects(
+        self, bindings: dict[str, Any], viewport: Rect | None, scissor: Rect | None,
+        area: Rect | None = None,
+    ) -> tuple[Rect | None, Rect | None]:
+        """The viewport and scissor. One that the shader declares as a name goes in `bindings`."""
+        declared = self.resource_declarations
+        if viewport is not None and 'viewport' in declared:
+            bindings['viewport'], viewport = viewport, None
+        if scissor is not None and 'scissor' in declared:
+            bindings['scissor'], scissor = scissor, None
+
+        if area is not None:
+            if scissor is not None:
+                raise self._error('takes scissor= or area=, its old name, and not both')
+            warnings.warn("a draw's area= is called scissor=", DeprecationWarning, stacklevel=3)
+            scissor = area
+        return (None if viewport is None else checked_rect('viewport=', viewport),
+                None if scissor is None else checked_rect('scissor=', scissor))
 
     def _prepared(self, bindings: dict[str, Any]) -> VertexArray:
         self._prepare(bindings)

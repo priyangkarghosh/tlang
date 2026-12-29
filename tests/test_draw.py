@@ -25,6 +25,14 @@ uniform sampler2D _tex;
 [buffer] float items[];
 [buffer] uint counts[];
 
+[varyings] struct Place { vec2 at; };
+
+[vertex] [out(Place)]
+void placed() {
+    at = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+    gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0);
+}
+
 [vertex]
 void corner() {
     vec2 at = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
@@ -33,6 +41,9 @@ void corner() {
 
 [fragment] [glsl(out vec4 colour;)]
 void flat_() { colour = _colour; }
+
+[fragment] [in(Place)] [glsl(out vec4 colour;)]
+void ramp() { colour = vec4(at.x < 0.5 ? 1.0 : 2.0); }
 
 [fragment] [glsl(out vec4 colour;)]
 void listed() { colour = vec4(items[0]); }
@@ -45,6 +56,7 @@ void adds() { colour = _tex[ivec2(0)]; _tex[ivec2(0)] = colour + 1.0; }
 
 [program('reads_and_writes', vertex='corner', fragment='adds', shape='triangle_strip')]
 [program('plain', vertex='corner', fragment='flat_', shape='triangle_strip')]
+[program('halves', vertex='placed', fragment='ramp', shape='triangle_strip')]
 [program('added', vertex='corner', fragment='flat_', shape='triangle_strip', blend='add')]
 [program('nearest', vertex='corner', fragment='flat_', shape='triangle_strip', depth='less')]
 [program('farthest', vertex='corner', fragment='flat_', shape='triangle_strip', depth='greater')]
@@ -332,7 +344,7 @@ def test_drawing_to_a_texture(k):
     assert (pixels(t) == [3, 4, 5, 6]).all()
     k.added.rasterize(4, to=t, _colour=(1, 1, 1, 1), clear=True)
     assert (pixels(t) == 1).all()
-    k.added.rasterize(4, to=t, _colour=(1, 1, 1, 1), clear=(5, 5, 5, 5), area=(0, 0, 4, 8))
+    k.added.rasterize(4, to=t, _colour=(1, 1, 1, 1), clear=(5, 5, 5, 5), scissor=(0, 0, 4, 8))
     assert (pixels(t)[0, :, :4] == 6).all() and (pixels(t)[0, :, 4:] == 5).all()
 
 
@@ -515,3 +527,94 @@ def test_consecutive_draws_in_a_graph_reuse_framebuffer_and_state(gl_ctx, k):
     assert len(blend_ops) == 1
     assert gl_ctx.fbo is other
     assert np.allclose(pixels(t), (111, 222, 333, 444))
+
+
+def test_a_viewport_fits_the_picture_and_a_scissor_crops_it(k):
+    t = light()
+    k.halves.rasterize(4, to=t, clear=True, viewport=(4, 0, 4, 8))
+    assert (pixels(t)[0, :, :, 0] == [0, 0, 0, 0, 1, 1, 2, 2]).all()
+    k.halves.rasterize(4, to=t, clear=True, scissor=(2, 0, 4, 8))
+    assert (pixels(t)[0, :, :, 0] == [0, 0, 1, 1, 2, 2, 0, 0]).all()
+    k.halves.rasterize(4, to=t, clear=True, viewport=(4, 0, 4, 8), scissor=(0, 0, 6, 8))
+    assert (pixels(t)[0, :, :, 0] == [0, 0, 0, 0, 1, 1, 0, 0]).all()
+    k.halves.rasterize(4, to=t, clear=True)
+    assert (pixels(t)[0, :, :, 0] == [1, 1, 1, 1, 2, 2, 2, 2]).all()
+
+
+def test_an_indirect_draw_takes_a_viewport_and_a_scissor(k):
+    t, counts = light(), Buffer(np.array([4, 1, 0, 0], np.uint32))
+    k.halves.rasterize_indirect(counts, to=t, viewport=(4, 0, 4, 8), scissor=(0, 0, 6, 8))
+    assert (pixels(t)[0, :, :, 0] == [0, 0, 0, 0, 1, 1, 0, 0]).all()
+    k.halves.rasterize_indirect(counts, to=t)
+    assert (pixels(t)[0, :, :, 0] == [1, 1, 1, 1, 2, 2, 2, 2]).all()
+
+
+def test_a_draws_viewport_ends_with_it(gl_ctx, k):
+    other = gl_ctx.framebuffer([gl_ctx.texture((8, 8), 4)])
+    other.viewport = 1, 2, 3, 4
+    other.use()
+    k.plain.rasterize(4, to=light(), viewport=(0, 0, 2, 2))
+    assert tuple(GL.glGetIntegerv(GL.GL_VIEWPORT)) == (1, 2, 3, 4)
+    k.plain.rasterize(4, to=other, viewport=(0, 0, 2, 2))
+    assert other.viewport == tuple(GL.glGetIntegerv(GL.GL_VIEWPORT)) == (1, 2, 3, 4)
+    with pytest.raises(Exception): k.plain.rasterize(4, to=other, viewport=(0, 0, 2, 2), clear='red')
+    assert other.viewport == (1, 2, 3, 4)
+
+
+def test_viewports_and_scissors_in_a_graph_match_the_draws(gl_ctx, k):
+    rng = np.random.default_rng(8)
+
+    def rect() -> tuple[int, ...] | None:
+        return None if rng.random() < 0.4 else tuple(int(n) for n in rng.integers(0, 9, 4))
+
+    for _ in range(20):
+        ours, theirs, g = [light(), light()], [light(), light()], Graph()
+        for _ in range(6):
+            to, colour = rng.integers(2), tuple(float(n) for n in rng.integers(1, 9, 4))
+            options = dict(viewport=rect(), scissor=rect(), clear=bool(rng.random() < 0.3))
+            program = k.added if rng.random() < 0.5 else k.plain
+            program.rasterize(4, to=theirs[to], _colour=colour, **options)
+            g.rasterize(program, 4, to=ours[to], _colour=colour, **options)
+        g.launch()
+        for a, b in zip(ours, theirs): assert (pixels(a) == pixels(b)).all()
+
+
+def test_area_is_the_old_name_of_scissor(k):
+    t = light()
+    for draw in (lambda **o: k.halves.rasterize(4, to=t, clear=True, **o),
+                 lambda **o: Graph().rasterize(k.halves, 4, to=t, **o)):
+        with pytest.warns(DeprecationWarning, match='called scissor=') as warned: draw(area=(2, 0, 4, 8))
+        assert warned[0].filename == __file__
+        with pytest.raises(TlangError, match='scissor= or area='):
+            draw(area=(2, 0, 4, 8), scissor=(2, 0, 4, 8))
+    assert (pixels(t)[0, :, :, 0] == [0, 0, 1, 1, 2, 2, 0, 0]).all()
+
+
+@pytest.mark.parametrize('rect', [(0, 0, 4), 4, (0, 0, -1, 4), (0, 0, 'x', 4)])
+def test_a_rectangle_that_isnt_one_is_refused(k, rect):
+    for name in ('viewport', 'scissor'):
+        with pytest.raises(TlangError, match=rf'{name}= is \(x, y, width, height\)'):
+            k.plain.rasterize(4, to=light(), **{name: rect})
+
+
+def test_a_uniform_named_as_an_argument_is_still_set(build_manager, make_shader_dir):
+    source = SHADER.replace('_colour', 'viewport')
+    plain, t = build_manager(make_shader_dir({'m.tlang': source}), version='460 core').m.plain, light()
+    plain.rasterize(4, to=t, viewport=(1, 2, 3, 4), scissor=(0, 0, 4, 8))
+    assert (pixels(t)[0, :, :4] == [1, 2, 3, 4]).all() and not pixels(t)[0, :, 4:].any()
+
+
+def test_the_screen_is_drawn_to_at_the_size_it_was_told(gl_ctx, k, monkeypatch):
+    window = gl_ctx.framebuffer([gl_ctx.texture((8, 8), 4, dtype='f4')])
+    window.viewport = 0, 0, 4, 4  # as big as it was when the context was made
+    monkeypatch.setattr(gl_ctx, '_screen', window)
+
+    def covered() -> int:
+        k.plain.rasterize(4, to=tlang.screen, clear=True)
+        return int(np.frombuffer(window.read(components=1, dtype='f4'), np.float32).sum())
+
+    assert tlang.screen.size == (4, 4) and covered() == 16
+    tlang.screen.size = 8, 6
+    assert tlang.screen.size == (8, 6) and covered() == 48
+    gl_ctx.screen.viewport = 0, 0, 2, 2
+    assert tlang.screen.size == (2, 2) and covered() == 4

@@ -57,16 +57,41 @@ def resolve_state(state: DrawState) -> ResolvedDrawState:
 
 
 class Screen:
-    """The window, as `tlang.screen`."""
+    """The window, as `tlang.screen`.
+
+    Example:
+        tlang.screen.size = glfw.get_framebuffer_size(window)  # when the window is resized
+    """
 
     @property
     def size(self) -> tuple[int, int]:
-        return mgl.get_context().screen.size
+        """What draws cover, in pixels. Set it when the window is resized, as GL doesn't say."""
+        *_, width, height = _window(mgl.get_context()).viewport
+        return width, height
+
+    @size.setter
+    def size(self, size: tuple[int, int]) -> None:
+        width, height = size
+        _window(mgl.get_context()).viewport = 0, 0, width, height
 
     def __repr__(self) -> str: return '<the screen>'
 
 
 screen = Screen()
+
+
+def _window(ctx: mgl.Context) -> mgl.Framebuffer:
+    if ctx.screen is None: raise TlangError("there's no window, so no screen to draw to")
+    return ctx.screen
+
+
+def checked_rect(name: str, rect: Any) -> Rect:
+    """An (x, y, width, height) in whole numbers."""
+    try: x, y, width, height = map(int, rect)
+    except (TypeError, ValueError): width = height = -1
+    if width >= 0 and height >= 0: return x, y, width, height
+    raise TlangError(f'{name} is (x, y, width, height), not {rect!r}')
+
 
 # by the textures drawn to: (framebuffer, is_srgb)
 _framebuffers: dict[tuple[Any, ...], tuple[mgl.Framebuffer, bool]] = {}
@@ -95,9 +120,7 @@ def _framebuffer_and_srgb(to: Any, ctx: mgl.Context) -> tuple[mgl.Framebuffer, b
         if (entry := _single_fb.get(to)) is not None: return entry
         if isinstance(to, mgl.Framebuffer): return to, False
         if to is screen:
-            if (window := ctx.screen) is None:
-                raise TlangError("there's no window, so no screen to draw to")
-            return window, False
+            return _window(ctx), False
         targets = (to,)
         entry = _framebuffers.get(targets)
         if entry is None:
@@ -134,8 +157,8 @@ def _make(targets: Sequence[Any]) -> mgl.Framebuffer:
 
 
 def rasterize_into(
-    ctx: mgl.Context, to: Any, resolved: ResolvedDrawState, clear: bool | Colour, area: Rect | None,
-    vao_mglo: Any, vertices: int, instances: int,
+    ctx: mgl.Context, to: Any, resolved: ResolvedDrawState, clear: bool | Colour,
+    viewport: Rect | None, scissor: Rect | None, vao_mglo: Any, vertices: int, instances: int,
 ) -> None:
     """Sets target and draw state, renders `vao_mglo`, and restores previous FBO and GL defaults."""
     fb, srgb = _framebuffer_and_srgb(to, ctx)
@@ -147,14 +170,16 @@ def rasterize_into(
     fb_mglo = fb.mglo
     same_fb = not gone and used is fb_mglo
     blend, depth = resolved.blend, resolved.depth
+    whole = None if viewport is None else fb_mglo.viewport
     try:
         if not same_fb:
             ctx.fbo = fb
             fb_mglo.use()
+        if viewport is not None: fb_mglo.viewport = viewport
         if fb_mglo.scissor is not None: fb_mglo.scissor = None
         if clear is not False:
             fb.clear(color=() if clear is True else clear, depth=resolved.farthest)
-        if area is not None: fb.scissor = area
+        if scissor is not None: fb_mglo.scissor = scissor
         # GL's own aren't kept, as reading them makes the driver finish its work
         if resolved.disable_mask: ctx.disable(resolved.disable_mask)
         if resolved.enable_mask: ctx.enable(resolved.enable_mask)
@@ -167,7 +192,8 @@ def rasterize_into(
         if blend: ctx.blend_func = mgl.DEFAULT_BLENDING
         if depth: ctx.depth_func = '<'
         if srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        if area is not None: fb_mglo.scissor = None
+        if scissor is not None: fb_mglo.scissor = None
+        if viewport is not None: fb_mglo.viewport = whole
         if not same_fb:
             ctx.fbo = before
             used.use()
@@ -175,16 +201,18 @@ def rasterize_into(
 
 class _Drawing:
     """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    __slots__ = ('_ctx', '_fb', '_before', '_used', '_same_fb', '_resolved', '_srgb', '_area',
-                 '_clear')
+    __slots__ = ('_ctx', '_fb', '_before', '_used', '_same_fb', '_resolved', '_srgb',
+                 '_viewport', '_whole', '_scissor', '_clear')
 
-    def __init__(self, to: Any, state: DrawState, clear: bool | Colour, area: Rect | None,
-                 ctx: mgl.Context | None = None) -> None:
+    def __init__(self, to: Any, state: DrawState, clear: bool | Colour, scissor: Rect | None,
+                 ctx: mgl.Context | None = None, viewport: Rect | None = None) -> None:
         self._ctx = ctx or mgl.get_context()
         self._fb, self._srgb = _framebuffer_and_srgb(to, self._ctx)
         self._resolved = resolve_state(state)
         self._clear = clear
-        self._area = area
+        self._scissor = scissor
+        self._viewport = viewport
+        self._whole = None if viewport is None else self._fb.mglo.viewport
         self._before: Any = None
         self._used: Any = None
         self._same_fb = False
@@ -203,10 +231,11 @@ class _Drawing:
             if not self._same_fb:
                 ctx.fbo = fb
                 fb_mglo.use()
+            if self._viewport is not None: fb_mglo.viewport = self._viewport
             if fb_mglo.scissor is not None: fb_mglo.scissor = None
             if self._clear is not False:
                 fb.clear(color=() if self._clear is True else self._clear, depth=resolved.farthest)
-            if self._area is not None: fb.scissor = self._area
+            if self._scissor is not None: fb_mglo.scissor = self._scissor
             # GL's own aren't kept, as reading them makes the driver finish its work
             if resolved.disable_mask: ctx.disable(resolved.disable_mask)
             if resolved.enable_mask: ctx.enable(resolved.enable_mask)
@@ -223,13 +252,14 @@ class _Drawing:
         if resolved.blend: ctx.blend_func = mgl.DEFAULT_BLENDING
         if resolved.depth: ctx.depth_func = '<'
         if self._srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        if self._area is not None: self._fb.mglo.scissor = None
+        if self._scissor is not None: self._fb.mglo.scissor = None
+        if self._viewport is not None: self._fb.mglo.viewport = self._whole
         if not self._same_fb:
             ctx.fbo = self._before
             self._used.use()
 
 
-def drawing(to: Any, state: DrawState, clear: bool | Colour, area: Rect | None,
-            ctx: mgl.Context | None = None) -> _Drawing:
+def drawing(to: Any, state: DrawState, clear: bool | Colour, scissor: Rect | None,
+            ctx: mgl.Context | None = None, viewport: Rect | None = None) -> _Drawing:
     """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    return _Drawing(to, state, clear, area, ctx)
+    return _Drawing(to, state, clear, scissor, ctx, viewport)

@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and takes only a `List` for a `[list]`.
 - `pipeline.rasterize()` and `rasterize_indirect()` draw to textures or `tlang.screen`, with no vertex array or
   framebuffer. The `shape`, `blend` and `depth` test are settings of `[program(...)]`, whatever GL is set to.
+- `viewport=(x, y, w, h)` on a draw, which fits the whole picture into part of the target, for a split screen, a
+  minimap or a letterbox.
+- `tlang.screen.size` can be set, so that draws cover the window after it is resized.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one. A texture needs no image
   declared beside its sampler to be written, and has one name in Python.
 - `SUBGROUP_SIZE` is a constant in every shader, the card's threads per subgroup, so it may size an array or a work
@@ -58,6 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - A block that tlang names, as for `[buffer] vec2 name[];`, is `tlang_blkname` in the GLSL, where it was `name__blk`:
   GLSL reserves names with two underscores together. Python binds it by `name`, as before.
+- A draw's `area=` is called `scissor=`, as it crops the picture. `area=` still works, with a `DeprecationWarning`.
 - The value of an `[extern]` of a struct, in `shader.externs`, is a dict of its members, whatever it was given as.
 - tlang needs Python 3.13, and no longer needs `bitarray`.
 - A stage is an attribute of its own, with its settings: `[compute(16, 16)]`, `[vertex]`,

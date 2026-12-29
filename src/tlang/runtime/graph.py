@@ -200,6 +200,7 @@ class Graph:
         self._poll_id = 0
         self._draw_saved: tuple[Any, Any] | None = None
         self._draw_scissor: Any = None
+        self._draw_whole: tuple[Any, Rect] | None = None  # what has a viewport, and its own
         self._draw_flags = 0
         self._flush: Callable[[], None] = gl_function('glFlush')
         self._barrier: Callable[[int], None] = gl_function('glMemoryBarrier')
@@ -263,22 +264,25 @@ class Graph:
 
     def rasterize(
         self, pipeline: Pipeline, vertices: int, /, *, to: Any, instances: int = 1,
-        clear: bool | Colour = False, area: Rect | None = None, **bindings: Any,
+        clear: bool | Colour = False, viewport: Rect | None = None, scissor: Rect | None = None,
+        area: Rect | None = None, **bindings: Any,
     ) -> None:
         """Adds a `pipeline.rasterize()`."""
+        viewport, scissor = _drawable(pipeline)._rects(bindings, viewport, scissor, area)
         self._add_shaded(Draw(
-            _drawable(pipeline).name, artifact=pipeline, bindings=bindings, draw=pipeline.rasterize,
-            size=(vertices,), to=to, options=dict(instances=instances, clear=clear, area=area)))
+            pipeline.name, artifact=pipeline, bindings=bindings, size=(vertices,), to=to,
+            options=dict(instances=instances, clear=clear, viewport=viewport, scissor=scissor)))
 
     def rasterize_indirect(
         self, pipeline: Pipeline, buffer: Any, offset: int = 0, /, *, to: Any,
-        clear: bool | Colour = False, area: Rect | None = None, **bindings: Any,
+        clear: bool | Colour = False, viewport: Rect | None = None, scissor: Rect | None = None,
+        area: Rect | None = None, **bindings: Any,
     ) -> None:
         """Adds a `pipeline.rasterize_indirect()`."""
+        viewport, scissor = _drawable(pipeline)._rects(bindings, viewport, scissor, area)
         self._add_shaded(Draw(
-            _drawable(pipeline).name, artifact=pipeline, bindings=bindings,
-            draw=pipeline.rasterize_indirect,
-            indirect=(buffer, offset), to=to, options=dict(clear=clear, area=area)))
+            pipeline.name, artifact=pipeline, bindings=bindings, indirect=(buffer, offset), to=to,
+            options=dict(clear=clear, viewport=viewport, scissor=scissor)))
 
     def _add_shaded(self, p: Shaded) -> None:
         p.artifact._check_names(p.bindings)
@@ -614,7 +618,8 @@ class Graph:
         cur_blend: Any = None
         cur_depth: Any = None
         cur_srgb = False
-        cur_area: Any = None
+        cur_viewport: Any = None
+        cur_scissor: Any = None
 
         for passes, bits in zip(self._epochs, epoch_bits, strict=True):
             for p in passes:
@@ -632,7 +637,7 @@ class Graph:
                     if in_draw:
                         ops.append((self._end_draws, ()))
                         in_draw = False
-                        cur_fb = cur_blend = cur_depth = cur_area = None
+                        cur_fb = cur_blend = cur_depth = cur_viewport = cur_scissor = None
                         cur_srgb = False
                     held = [(artifact_of[k], n, v) for (k, n), v in values.items()
                             if n not in self._names]
@@ -681,25 +686,30 @@ class Graph:
                     resolved = pipe._draw_state()
                     to = _swapped_in(p.to, swapped) if swapped else p.to
                     fb, srgb = _framebuffer_and_srgb(to, self.ctx)
-                    clear, area = p.options['clear'], p.options['area']
+                    clear = p.options['clear']
+                    viewport, scissor = p.options['viewport'], p.options['scissor']
                     if not in_draw:
                         ops.append((self._begin_draws, ()))
                         in_draw = True
                     if fb is not cur_fb:
-                        if cur_area is not None and cur_fb is not None:
+                        if cur_viewport is not None:
+                            ops.append((self._set_viewport, (cur_fb.mglo, None)))
+                        if cur_scissor is not None:
                             ops.append((self._set_scissor, (cur_fb.mglo, None)))
                         ops.append((self._use_fb, (fb, fb.mglo)))
-                        cur_fb, cur_area = fb, None
-                    elif cur_area is not None and clear is not False:
+                        cur_fb, cur_viewport, cur_scissor = fb, None, None
+                    elif cur_scissor is not None and clear is not False:
                         ops.append((self._set_scissor, (fb.mglo, None)))
-                        cur_area = None
+                        cur_scissor = None
                     if clear is not False:
                         color = () if clear is True else clear
                         ops.append((self._clear_fb, (fb, color, resolved.farthest)))
-                    if area != cur_area:
-                        sc = None if area is None else tuple(int(v) for v in area)
-                        ops.append((self._set_scissor, (fb.mglo, sc)))
-                        cur_area = area
+                    if viewport != cur_viewport:
+                        ops.append((self._set_viewport, (fb.mglo, viewport)))
+                        cur_viewport = viewport
+                    if scissor != cur_scissor:
+                        ops.append((self._set_scissor, (fb.mglo, scissor)))
+                        cur_scissor = scissor
                     if resolved.blend != cur_blend:
                         ops.append((self._set_blend, (resolved.blend,)))
                         cur_blend = resolved.blend
@@ -731,7 +741,7 @@ class Graph:
         if gone := before is None or before.mglo.__class__ is InvalidObject:
             before = ctx.detect_framebuffer(0)
         self._draw_saved = before, before.mglo if gone else ctx.mglo.fbo
-        self._draw_scissor = None
+        self._draw_scissor = self._draw_whole = None
         self._draw_flags = 0
         ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
 
@@ -743,9 +753,17 @@ class Graph:
     def _clear_fb(self, fb: mgl.Framebuffer, color: Any, depth: float) -> None:
         fb.clear(color=color, depth=depth)
 
-    def _set_scissor(self, fb_mglo: Any, area: Any) -> None:
-        fb_mglo.scissor = area
-        self._draw_scissor = None if area is None else fb_mglo
+    def _set_viewport(self, fb_mglo: Any, viewport: Rect | None) -> None:
+        if self._draw_whole is None: self._draw_whole = fb_mglo, fb_mglo.viewport
+        if viewport is not None:
+            fb_mglo.viewport = viewport
+            return
+        _, fb_mglo.viewport = self._draw_whole
+        self._draw_whole = None
+
+    def _set_scissor(self, fb_mglo: Any, scissor: Rect | None) -> None:
+        fb_mglo.scissor = scissor
+        self._draw_scissor = None if scissor is None else fb_mglo
 
     def _set_blend(self, blend: tuple[int, int] | None) -> None:
         ctx = self.ctx
@@ -791,6 +809,7 @@ class Graph:
         if self._draw_scissor is not None:
             self._draw_scissor.scissor = None
             self._draw_scissor = None
+        if self._draw_whole is not None: self._set_viewport(self._draw_whole[0], None)
         ctx.fbo = before
         used.use()
 

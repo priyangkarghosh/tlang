@@ -178,10 +178,22 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
 k.sparks.rasterize(4, instances=n, to=light, clear=True, _time=t)     # n quads
 k.sparks.rasterize_indirect(counts, 16, to=light)                     # with the counts at byte 16
 k.opaque.rasterize(36, to=[colour, normal, depth])                    # several, and a depth texture
-present.rasterize(3, to=tlang.screen, area=(x, y, w, h))              # part of the window
+present.rasterize(3, to=tlang.screen, viewport=(x, y, w, h))          # the whole picture, in part of the window
+present.rasterize(3, to=tlang.screen, scissor=(x, y, w, h))           # that part of the picture alone
 ```
 
 The vertices have no attributes: the shader makes them from `gl_VertexID`, or reads them from a buffer.
+
+`viewport` and `scissor` are (x, y, width, height) in pixels, from the bottom left. A viewport fits the whole picture
+into the rectangle, for a split screen, a minimap or a letterbox. A scissor leaves the picture as it is, and crops it.
+A draw may take both. `clear` empties all of the target, whatever they are.
+
+`tlang.screen` starts at the size that the window had when the context was made, as GL doesn't say when it is resized.
+Tell it in the window's resize callback:
+
+```python
+tlang.screen.size = width, height        # in pixels, not in the window's own units
+```
 
 | Setting of `[program(...)]` | |
 |---|---|

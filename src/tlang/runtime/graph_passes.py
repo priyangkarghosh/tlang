@@ -136,8 +136,7 @@ class Dispatch(Shaded):
 @dataclass(eq=False)
 class Draw(Shaded):
     """A pipeline's run."""
-    draw: Callable[..., None] = lambda: None
-    size: tuple[Any, ...] = ()  # what `draw` takes first
+    size: tuple[Any, ...] = ()  # what the draw takes first
     to: Any = None
     options: dict[str, Any] = field(default_factory=dict)
 

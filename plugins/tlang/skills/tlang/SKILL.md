@@ -169,6 +169,8 @@ pipelines need no mark. The rules are in `references/resources.md`.
   Releasing the source releases its views.
 - **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's `pipeline.render(vao)`, not
   `vao.render()`, which draws with whatever is bound.
+- **`viewport=(x, y, w, h)` fits the whole picture into part of the target, and `scissor=` crops it.** Set
+  `tlang.screen.size` when the window is resized, or draws keep covering its first size.
 - **For a frame of many passes, use a `Graph`**: no barriers to place, and little CPU time.
 
 ## Debugging: printf from inside a shader
