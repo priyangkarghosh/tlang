@@ -40,8 +40,6 @@ jobs:
           - versions: newest
             pins: ''
     name: On Mesa's software driver, ${{ matrix.versions }} versions
-    # three tests expect finer detail on which part of a buffer is used than Mesa gives
-    continue-on-error: true
     env:
       LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
@@ -53,26 +51,6 @@ jobs:
       - run: pip install -e .[dev] ${{ matrix.pins }}
       # without a context the tests are skipped, which would pass
       - run: xvfb-run -a python -c "import moderngl; print(moderngl.create_context(standalone=True, require=450).info['GL_RENDERER'])"
-      - name: What the driver says that a kernel uses
-        continue-on-error: true
-        run: |
-          xvfb-run -a python -c "
-          import moderngl
-          from tlang.runtime import graph_passes
-          ctx = moderngl.create_context(standalone=True, require=450)
-          print('::notice title=Driver::', ctx.info['GL_RENDERER'], ctx.info['GL_VERSION'], graph_passes._probe(ctx))
-          import sys, tempfile, pathlib
-          sys.path.insert(0, 'tests')
-          from OpenGL import GL
-          from test_buffer_layout import SRC
-          from tlang import ShaderManager
-          from tlang.runtime import buffer_layout as b
-          d = pathlib.Path(tempfile.mkdtemp())
-          (d / 'm.tlang').write_text(SRC)
-          k = ShaderManager(ctx=ctx, dir=str(d)).m.fill
-          found = b.program_resources(k.glo, GL.GL_BUFFER_VARIABLE, *b._VARIABLE, *b._TOP_LEVEL)
-          print('::notice title=Layout::', [v for v in found if 'mixed' in v[0]])
-          print('::notice title=Paths::', b.layout_of(k, 'mixed')._variables)"
       - run: xvfb-run -a python -m pytest -m gl 2>&1 | tee tests.log
         shell: bash
         env:
