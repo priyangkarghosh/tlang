@@ -11,7 +11,8 @@ from OpenGL import GL
 import tlang
 from tlang import Buffer, Double, Graph, Texture
 from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
-from tlang.runtime import draw_targets, gl_raw, texture
+from tlang.runtime import draw_targets, gl_raw, late_copies, texture
+from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.gl_raw import drain_errors, get_integer
 from tlang.runtime.pinned_buffer import create_pinned_buffer
 from tlang.runtime.texture import FORMATS
@@ -312,6 +313,38 @@ def test_late_reads_come_in_order(gl_ctx):
         seen.append(b.read_late())
     assert seen[:2] == [None] * 2
     assert [int.from_bytes(s, 'little') for s in seen[2:]] == [0, 1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize('parts', [
+    [(4, 0), (4, 4)], [(4, 0), (4, 4), (4, 8)], [(4, 0), (8, 4)], [(4, 0), (8, 0), (-1, 0)],
+])
+def test_late_reads_of_several_parts_keep_apart(gl_ctx, parts):
+    b, seen = Buffer(16), {part: [] for part in parts}
+    held = [np.arange(4, dtype=np.uint32) + 10 * n for n in range(6)]
+    for data in held:
+        b.write(data)
+        for size, offset in parts: seen[size, offset].append(b.read_late(size, offset))
+    for (size, offset), reads in seen.items():
+        end = 16 if size < 0 else offset + size
+        assert reads == [None, None, *(data.tobytes()[offset:end] for data in held[:4])]
+    b.release()
+
+
+def test_late_reads_of_ever_other_parts_hold_a_bounded_number_of_buffers(gl_ctx, monkeypatch):
+    made = []
+    def create(*args, **options):
+        made.append(create_pinned_buffer(*args, **options))
+        return made[-1]
+
+    monkeypatch.setattr(late_copies, 'create_pinned_buffer', create)
+    b, seen = Buffer(400), []
+    for n in range(100):
+        b.read_late(4, 4 * n)
+        seen.append(b.read_late(8))
+    assert sum(not is_released(copy) for copy in made) <= late_copies.MOST_PARTS + 2
+    assert all(seen[2:])  # one that is read every time stays
+    b.release()
+    assert all(map(is_released, made))
 
 
 def test_repeated_launch_and_late_copy_avoid_driver_error_queries(k, monkeypatch):

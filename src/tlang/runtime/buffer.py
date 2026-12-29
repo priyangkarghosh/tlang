@@ -17,9 +17,8 @@ from tlang.runtime.binding_shadow import (
     COUNTERS, UNIFORM_BLOCKS, Released, forget_buffer, is_released,
 )
 from tlang.runtime.graph_ops import gl_function
-from tlang.runtime.pinned_buffer import create_pinned_buffer
+from tlang.runtime.late_copies import LateCopies
 
-FRAMES_LATE = 2  # how far behind the CPU the GPU may be
 MOST_BYTES = 2 ** 31 - 1  # that moderngl gives a buffer
 
 
@@ -40,7 +39,7 @@ class Buffer:
             if isinstance(contents, np.ndarray): contents = np.ascontiguousarray(contents)
             _checked(memoryview(contents).nbytes)
             self._gl = ctx.buffer(contents)
-        self._copies = _LateCopies()
+        self._copies = LateCopies()
         own(self)
 
     @property
@@ -91,9 +90,11 @@ class Buffer:
     def read_late(self, size: int = -1, offset: int = 0) -> bytes | None:
         """Its bytes from 2 calls ago, or None on the first 2. Doesn't wait for the GPU.
 
-        Call it once a frame, with the same `size`.
+        Call it once a frame for each part. It keeps the copies of the last 32 parts read.
         """
-        return self._copies.take(self._written(), self._within(size, offset), offset)
+        buffer, size = self._written(), self._within(size, offset)
+        return self._copies.take(buffer.ctx, (offset, size), size, lambda copy: gl_function(
+            'glCopyNamedBufferSubData')(buffer.glo, copy, offset, 0, size))
 
     def _within(self, size: int, offset: int) -> int:
         # `size`, or the rest of it
@@ -136,28 +137,6 @@ def _checked(size: Any) -> int:
     if not 1 <= size <= MOST_BYTES:
         raise TlangError(f'a Buffer is 1 to {MOST_BYTES} bytes, not {size}')
     return int(size)
-
-
-class _LateCopies:
-    """Copies of a buffer, each read once the GPU has surely made it."""
-
-    def __init__(self) -> None:
-        self._copies: list[Any] = []  # the oldest first
-
-    def take(self, buffer: mgl.Buffer, size: int, offset: int) -> bytes | None:
-        """Copies these bytes, and returns those copied `FRAMES_LATE` calls ago."""
-        if self._copies and self._copies[0].size != size: self.release()
-        full = len(self._copies) > FRAMES_LATE
-        copy = self._copies.pop(0) if full else create_pinned_buffer(buffer.ctx, size)
-        self._copies.append(copy)
-
-        gl_function('glCopyNamedBufferSubData')(buffer.glo, copy.glo, offset, 0, size)
-        copy.fence()
-        return self._copies[0].read() if len(self._copies) > FRAMES_LATE else None
-
-    def release(self) -> None:
-        for copy in self._copies: copy.release()
-        self._copies = []
 
 
 __all__ = ['Buffer']

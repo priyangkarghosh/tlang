@@ -164,6 +164,8 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
 - `repeat=True` makes a texture tile. `levels=` gives it mip levels, and `light.level(1)` binds one as an image.
 - A `'depth'` texture is for a draw's depth test.
 - `size` has three numbers for a 3D texture.
+- `read_late(size, offset)` is for one call a frame of each part, and each part comes back on its own. A buffer keeps
+  the copies of the last 32 parts read.
 - A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
 - A `Graph` grows each `List` it holds when it launches, so call `grow()` only for one dispatched outside a graph,
   once a frame after its dispatches.

@@ -195,6 +195,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the argument.
 - A name that starts with an underscore says how to reach it: `shaders['_util'].group`.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
+- `Buffer.read_late()` keeps the parts of a buffer apart. Reads of different offsets in one frame gave each other's
+  bytes, and reads of different sizes gave none.
 
 ## [1.3.26]
 

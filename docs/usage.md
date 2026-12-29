@@ -473,6 +473,8 @@ They bind as moderngl's do, which also still work. `texture.gl` and `buffer.gl` 
   write packed bits to `packed.level(1)` and sample them as RGB through `rgb`. Creating a view preserves the bits.
   Each view has its own `linear` and `repeat` settings. Integer textures use nearest filtering.
   Releasing a texture releases its views. Releasing a view leaves its source intact.
+- `read_late(size, offset)` is for one call a frame of each part, and each part comes back on its own. A buffer keeps
+  the copies of the last 32 parts read.
 - A buffer that `fit()` grew needs no `bind()` again, nor a `Graph` any change.
 
 ### Releasing them
