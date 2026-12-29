@@ -47,7 +47,7 @@ BLOCK_PATTERN = {keyword: _block_pattern(keyword) for keyword in ('buffer', 'uni
 OPAQUE_PATTERN = {
     'texture': _opaque_pattern(_SAMPLER_TYPES), 'image': _opaque_pattern(_IMAGE_TYPES),
 }
-ATOMIC_COUNTER_PATTERN = re.compile(r'\buniform\s+atomic_uint\s+(\w+)\s*(?:\[[^\]]*\])?\s*;')
+ATOMIC_COUNTER_PATTERN = re.compile(r'\buniform\s+atomic_uint\s+(\w+)\s*(?:\[([^\]]*)\])?\s*;')
 
 # what may come before the last two. One pattern for both parts took 60 times as long
 OPAQUE_PREFIX_PATTERN = re.compile(rf'layout\s*\(\s*([^)]*)\s*\)\s*(?:{BUFFER_QUALIFIER}\s+)*$')
@@ -84,6 +84,19 @@ def resolve_bindings(src: str, module: str) -> str:
                                     SourceLocation(module))
         edits.append((*m.span(1), value.group(1)))
     return splice(src, edits)
+
+
+def counter_lengths(src: str, artifact: str) -> dict[str, int]:
+    """How many counters each `atomic_uint` in `src` is: 1, or an array's length."""
+    lengths: dict[str, int] = {}
+    for m in ATOMIC_COUNTER_PATTERN.finditer(mask(src)):
+        size = '1' if m[2] is None else m[2].strip().rstrip('uU')
+        if size.isidentifier() and (value := re.search(_CONSTANT.format(size), src)): size = value[1]
+        if not size.isdecimal():
+            raise TlangBindingError(f"atomic counter '{m[1]}[{m[2]}]': an array's length is a number, or a "
+                                    f"name defined as one", SourceLocation(artifact))
+        lengths[m[1]] = int(size)
+    return lengths
 
 
 def normalize_declarations(src: str) -> str:

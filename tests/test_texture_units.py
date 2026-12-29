@@ -3,11 +3,14 @@
 # @description   Samplers and images get units of their own, and what is bound to them.
 # -------------------------------------------------------------
 
+import ctypes
 import struct
 
 import moderngl
 import pytest
+from OpenGL import GL
 
+import tlang
 import tlang.compiler.binding_registry as br
 from tlang.errors import TlangBindingError
 from tlang.shader_stages import ShaderStage
@@ -133,7 +136,7 @@ def test_set_units_sets_the_program_uniform(monkeypatch):
     monkeypatch.setattr(br, 'Uniform', _FakeUniform)
     monkeypatch.setattr(br.gl_raw, 'call', lambda fn, *args: calls.append((fn, *args[:-1], *args[-1])))
     linked = _FakeLinked({'tex': _FakeUniform()})
-    assert br._set_units(linked, 'art', {'tex': 3}) == {'tex': 3}
+    assert br._set_units(linked, 'art', {'tex': 3}, 'texture') == {'tex': 3}
     assert calls == [(br.glProgramUniform1iv, 7, 5, 1, 3)]
 
 
@@ -142,7 +145,7 @@ def test_set_units_skips_a_name_reflection_cannot_find(monkeypatch):
     a canon name the linked program no longer reflects."""
     monkeypatch.setattr(br, 'Uniform', _FakeUniform)
     linked = _FakeLinked({})  # 'stripped' never reflects
-    assert br._set_units(linked, 'art', {'stripped': 0}) == {}
+    assert br._set_units(linked, 'art', {'stripped': 0}, 'texture') == {}
 
 
 # ---------------------------------------------------------------------------
@@ -504,3 +507,85 @@ def test_pipeline_sampler_array(gl_ctx, make_shader_dir):
     pipeline.render(vao, moderngl.TRIANGLE_STRIP)
     assert list(fbo.color_attachments[0].read()) == [60, 0, 0, 255]
     for held in (vbo, vao, a, b, fbo): held.release()
+
+
+IMAGES_SRC = '''\
+uniform writeonly image2D _first;
+uniform writeonly image2D _out[3];
+layout(r32ui) uniform uimage2D _last;
+[compute(1)] void k() {
+    for (int i = 0; i < 3; i++) _out[i][ivec2(0)] = vec4(i + 1);
+    _first[ivec2(0)] = vec4(9);
+    _last[ivec2(0)] = 7u;
+}
+'''
+
+
+@pytest.fixture
+def images(gl_ctx, build_manager, make_shader_dir):
+    shaders = build_manager(make_shader_dir({'m.tlang': IMAGES_SRC}))
+    return shaders.m.k, [tlang.Texture((1, 1), 'r32f') for _ in range(5)], tlang.Texture((1, 1), 'r32ui')
+
+
+def _values(textures) -> list[float]:
+    return [struct.unpack('f', t.read())[0] for t in textures]
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('kind', [tuple, list])
+def test_an_image_array_writes_to_the_image_of_each_element(images, kind):
+    kernel, (first, a, b, c, spare), last = images
+    units = kernel.image_units
+    assert len({units['_first'], units['_last'], *units['_out']}) == 5
+
+    kernel.dispatch(_first=first, _out=kind((a, b, c)), _last=last)
+    assert _values((first, a, b, c)) == [9, 1, 2, 3]
+    assert [image.texture for image in kernel.bound.images['_out']] == [a, b, c]
+
+    kernel.dispatch(_out=kind((c, spare, a)))
+    assert _values((a, b, c, spare)) == [3, 2, 1, 2]
+
+
+@pytest.mark.gl
+def test_an_image_array_takes_moderngl_textures(gl_ctx, images):
+    kernel, (first, *_), last = images
+    theirs = [gl_ctx.texture((1, 1), 1, dtype='f4') for _ in range(3)]
+    kernel.dispatch(_first=first, _out=tuple(theirs), _last=last)
+    assert _values(theirs) == [1, 2, 3]
+
+
+@pytest.mark.gl
+def test_an_image_array_takes_a_level_of_each(images):
+    kernel, (first, a, b, _, _), last = images
+    deep = tlang.Texture((2, 2), 'r32f', levels=2)
+    kernel.dispatch(_first=first, _out=(a, (deep, False, True, 1), b), _last=last)
+    held = ctypes.c_float()
+    GL.glGetTextureImage(deep.glo, 1, GL.GL_RED, GL.GL_FLOAT, 4, ctypes.byref(held))
+    assert held.value == 2
+
+
+@pytest.mark.gl
+def test_an_image_array_takes_one_image_for_each_element(images):
+    kernel, (a, b, c, d, _), last = images
+    double = tlang.Double(lambda: tlang.Texture((1, 1), 'r32f'))
+    for value in (a, (a, b), (a, b, c, d), (a, b, last), (a, True, True), (a, b, double)):
+        with pytest.raises(TlangBindingError, match='_out'): kernel.bind(_out=value)
+
+
+@pytest.mark.gl
+def test_an_image_array_in_a_graph_is_as_it_is_without_one(build_manager, make_shader_dir):
+    shaders = build_manager(make_shader_dir({'m.tlang': '''\
+uniform writeonly image2D _out[2];
+[compute(1)] void fill() { for (int i = 0; i < 2; i++) _out[i][ivec2(0)] = vec4(i + 1); }
+''', 'n.tlang': '''\
+uniform sampler2D _in[2];
+uniform writeonly image2D _sum;
+[compute(1)] void add() { _sum[ivec2(0)] = _in[0][ivec2(0)] + _in[1][ivec2(0)]; }
+'''}))
+    a, b, total = (tlang.Texture((1, 1), 'r32f') for _ in range(3))
+    graph = tlang.Graph()
+    graph.dispatch(shaders.fill, _out=(a, b))
+    graph.dispatch(shaders.add, _in=(a, b), _sum=total)
+    graph.launch()
+    assert _values((a, b, total)) == [1, 2, 3]
+    assert '[TEX]' in graph.explain()  # `add` waits for both images

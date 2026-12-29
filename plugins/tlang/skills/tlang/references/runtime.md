@@ -58,7 +58,7 @@ kernel until it is replaced, whatever other kernels bind.
 | Declared as | Takes |
 |---|---|
 | buffer or uniform block | a buffer, or `(buffer, offset, size)` |
-| sampler | a texture. A sampler array takes a tuple with one per element |
+| sampler | a texture. An array of samplers, or of images, takes a tuple with one per element |
 | sampler that is also written | a texture, or a `Double` |
 | image | a texture, or `(texture, read, write, level, format)` |
 | atomic counter | a buffer, or `(buffer, offset)`, where its binding starts |

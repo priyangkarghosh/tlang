@@ -8,6 +8,7 @@ import struct
 
 import pytest
 
+import tlang
 import tlang.compiler.binding_registry as br
 from tlang.compiler.binding_registry import allocate
 from tlang.errors import TlangBindingError
@@ -161,7 +162,7 @@ def test_patch_leaves_a_name_absent_from_canon_untouched():
 # GL-free: post-link pruning via raw pyOpenGL (monkeypatched)
 # ---------------------------------------------------------------------------
 
-def test_active_atomic_counter_bindings_queries_raw_opengl(monkeypatch):
+def test_the_active_counters_come_from_raw_opengl(monkeypatch):
     calls = []
 
     def fake_interface_query(prog, interface, pname):
@@ -169,7 +170,7 @@ def test_active_atomic_counter_bindings_queries_raw_opengl(monkeypatch):
         return 2
 
     def fake_resource_query(prog, interface, index, prop_count, props, buf_size, length, params):
-        params[0] = index * 3  # arbitrary distinct binding per resource index
+        params[0], params[1] = index * 3, 4 * (index + 1)  # a binding of its own, and its bytes
 
     monkeypatch.setattr(br, 'glGetProgramInterfaceiv', fake_interface_query)
     monkeypatch.setattr(br, 'glGetProgramResourceiv', fake_resource_query)
@@ -177,9 +178,21 @@ def test_active_atomic_counter_bindings_queries_raw_opengl(monkeypatch):
     class _FakeLinked:
         glo = 42
 
-    bindings = br._active_counter_bindings(_FakeLinked())
-    assert bindings == {0, 3}
+    assert br._active_counters(_FakeLinked()) == {0: 4, 3: 8}
     assert calls  # the interface query was actually made
+
+
+@pytest.mark.parametrize('length', ['4', '4u', ' N ', 'M'])
+def test_an_array_of_counters_takes_the_space_of_each(length):
+    src = _comp_src('#define N 4', 'const uint M = 4u;', f'uniform atomic_uint a[{length}];',
+                    'uniform atomic_uint b;', 'uniform atomic_uint c[2];', 'uniform atomic_uint d;')
+    assert allocate(_ctx(), 'art', src, {})[1].counters == {
+        'a': (0, 0), 'b': (0, 16), 'c': (0, 20), 'd': (0, 28)}
+
+
+def test_an_array_of_counters_whose_length_is_not_known_is_an_error():
+    with pytest.raises(TlangBindingError, match=r"atomic counter 'a\[2 \* N\]': an array's length is a number"):
+        allocate(_ctx(), 'art', _comp_src('uniform atomic_uint a[2 * N];'), {})
 
 
 # ---------------------------------------------------------------------------
@@ -436,3 +449,20 @@ def test_a_kernel_reads_back_what_a_pipeline_counted(gl_ctx, make_shader_dir):
     fbo.release()
     counter_buf.release()
     out.release()
+
+
+@pytest.mark.gl
+def test_arrays_of_counters_count_in_every_element(build_manager, make_shader_dir):
+    kernel = build_manager(make_shader_dir({'m.tlang': '''
+uniform atomic_uint hits[4];
+uniform atomic_uint misses;
+[compute(1)] void k() {
+    atomicCounterIncrement(hits[0]);
+    atomicCounterIncrement(hits[3]);
+    atomicCounterIncrement(hits[3]);
+    atomicCounterIncrement(misses);
+}
+'''})).m.k
+    counts = tlang.Buffer(32)
+    kernel.dispatch(hits=(counts, 0), misses=(counts, 0))
+    assert struct.unpack('8I', counts.read()) == (1, 0, 0, 2, 1, 0, 0, 0)

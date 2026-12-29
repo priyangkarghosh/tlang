@@ -161,6 +161,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `shaders.layout('name')` raises where two modules declare a buffer differently in kernels of the same name. It gave
   the layout of one of them.
 - `shaders.fx.kernels` raises a `KeyError` that names the modules which share a name. The error was about `kernels`.
+- An array of atomic counters, `uniform atomic_uint hits[4];`, has the space of each, and all of it is bound. The next
+  counter overlapped it, and only its first element counted.
+- An array of images, `uniform writeonly image2D _out[3];`, has a unit for each and takes a tuple of textures, in a
+  `Graph` too. Every element wrote to the first texture, or the tuple was refused.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]

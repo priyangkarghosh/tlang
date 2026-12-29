@@ -92,7 +92,7 @@ def glsl_type(uniform: Uniform) -> str:
 
 def declarations(
     mglo: Any, bindings: Mapping[str, Any], texture_units: Mapping[str, Any],
-    image_units: Mapping[str, int], counters: Mapping[str, Any], image_names: Mapping[str, str],
+    image_units: Mapping[str, Any], counters: Mapping[str, Any], image_names: Mapping[str, str],
 ) -> dict[str, Declaration]:
     """What a linked program declares and uses, by name.
 
@@ -143,11 +143,13 @@ def only_element(value: Any) -> Any:
 
 
 def fits_declared(decl: Declaration, value: Any) -> bool:
-    """`fits()`, or for a sampler array, whether `value` has a texture for each element.
+    """`fits()`, or for an array of samplers or images, whether `value` has one for each element.
 
     An array of one takes its only element without a tuple too.
     """
     kind, glsl = decl
+    if kind == IMAGE and glsl.endswith(']') and not glsl.endswith('[1]'):
+        return _fits_images(glsl, value)
     if not isinstance(value, (tuple, list)): glsl = glsl.removesuffix('[1]')
     if isinstance(value, TlangTexture): return kind in _TEXTURE_KINDS and _takes(kind, glsl, value)
     if kind in (IMAGE, TARGET) and value and isinstance(value, (tuple, Double)):
@@ -157,6 +159,13 @@ def fits_declared(decl: Declaration, value: Any) -> bool:
     if not isinstance(value, (tuple, list)): return False
     length = int(glsl[glsl.index('[') + 1:-1])
     return len(value) == length and all(isinstance(v, TEXTURE_TYPES) for v in value)
+
+
+def _fits_images(glsl: str, value: Any) -> bool:
+    if not isinstance(value, (tuple, list)): return False
+    element, length = glsl[:-1].split('[')
+    return len(value) == int(length) and all(
+        not isinstance(v, Double) and fits_declared((IMAGE, element), v) for v in value)
 
 
 def _takes(kind: str, glsl: str, texture: TlangTexture) -> bool:

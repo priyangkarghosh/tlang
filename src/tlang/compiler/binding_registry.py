@@ -11,20 +11,20 @@ import itertools
 import logging
 import weakref
 from collections import Counter
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import regex as re
 from moderngl import ComputeShader, Context, Program, StorageBlock, Uniform, UniformBlock
 from OpenGL.GL import (
-    GL_ACTIVE_RESOURCES, GL_ATOMIC_COUNTER_BUFFER, GL_BUFFER_BINDING,
+    GL_ACTIVE_RESOURCES, GL_ATOMIC_COUNTER_BUFFER, GL_BUFFER_BINDING, GL_BUFFER_DATA_SIZE,
     glGetProgramInterfaceiv, glGetProgramResourceiv, glProgramUniform1iv,
 )
 
 from tlang.compiler.declarations import (
     ATOMIC_COUNTER_PATTERN, BINDING_PATTERN, BLOCK_PATTERN, OFFSET_PATTERN, OPAQUE_PATTERN,
-    OPAQUE_PREFIX_PATTERN, normalize_declarations,
+    OPAQUE_PREFIX_PATTERN, counter_lengths, normalize_declarations,
 )
 from tlang.compiler.glsl_scan import mask
 from tlang.errors import SourceLocation, TlangBindingError
@@ -45,8 +45,9 @@ class Bindings:
     buffers: dict[str, int]
     uniform_blocks: dict[str, int]
     textures: dict[str, int | tuple[int, ...]]
-    images: dict[str, int]
+    images: dict[str, int | tuple[int, ...]]
     counters: dict[str, tuple[int, int]]
+    counter_bytes: dict[int, int] = field(default_factory=dict)  # per binding, once linked
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,8 @@ _GL_STAGE = {
     ShaderStage.GEOM: 'GEOMETRY', ShaderStage.TESC: 'TESS_CONTROL',
     ShaderStage.TESE: 'TESS_EVALUATION',
 }
+
+COUNTER_BYTES = 4
 
 # a limit that GL doesn't give
 _FALLBACK = 8
@@ -151,8 +154,12 @@ def _declared(kind: str, masked: str) -> Iterator[tuple[str, str]]:
 
 def _allocate(
     ctx: Context, artifact: str, kind: str, masked: Sources, ranks: dict[str, int],
+    lengths: Mapping[str, int] = {},
 ) -> dict[str, Any]:
-    """The binding of everything of one kind that an artifact declares."""
+    """The binding of everything of one kind that an artifact declares.
+
+    `lengths` has how many each atomic counter is.
+    """
     spec, loc = _KINDS[kind], SourceLocation(artifact)
     noun = f'{spec.noun} block' if kind in BLOCK_PATTERN else spec.noun
     count, source = _limit(ctx, spec.pool)
@@ -203,10 +210,12 @@ def _allocate(
         rest = [name for name in rest if name not in bound]
 
     free = (slot for slot in itertools.count() if slot not in taken)
+    offset = 0
     for i, name in enumerate(rest):
         # one binding holds many counters
         if kind == 'counter' and i:
-            bound[name] = (bound[rest[0]][0], 4 * i)
+            offset += COUNTER_BYTES * lengths[rest[i - 1]]
+            bound[name] = (bound[rest[0]][0], offset)
             continue
 
         if (slot := next(free)) >= count:
@@ -274,12 +283,14 @@ def allocate(
     `ranks` is from `rank_buffers`.
     """
     masked = {stage: mask(src) for stage, src in stage_sources.items()}
+    lengths: dict[str, int] = {}
+    for src in stage_sources.values(): lengths |= counter_lengths(src, artifact)
     bindings = Bindings(
         buffers=_allocate(ctx, artifact, 'buffer', masked, ranks),
         uniform_blocks=_allocate(ctx, artifact, 'uniform', masked, ranks),
         textures=_allocate(ctx, artifact, 'texture', masked, {}),
         images=_allocate(ctx, artifact, 'image', masked, {}),
-        counters=_allocate(ctx, artifact, 'counter', masked, {}),
+        counters=_allocate(ctx, artifact, 'counter', masked, {}, lengths),
     )
 
     patched = {}
@@ -293,12 +304,13 @@ def allocate(
 def finish_link(linked: ComputeShader | Program, artifact: str, bindings: Bindings) -> Bindings:
     """Checks a linked program's bindings and sets its units. Returns the bindings it uses."""
     _verify(linked, artifact, bindings)
-    active = _active_counter_bindings(linked)
+    active = _active_counters(linked)
     return replace(
         bindings,
-        textures=_set_units(linked, artifact, bindings.textures, spread=True),
-        images=_set_units(linked, artifact, bindings.images),
+        textures=_set_units(linked, artifact, bindings.textures, 'texture'),
+        images=_set_units(linked, artifact, bindings.images, 'image'),
         counters={name: at for name, at in bindings.counters.items() if at[0] in active},
+        counter_bytes=active,
     )
 
 
@@ -326,24 +338,24 @@ def _verify(linked: ComputeShader | Program, artifact: str, bindings: Bindings) 
 
 
 def _set_units(
-    linked: ComputeShader | Program, artifact: str, bound: dict[str, Any], spread: bool = False,
+    linked: ComputeShader | Program, artifact: str, bound: dict[str, Any], kind: str,
 ) -> dict[str, Any]:
     """Sets the units of the samplers, or of the images, that the program uses.
 
-    With `spread` an array has a unit per element, as only the program knows how many it has.
+    An array has a unit per element, as only the program knows how many it has.
     """
     used = {name: u for name in bound if isinstance(u := linked.get(name, None), Uniform)}
     units = {name: bound[name] for name in used}
 
     taken = set(units.values())
-    for name, uniform in used.items() if spread else ():
+    for name, uniform in used.items():
         length = getattr(uniform, 'array_length', 1)
         if length == 1: continue
-        count, source = _limit(linked.ctx, _KINDS['texture'].pool)
+        count, source = _limit(linked.ctx, _KINDS[kind].pool)
         free = [unit for unit in range(count) if unit not in taken][:length - 1]
         if len(free) < length - 1:
             raise TlangBindingError(
-                f"out of sampler units for the {length} elements of '{name}' "
+                f"out of {_KINDS[kind].noun} units for the {length} elements of '{name}' "
                 f"(unit ceiling {count}, from {source})",
                 SourceLocation(artifact),
             )
@@ -359,17 +371,20 @@ def _set_units(
     return units
 
 
-def _active_counter_bindings(linked: ComputeShader | Program) -> set[int]:
-    """The bindings of the counter buffers the program uses, which moderngl doesn't reflect."""
+def _active_counters(linked: ComputeShader | Program) -> dict[int, int]:
+    """The bindings of the counter buffers the program uses, and the bytes it needs in each.
+
+    moderngl doesn't reflect them.
+    """
     count = gl_raw.call(
         glGetProgramInterfaceiv, linked.glo, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES)
-    props = (ctypes.c_uint * 1)(GL_BUFFER_BINDING)
-    bindings: set[int] = set()
+    props = (ctypes.c_uint * 2)(GL_BUFFER_BINDING, GL_BUFFER_DATA_SIZE)
+    sizes: dict[int, int] = {}
     for i in range(count):
-        params = (ctypes.c_int * 1)()
+        params = (ctypes.c_int * 2)()
         gl_raw.call(
-            glGetProgramResourceiv, linked.glo, GL_ATOMIC_COUNTER_BUFFER, i, 1, props, 1, None,
+            glGetProgramResourceiv, linked.glo, GL_ATOMIC_COUNTER_BUFFER, i, 2, props, 2, None,
             params,
         )
-        bindings.add(int(params[0]))
-    return bindings
+        sizes[params[0]] = params[1]
+    return sizes

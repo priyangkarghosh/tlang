@@ -13,7 +13,7 @@ import moderngl as mgl
 from OpenGL import GL
 
 from tlang.errors import TlangError
-from tlang.runtime.artifact import Artifact
+from tlang.runtime.artifact import Artifact, ImageRecord
 from tlang.runtime.draw_targets import screen, targets_of
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.reflection import program_resources
@@ -91,7 +91,7 @@ class Shaded(Pass):
     # everything it uses
     buffers: dict[str, tuple[Any, int, int, int]] = field(default_factory=dict)
     textures: dict[int, Any] = field(default_factory=dict)  # per unit
-    images: dict[str, tuple[Any, bool, bool, int, int]] = field(default_factory=dict)
+    images: dict[tuple[str, int], ImageRecord] = field(default_factory=dict)  # by name and unit
     uniforms: dict[str, Any] = field(default_factory=dict)
 
     def find_accesses(self) -> list[Access]:
@@ -104,7 +104,7 @@ class Shaded(Pass):
                                   mgl.SHADER_STORAGE_BARRIER_BIT))
         for tex in self.textures.values():
             out.append(Access(_resource(tex), 0, inf, False, mgl.TEXTURE_FETCH_BARRIER_BIT))
-        for name, (tex, _, _, level, _) in self.images.items():
+        for (name, _), (tex, _, _, level, _) in self.images.items():
             level += first_level(tex)
             out.append(Access(_resource(tex), level, level + 1, name in usage.images,
                               mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT))

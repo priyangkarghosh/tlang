@@ -52,7 +52,7 @@ def test_a_linked_program_has_the_bindings_it_uses(gl_ctx):
     used = finish_link(program, 'k', bindings)
     assert used == Bindings(
         buffers={'Out': 0}, uniform_blocks={'Frame': 0}, textures={'maps': (0, 1)},
-        images={'img': 0}, counters={'hits': (0, 0)},
+        images={'img': 0}, counters={'hits': (0, 0)}, counter_bytes={0: 4},
     )
     assert program['Out'].binding == 0 and bindings.textures == {'maps': 0, 'unused': 1}
 

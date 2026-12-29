@@ -36,7 +36,6 @@ from tlang.runtime.resource_kinds import (
 from tlang.runtime.tree_names import TreeNames
 
 IMAGE_DEFAULTS = (True, True, 0, 0)  # read, write, level, format
-COUNTER_BYTES = 4
 NOTHING: frozenset[str] = frozenset()
 _NOT_SET = object()
 _SCALARS = frozenset({int, float, bool})
@@ -46,6 +45,7 @@ uniform_writes = [0]
 
 
 SsboRecord = tuple[Buffer, int, int, int]  # its offset, size and index
+ImageRecord = tuple[Texture, bool, bool, int, int]  # whether it's read and written, level, format
 
 
 class BoundBuffer(NamedTuple):
@@ -72,7 +72,7 @@ class Bound:
     """What is bound to a kernel or pipeline, by name."""
     buffers: dict[str, BoundBuffer]
     textures: dict[str, Texture | Sequence[Texture]]
-    images: dict[str, BoundImage]
+    images: dict[str, BoundImage | tuple[BoundImage, ...]]  # an array has several
     counters: dict[str, BoundCounter]
     uniform_blocks: dict[str, BoundBuffer]
     uniforms: dict[str, Any]
@@ -82,6 +82,12 @@ def values_equal(a: Any, b: Any) -> bool:
     # comparing numpy arrays gives an array, which has no truth value
     try: return bool(a == b)
     except (ValueError, TypeError): return False
+
+
+def image_record(value: Any) -> ImageRecord:
+    """An image as it was given: a texture, or a tuple of one and some of what follows it."""
+    image, *given = value if isinstance(value, tuple) else (value,)
+    return image, *given, *IMAGE_DEFAULTS[len(given):]
 
 
 @cache
@@ -107,7 +113,7 @@ class Artifact:
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
         '_sourced', '_declarations', '_plan', '_uniform_writers',
         '_defaults', '_complete', '_doubles', '_image_names',
-        '_scan_writes', '_usage',
+        '_scan_writes', '_usage', '_counter_bytes',
     )
 
     # for error messages
@@ -120,7 +126,7 @@ class Artifact:
         self, ctx: Context, name: str, program: ComputeShader | Program,
         bindings: Mapping[str, int] | None = None,
         texture_units: Mapping[str, int | tuple[int, ...]] | None = None,
-        image_units: Mapping[str, int] | None = None,
+        image_units: Mapping[str, int | tuple[int, ...]] | None = None,
         atomic_counters: Mapping[str, tuple[int, int]] | None = None,
     ) -> None:
         self._ctx = ctx
@@ -139,7 +145,7 @@ class Artifact:
         # what is bound. `bound` is the public view of it
         self._ssbo_bindings: dict[str, SsboRecord] = {}
         self._texture_bindings: dict[str, Texture | Sequence[Texture]] = {}
-        self._image_bindings: dict[str, tuple[Texture, bool, bool, int, int]] = {}
+        self._image_bindings: dict[str, ImageRecord | tuple[ImageRecord, ...]] = {}
         self._counter_bindings: dict[str, tuple[Buffer, int]] = {}
         self._ubo_bindings: dict[str, tuple[Buffer, int, int, int]] = {}  # ends with its index
         self._uniform_cache: dict[str, Any] = {}
@@ -155,6 +161,7 @@ class Artifact:
 
         self._doubles: dict[str, Double] = {}  # those bound
         self._image_names: Mapping[str, str] = {}  # an image's name in the GLSL -> in Python
+        self._counter_bytes: Mapping[int, int] = {}  # that it needs of each counter binding
         self._defaults: frozenset[str] = frozenset()  # the uniforms that need no value
         self._complete = False  # whether everything it uses was bound
 
@@ -193,7 +200,9 @@ class Artifact:
         return self._texture_units
 
     @property
-    def image_units(self) -> Mapping[str, int]: return self._image_units
+    def image_units(self) -> Mapping[str, int | tuple[int, ...]]:
+        """The unit of each image, or the units of an image array."""
+        return self._image_units
 
     @property
     def atomic_counters(self) -> Mapping[str, tuple[int, int]]:
@@ -228,7 +237,8 @@ class Artifact:
         return Bound(
             {name: BoundBuffer(*r[:3]) for name, r in self._ssbo_bindings.items()},
             dict(self._texture_bindings),
-            {name: BoundImage(*r) for name, r in self._image_bindings.items()},
+            {name: tuple(BoundImage(*r) for r in held) if isinstance(self._image_units[name], tuple)
+             else BoundImage(*held) for name, held in self._image_bindings.items()},
             {name: BoundCounter(*r) for name, r in self._counter_bindings.items()},
             {name: BoundBuffer(*r[:3]) for name, r in self._ubo_bindings.items()},
             dict(self._uniform_cache),
@@ -336,6 +346,8 @@ class Artifact:
         if kind == BUFFER:
             if isinstance(value, tuple): self._hold_buffer(name, *value)
             else: self._hold_buffer(name, value)
+        elif kind == IMAGE and isinstance(self._image_units[name], tuple):
+            self._hold_records(name, tuple(map(image_record, value)))
         elif kind == IMAGE or kind == TARGET:
             if isinstance(value, tuple): self._hold_image(name, *value)
             else: self._hold_image(name, value)
@@ -405,11 +417,12 @@ class Artifact:
         self, name: str, image: Texture, read: bool = True, write: bool = True, level: int = 0,
         format: int = 0,
     ) -> None:
-        record = image, read, write, level, format
-        prev = self._image_bindings.get(name)
-        if prev is not None and prev[0] is image and prev[1:] == record[1:]: return
+        self._hold_records(name, (image, read, write, level, format))
 
-        self._image_bindings[name] = record
+    def _hold_records(self, name: str, held: ImageRecord | tuple[ImageRecord, ...]) -> None:
+        if self._image_bindings.get(name) == held: return
+
+        self._image_bindings[name] = held
         self._bound_image_generation = -1
 
     def _hold_counter(self, name: str, buffer: Buffer, offset: int = 0) -> None:
@@ -506,15 +519,17 @@ class Artifact:
             if shadow.img_gen != IMAGES.generation: slots.clear()
             units = self._image_units
             try:
-                for name, rec in self._image_bindings.items():
-                    unit = units[name]
-                    held = slots.get(unit)
-                    if held is not None and held[0] is rec[0] and held[1:] == rec[1:] \
-                            and not is_released(rec[0]): continue
-                    wrote = True
-                    image, read, write, level, fmt = rec
-                    image.bind_to_image(unit, read=read, write=write, level=level, format=fmt)
-                    slots[unit] = rec
+                for name, records in self._image_bindings.items():
+                    of_name = units[name]
+                    if not isinstance(of_name, tuple): of_name, records = (of_name,), (records,)
+                    for unit, rec in zip(of_name, records):
+                        held = slots.get(unit)
+                        if held is not None and held[0] is rec[0] and held[1:] == rec[1:] \
+                                and not is_released(rec[0]): continue
+                        wrote = True
+                        image, read, write, level, fmt = rec
+                        image.bind_to_image(unit, read=read, write=write, level=level, format=fmt)
+                        slots[unit] = rec
             finally:
                 if wrote: shadow.img_gen = IMAGES.bump()
             self._bound_image_generation = IMAGES.generation
@@ -557,10 +572,8 @@ class Artifact:
                 f"{self._OPT_OUT})")
 
     def _write_counter(self, binding: int, buffer: Buffer, offset: int) -> None:
-        # covers every counter that shares the binding
-        ends = (o + COUNTER_BYTES for b, o in self._atomic_counters.values() if b == binding)
         gl_raw.call(glBindBufferRange, GL_ATOMIC_COUNTER_BUFFER, binding, buffer.glo, offset,
-                    max(ends))
+                    self._counter_bytes[binding])
 
     def _assert_ubo_bindings(self) -> None:
         if self._bound_ubo_generation == UNIFORM_BLOCKS.generation: return
@@ -603,5 +616,6 @@ class Artifact:
     def _check_released(self) -> None:
         for name, value in (self._ssbo_bindings | self._texture_bindings | self._image_bindings
                             | self._counter_bindings | self._ubo_bindings).items():
-            if not any(map(is_released, value if isinstance(value, tuple) else (value,))): continue
+            parts = value if isinstance(value, tuple) else (value,)
+            if not any(is_released(p[0] if isinstance(p, tuple) else p) for p in parts): continue
             raise self._error(f"{self._RAN} with '{name}', which was released: bind another")

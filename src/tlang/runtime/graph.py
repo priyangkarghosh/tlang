@@ -19,7 +19,7 @@ from OpenGL import GL
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.artifact import (
-    _NOT_SET, _SCALARS, IMAGE_DEFAULTS, Artifact, uniform_writes, values_equal,
+    _NOT_SET, _SCALARS, Artifact, image_record, uniform_writes, values_equal,
 )
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.buffer import Buffer
@@ -385,7 +385,10 @@ class Graph:
                 else: p.textures[units] = only_element(value)
             elif kind in (IMAGE, TARGET):
                 if kind == TARGET: p.textures[k.texture_units[name]] = read
-                p.images[name] = (first, *rest, *IMAGE_DEFAULTS[len(rest):])
+                unit = k.image_units[name]
+                if isinstance(unit, tuple):
+                    p.images |= {(name, u): image_record(v) for u, v in zip(unit, value, strict=True)}
+                else: p.images[name, unit] = image_record(value)
             else: p.uniforms[name] = value
         p.resources = [r for r, *_ in (*p.images.values(), *p.buffers.values())]
         p.resources += p.textures.values()
@@ -648,8 +651,8 @@ class Graph:
                     bound.update({('texture', u): glo for u, glo in run.items()})
                     textures = (ctypes.c_uint * len(run))(*run.values())
                     ops.append((gl_function('glBindTextures'), (min(run), len(run), textures)))
-                for n, (tex, read, write, level, form) in p.images.items():
-                    tex, unit = take(tex), k.image_units[n]
+                for (_, unit), (tex, read, write, level, form) in p.images.items():
+                    tex = take(tex)
                     form = form or made.image_format(tex, level)
                     args = (tex.glo, level, 1, 0, _IMAGE_ACCESS[read, write], form)
                     put(('image', unit), args, 'glBindImageTexture', unit, *args)
@@ -927,7 +930,7 @@ class Graph:
             if not isinstance(p, Shaded): continue
             for name, (buf, *_) in p.buffers.items():
                 for res in resources_of(buf): names.setdefault(res, name)
-            for name, (tex, *_) in p.images.items():
+            for (name, _), (tex, *_) in p.images.items():
                 for res in resources_of(tex): names.setdefault(res, name)
             for name, units in p.artifact.texture_units.items():
                 for unit in (units if isinstance(units, tuple) else (units,)):

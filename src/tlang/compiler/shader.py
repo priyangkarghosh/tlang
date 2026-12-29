@@ -189,6 +189,7 @@ class Shader:
             bindings={handle(name): at for name, at in bindings.buffers.items()},
             atomic_counters=bindings.counters,
         )
+        artifact._counter_bytes = bindings.counter_bytes
         artifact._image_names = {name: handle(name) for name in bindings.images if handle(name) != name}
         artifact._defaults = frozenset().union(*map(_uniform_defaults, sources.values()))
         artifact._scan_writes = partial(scan_writes, *sources.values())
