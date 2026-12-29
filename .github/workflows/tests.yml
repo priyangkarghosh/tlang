@@ -53,6 +53,14 @@ jobs:
       - run: pip install -e .[dev] ${{ matrix.pins }}
       # without a context the tests are skipped, which would pass
       - run: xvfb-run -a python -c "import moderngl; print(moderngl.create_context(standalone=True, require=450).info['GL_RENDERER'])"
+      - name: What the driver says that a kernel uses
+        continue-on-error: true
+        run: |
+          xvfb-run -a python -c "
+          import moderngl
+          from tlang.runtime import graph_passes
+          ctx = moderngl.create_context(standalone=True, require=450)
+          print('::notice title=Driver::', ctx.info['GL_RENDERER'], ctx.info['GL_VERSION'], graph_passes._probe(ctx))"
       - run: xvfb-run -a python -m pytest -m gl 2>&1 | tee tests.log
         shell: bash
         env:
@@ -60,7 +68,7 @@ jobs:
       # says what failed to those who aren't signed in, as they can't see a log
       - if: failure()
         run: |
-          grep -E '^(FAILED|ERROR|Fatal|=+ .*(passed|failed))|File ".*/tests/' tests.log | head -c 27000 | split -b 3000 - part.
+          grep -E '^(FAILED|ERROR|Fatal|=+ .*(passed|failed))|File ".*/tests/|[0-9]: error' tests.log | awk '!seen[$0]++' | head -c 27000 | split -b 3000 - part.
           for part in part.*; do
             echo "::error title=Failed tests::$(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
           done

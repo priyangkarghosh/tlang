@@ -5,6 +5,7 @@
 # -------------------------------------------------------------
 
 import ctypes
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from math import inf
@@ -22,6 +23,8 @@ from tlang.runtime.reflection import program_resources
 from tlang.runtime.resource_kinds import TEXTURE_TYPES
 from tlang.runtime.texture_views import Level, first_level, storage_of
 from tlang.shader_utils import list_count
+
+logger = logging.getLogger(__name__)
 
 INDIRECT_BYTES = 16  # three uints, or a draw's four
 _REFERENCED = (
@@ -213,16 +216,16 @@ layout(local_size_x = 1) in;
 struct Args { uvec4 used; uvec4 other; };
 layout(std430) buffer A { uint a[]; };
 layout(std430) buffer B { uint b[]; };
-layout(std430) buffer C { uint head; layout(offset = 64) uint items[]; } c;
+layout(std430) buffer C { uvec4 head; uint items[]; } c;
 layout(std430) buffer D { Args d; };
 void main() {
     uint i = gl_GlobalInvocationID.x;
     a[i] = b[i + 1u];
-    c.items[0] = 1u;
+    c.items[i] = 1u;
     d.used = uvec4(i);
 }
 '''
-_PROBE_USES = {('a[0]', 0), ('b[0]', 0), ('C.items[0]', 64), ('d.used', 0)}
+_PROBE_USES = {('a[0]', 0), ('b[0]', 0), ('C.items[0]', 16), ('d.used', 0)}
 _exact: dict[tuple[str, str], bool] = {}  # per driver, whether it reports all of them
 
 
@@ -238,7 +241,10 @@ def _reports_all(ctx: mgl.Context) -> bool:
     """Whether the driver can be trusted when it says that a part of a buffer is unused."""
     driver = ctx.info['GL_RENDERER'], ctx.info['GL_VERSION']
     if driver not in _exact:
-        used = {(name, offset) for name, offset, *stages in _probe(ctx) if any(stages)}
+        try: used = {(name, offset) for name, offset, *stages in _probe(ctx) if any(stages)}
+        except mgl.Error as e:
+            logger.info("Counting whole buffers as used, as the probe didn't compile: %s", e)
+            used = set()
         _exact[driver] = _PROBE_USES <= used
     return _exact[driver]
 

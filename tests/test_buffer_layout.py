@@ -35,6 +35,7 @@ void fill() {
     floats[2] = 6.0;
     items[1].near = 2.0;
     mixed.turn[1] = vec3(1, 2, 3);
+    mixed.pairs[0].b = 0.0;  // Mesa lists only the elements that are used
     mixed.pairs[1].b = 4.0;
     mixed.v[1] = vec3(5, 6, 7);
     mixed.on = true;

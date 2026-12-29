@@ -121,6 +121,13 @@ def test_the_driver_reports_what_is_used_or_is_not_trusted(gl_ctx):
 
 
 @pytest.mark.gl
+def test_a_driver_that_refuses_the_probe_is_not_trusted(gl_ctx, monkeypatch):
+    monkeypatch.setattr(graph_passes, '_exact', {})
+    monkeypatch.setattr(graph_passes, '_PROBE', '#version 450\nnothing')
+    assert not graph_passes._reports_all(gl_ctx)
+
+
+@pytest.mark.gl
 def test_only_a_uniform_declared_as_an_array_is_one(monkeypatch, build_manager, make_shader_dir):
     monkeypatch.setattr(GL, 'glGetUniformLocation', lambda *_: 0)
     monkeypatch.setattr('tlang.runtime.resource_kinds.glGetUniformLocation', lambda *_: 0, raising=False)
