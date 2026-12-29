@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 from moderngl import (
-    ATOMIC_COUNTER_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
+    ATOMIC_COUNTER_BARRIER_BIT, COMMAND_BARRIER_BIT, FRAMEBUFFER_BARRIER_BIT, SHADER_IMAGE_ACCESS_BARRIER_BIT,
     SHADER_STORAGE_BARRIER_BIT, TEXTURE_FETCH_BARRIER_BIT, TEXTURE_UPDATE_BARRIER_BIT, Context,
 )
 from OpenGL.GL import (
@@ -28,6 +28,10 @@ IMAGE_WRITE_BARRIER_BITS = (
     SHADER_IMAGE_ACCESS_BARRIER_BIT | TEXTURE_FETCH_BARRIER_BIT | TEXTURE_UPDATE_BARRIER_BIT
     | FRAMEBUFFER_BARRIER_BIT
 )
+
+# what GL promises
+LEAST_MAX_GROUPS = 65535, 65535, 65535
+
 
 def invalidate_bindings(ctx: Context | None = None) -> None:
     """Has every kernel and pipeline bind its resources again before it next runs.
@@ -48,7 +52,7 @@ class Kernel(Artifact):
 
     Resources stay bound to it until they are replaced, whatever other kernels bind.
     """
-    __slots__ = ('_local_size', '_barrier_bits')
+    __slots__ = ('_local_size', '_barrier_bits', '_max_groups')
 
     _KIND = 'Kernel'
     _RAN = 'dispatched'
@@ -63,6 +67,8 @@ class Kernel(Artifact):
         if self._atomic_counters: bits |= ATOMIC_COUNTER_BARRIER_BIT
         if self._image_units: bits |= IMAGE_WRITE_BARRIER_BITS
         self._barrier_bits: int = bits
+        self._max_groups: tuple[int, int, int] = \
+            self._ctx.info.get('GL_MAX_COMPUTE_WORK_GROUP_COUNT', LEAST_MAX_GROUPS)
 
     @property
     def default_barrier_bits(self) -> int:
@@ -92,8 +98,10 @@ class Kernel(Artifact):
         `barrier` is False for no barrier after it, or a barrier's bits.
         """
         self._prepare(bindings, allow_unbound)
+        most_x, most_y, most_z = self._max_groups
         try:
-            if x < 0 or y < 0 or z < 0: raise TypeError  # which GL ignores
+            # GL ignores any other count
+            if not (0 <= x <= most_x and 0 <= y <= most_y and 0 <= z <= most_z): raise TypeError
             self._mglo.run(x, y, z)
         except TypeError:
             self._check_groups(x, y, z)
@@ -112,9 +120,13 @@ class Kernel(Artifact):
         self, buffer: Any, offset: int = 0, /, *, barrier: bool | int = True,
         allow_unbound: frozenset[str] | set[str] = NOTHING, **bindings: Any,
     ) -> None:
-        """Like `dispatch()`, with the work-group counts at `offset` bytes in `buffer`."""
+        """Like `dispatch()`, with the work-group counts at `offset` bytes in `buffer`.
+
+        A barrier before it has it read the counts that a shader wrote, unless `barrier` is False.
+        """
         self._check_counts(buffer, offset, 3)
         self._prepare(bindings, allow_unbound)
+        if barrier: self._ctx.memory_barrier(COMMAND_BARRIER_BIT)
         if hasattr(buffer, 'mglo'): self._mglo.run_indirect(buffer, offset)
         else:
             # a pinned buffer isn't moderngl's
@@ -125,8 +137,13 @@ class Kernel(Artifact):
         if barrier: self._ctx.memory_barrier(self._barrier_bits if barrier is True else barrier)
 
     def _check_groups(self, *groups: Any) -> None:
-        if all(isinstance(n, (int, np.integer)) and n >= 0 for n in groups): return
-        raise self._error(f"takes whole numbers of work groups, not {groups}")
+        if not all(isinstance(n, (int, np.integer)) and n >= 0 for n in groups):
+            raise self._error(f"takes whole numbers of work groups, not {groups}")
+        for axis, n, most in zip('xyz', groups, self._max_groups):
+            if n <= most: continue
+            size = ', '.join(map(str, self.local_size))
+            raise self._error(f"runs at most {most} work groups in {axis} on this driver, not {n}: "
+                              f"make them larger than [compute({size})], or use another axis too")
 
     def groups_for(self, x: int, y: int = 1, z: int = 1, /) -> tuple[int, int, int]:
         """How many work groups this many threads need."""

@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pipeline.render()` and `render_indirect()` take `to=`, `clear=`, `viewport=` and `scissor=`. With `to=` they use the
   program's `shape`, `blend` and `depth`, which they ignored whatever the guide said. Without it they draw as before,
   with GL's own state. `graph.render()` and `graph.render_indirect()` add such a draw to a `Graph`.
+- A draw that writes a buffer, an image or an atomic counter ends with a barrier, as a dispatch does, and takes the same
+  `barrier=`. `dispatch_indirect()`, `rasterize_indirect()` and `render_indirect()` put one before they read their
+  counts, so these needn't give `COMMAND_BARRIER_BIT` any more.
 - `tlang.screen.size` can be set, so that draws cover the window after it is resized.
 - `field[q]` reads a texel of a sampler or an image, and `field[q] = v;` writes one. A texture needs no image
   declared beside its sampler to be written, and has one name in Python.
@@ -116,6 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `1`, `on` and `yes` for `true` in an attribute, and `0`, `off` and `no` for `false`.
 
 ### Fixed
+- More work groups than the driver runs are an error, in a `Graph` too. GL ignored the dispatch.
+- A uniform block at an offset that isn't a multiple of the driver's step, or in a buffer that is too small for it, is
+  an error. GL kept what was bound before, or read past the end.
 - A program with a depth test raises when what it draws to has no depth. GL draws it untested.
 - A second depth texture in `to=` raises, where it was ignored.
 - A draw in a `ctx.scope(...)` puts the scope's framebuffer back when `ctx.fbo` is None or was released. It left the
@@ -194,16 +200,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `shaders.layout('name').dtype` raises a `TlangError` where the driver lists only part of a nested array of structs,
   not numpy's `ValueError`.
 - `printf("done 50%\n")` fails the build and says to write `%%`. It built, and reading the line raised.
-- `shaders.stdout` loses no other line to one that can't be formatted, and `stream()` goes on after its `sink` raises. It
-  logs both. The thread ended, and nothing more was printed.
-- A file of plain GLSL, with a `main` and no entry point, gets a warning that says to put `[compute(8)]` above it. It built
-  with none, and had no kernel.
-- Using the `[extern(precompile=[...])]` constant of an include raises an error that names both files and what to do. The
-  driver said that the constant was undeclared.
+- `shaders.stdout` loses no other line to one that can't be formatted, and `stream()` goes on after its `sink` raises.
+  It logs both. The thread ended, and nothing more was printed.
+- A file of plain GLSL, with a `main` and no entry point, gets a warning that says to put `[compute(8)]` above it. It
+  built with none, and had no kernel.
+- Using the `[extern(precompile=[...])]` constant of an include raises an error that names both files and what to do.
+  The driver said that the constant was undeclared.
 - A module, kernel or program that Python can't reach by its name, as tlang has one of that name, fails the build and
   is named: a file `layout.tlang`, or a kernel `bind`. `shaders.layout` gave tlang's own, silently.
-- A uniform or buffer with the name of an argument, such as `clear` or `barrier`, is warned of. Passed in the call, it is
-  the argument.
+- A uniform or buffer with the name of an argument, such as `clear` or `barrier`, is warned of. Passed in the call, it
+  is the argument.
 - A name that starts with an underscore says how to reach it: `shaders['_util'].group`.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 - tlang works with PyOpenGL 4.0, where making a `Texture` raised `ctypes.ArgumentError`. It asks for a version of

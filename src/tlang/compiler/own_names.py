@@ -18,6 +18,8 @@ _CALLS = {
     Kernel: ('dispatch', 'dispatch_for', 'dispatch_indirect'),
     Pipeline: ('rasterize', 'rasterize_indirect', 'render', 'render_indirect', 'transform'),
 }
+# the argument is the uniform where a shader declares one
+_GIVES_WAY = {'viewport', 'scissor'}
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ def clashing_arguments(label: str, artifact: Kernel | Pipeline) -> Iterator[str]
     """What to know of each uniform or buffer that has the name of an argument."""
     calls = _arguments(Kernel if isinstance(artifact, Kernel) else Pipeline)
     for name in sorted(calls.keys() & artifact.resource_declarations.keys()):
+        if name in _GIVES_WAY: continue
         takes = listed([f'{call}()' for call in calls[name]])
         yield f"'{name}' of {label} is also an argument of {takes}, so set it with bind({name}=...)"
 

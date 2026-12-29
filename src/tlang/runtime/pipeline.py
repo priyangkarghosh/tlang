@@ -11,7 +11,9 @@ import warnings
 from contextlib import AbstractContextManager
 from typing import Any, Mapping
 
-from moderngl import Buffer, VertexArray
+from moderngl import (
+    ATOMIC_COUNTER_BARRIER_BIT, COMMAND_BARRIER_BIT, SHADER_STORAGE_BARRIER_BIT, Buffer, VertexArray,
+)
 from OpenGL import GL
 
 from tlang.draw_state import DrawState
@@ -22,6 +24,7 @@ from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.draw_targets import (
     SHAPES, Colour, Rect, ResolvedDrawState, checked_rect, drawing, rasterize_into, resolve_state,
 )
+from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS
 
 COMMAND_UINTS = 5  # of an indirect draw, as moderngl steps through them
 
@@ -37,7 +40,7 @@ class Pipeline(Artifact):
     Example:
         shaders.present.rasterize(3, to=tlang.screen, _image=texture, exposure=1.5)
     """
-    __slots__ = ('_stages', '_state', '_resolved_for', '_resolved', '_empty')
+    __slots__ = ('_stages', '_state', '_resolved_for', '_resolved', '_empty', '_writes')
 
     _KIND = 'Pipeline'
     _RAN = 'rendered'
@@ -51,6 +54,7 @@ class Pipeline(Artifact):
         self._resolved: ResolvedDrawState | None = None
         self._empty = self._ctx.vertex_array(self._mglo, [])  # a vertex array of no buffers
         own(self._empty)
+        self._writes: int | None = None  # the barrier for what its stages write, or 0
 
     @property
     def stages(self) -> Mapping[str, str]:
@@ -66,33 +70,37 @@ class Pipeline(Artifact):
     def rasterize(
         self, vertices: int, /, *, to: Any, instances: int = 1, clear: bool | Colour = False,
         viewport: Rect | None = None, scissor: Rect | None = None, area: Rect | None = None,
-        **bindings: Any,
+        barrier: bool | int = True, **bindings: Any,
     ) -> None:
         """Binds `bindings`, then draws this many vertices, which the shader makes.
 
         `to` is a `Texture`, several, or `tlang.screen`. `clear` empties it first, or fills it with
         a colour. `viewport` is the (x, y, width, height) that the picture is fitted into, and
-        `scissor` the one it is cropped to. `area` is the old name of `scissor`.
+        `scissor` the one it is cropped to. `area` is the old name of `scissor`. `barrier` is False
+        for no barrier after a draw that writes a buffer or an image, or a barrier's bits.
         """
         if not (viewport is scissor is area is None):
             viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
         rasterize_into(self._ctx, to, self._draw_state(), clear, viewport, scissor, vao.mglo,
                        vertices, instances, self._name)
+        if barrier: self._end(barrier)
 
     def rasterize_indirect(
         self, buffer: Any, offset: int = 0, /, *, to: Any, clear: bool | Colour = False,
         viewport: Rect | None = None, scissor: Rect | None = None, area: Rect | None = None,
-        **bindings: Any,
+        barrier: bool | int = True, **bindings: Any,
     ) -> None:
         """Like `rasterize()`, with the counts at `offset` bytes in `buffer`.
 
-        They are four uints: vertices, instances, first vertex and first instance.
+        They are four uints: vertices, instances, first vertex and first instance. A barrier before
+        it has it read those that a shader wrote, unless `barrier` is False.
         """
         self._check_counts(buffer, offset, 4)
         if not (viewport is scissor is area is None):
             viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
+        if barrier: self._ctx.memory_barrier(COMMAND_BARRIER_BIT)
         with drawing(to, self._state, clear, scissor, self._ctx, viewport, self._name):
             # moderngl draws with index counts
             gl_raw.clear_stale_errors('draw')
@@ -100,6 +108,23 @@ class Pipeline(Artifact):
             GL.glBindVertexArray(vao.glo)
             GL.glBindBuffer(GL.GL_DRAW_INDIRECT_BUFFER, buffer.glo)
             GL.glDrawArraysIndirect(SHAPES[self._state.shape], ctypes.c_void_p(offset))
+        if barrier: self._end(barrier)
+
+    def _end(self, barrier: bool | int) -> None:
+        bits = self._write_bits() if barrier is True else barrier
+        if bits: self._ctx.memory_barrier(bits)
+
+    def _write_bits(self) -> int:
+        """The barrier for what its stages write, which is found once."""
+        if self._writes is None:
+            from tlang.runtime.graph_passes import usage_of
+            usage = usage_of(self)
+            bits = ATOMIC_COUNTER_BARRIER_BIT if self._atomic_counters else 0
+            if usage.images: bits |= IMAGE_WRITE_BARRIER_BITS
+            if any(written for used in usage.blocks.values() for *_, written in used):
+                bits |= SHADER_STORAGE_BARRIER_BIT
+            self._writes = bits
+        return self._writes
 
     def _rects(
         self, bindings: dict[str, Any], viewport: Rect | None, scissor: Rect | None,
@@ -127,7 +152,8 @@ class Pipeline(Artifact):
     def render(
         self, vao: VertexArray, mode: int | None = None, vertices: int = -1, first: int = 0,
         instances: int = -1, *, to: Any = None, clear: bool | Colour | None = None,
-        viewport: Rect | None = None, scissor: Rect | None = None, **bindings: Any,
+        viewport: Rect | None = None, scissor: Rect | None = None, barrier: bool | int = True,
+        **bindings: Any,
     ) -> None:
         """Binds `bindings`, then runs `vao.render()`.
 
@@ -139,29 +165,36 @@ class Pipeline(Artifact):
                 bindings = _with_given(bindings, clear=clear, viewport=viewport, scissor=scissor)
             self._prepare(bindings)
             vao.render(mode, vertices, first, instances)
+            if barrier: self._end(barrier)
             return
 
         self._check_vertex_array(vao)
         with self._drawing_vertices(bindings, to, clear, viewport, scissor):
             vao.mglo.render(self._mode(mode), vertices, first, instances)
+        if barrier: self._end(barrier)
 
     def render_indirect(
         self, vao: VertexArray, buffer: Buffer, mode: int | None = None, count: int = -1,
         first: int = 0, *, to: Any = None, clear: bool | Colour | None = None,
-        viewport: Rect | None = None, scissor: Rect | None = None, **bindings: Any,
+        viewport: Rect | None = None, scissor: Rect | None = None, barrier: bool | int = True,
+        **bindings: Any,
     ) -> None:
         """Like `render()`, with `vao.render_indirect()`."""
         if to is None:
             if not (clear is viewport is scissor is None):
                 bindings = _with_given(bindings, clear=clear, viewport=viewport, scissor=scissor)
             self._prepare(bindings)
+            if barrier: self._ctx.memory_barrier(COMMAND_BARRIER_BIT)
             vao.render_indirect(buffer, mode, count, first)
+            if barrier: self._end(barrier)
             return
 
         self._check_vertex_array(vao)
         self._check_commands(buffer, count, first)
+        if barrier: self._ctx.memory_barrier(COMMAND_BARRIER_BIT)
         with self._drawing_vertices(bindings, to, clear, viewport, scissor):
             vao.mglo.render_indirect(buffer.mglo, self._mode(mode), count, first)
+        if barrier: self._end(barrier)
 
     def _drawing_vertices(
         self, bindings: dict[str, Any], to: Any, clear: bool | Colour | None,
@@ -190,8 +223,10 @@ class Pipeline(Artifact):
 
     def transform(
         self, vao: VertexArray, buffer: Buffer, mode: int | None = None, vertices: int = -1,
-        first: int = 0, instances: int = -1, buffer_offset: int = 0, **bindings: Any,
+        first: int = 0, instances: int = -1, buffer_offset: int = 0, *,
+        barrier: bool | int = True, **bindings: Any,
     ) -> None:
         """Binds `bindings`, then runs `vao.transform()`, which draws nothing."""
         self._prepare(bindings)
         vao.transform(buffer, mode, vertices, first, instances, buffer_offset)
+        if barrier: self._end(barrier)

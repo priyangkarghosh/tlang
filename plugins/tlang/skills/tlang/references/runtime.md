@@ -41,10 +41,10 @@ k.kernels, k.pipelines         # all of them, by name
 A module with `[extern(precompile=[...])]` constants is indexed by their values, in the order they are
 declared: `shaders.solver[True].solve`, or `shaders.solver[2, True].solve` for two.
 
-`shaders['fx.blur']` is the module itself, to inspect: `kernels`, `pipelines`, `variants`, `interfaces`,
-`externs`, `sources`, `failures`, `ok`. `pipeline.stages` has the function of each stage, as
-`{'vertex': 'corner', 'fragment': 'shine'}`. Its `group` is what `shaders.fx.blur` gives, for a file whose name can't be an
-attribute: `shaders['_util'].group.bind(...)`.
+`shaders['fx.blur']` is the module itself, to inspect: `kernels`, `pipelines`, `variants`, `interfaces`, `externs`,
+`sources`, `failures`, `ok`. `pipeline.stages` has the function of each stage, as
+`{'vertex': 'corner', 'fragment': 'shine'}`. Its `group` is what `shaders.fx.blur` gives, for a file whose name can't
+be an attribute: `shaders['_util'].group.bind(...)`.
 
 ## Binding
 
@@ -131,7 +131,9 @@ kernel.dispatch(8, barrier=bits)           # this one
 
 Sizes are given by position, and everything else by name. A dispatch is followed by a barrier for what
 the kernel uses (`kernel.default_barrier_bits`): shader storage, and images and atomic counters if it
-has them. Set it if what reads next needs more, such as indirect dispatches.
+has them. A draw is followed by one if it writes any, and an indirect run has one before it for its
+counts. Pass bits if a buffer is next read as a uniform block, vertices or indices:
+`barrier=moderngl.UNIFORM_BARRIER_BIT`, which replaces the default.
 
 `kernel.local_size` is the size of its work group.
 

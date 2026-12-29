@@ -98,7 +98,7 @@ class Shaded(Pass):
 
     def find_accesses(self) -> list[Access]:
         """What it reads and writes, once it has its resources."""
-        usage, out = _usage(self.artifact), []
+        usage, out = usage_of(self.artifact), []
         for name, (buffer, offset, size, _) in self.buffers.items():
             end = offset + size if size >= 0 else inf
             for lo, hi, write in usage.blocks.get(name, ()):
@@ -242,9 +242,9 @@ class _Usage:
 
 def lists_of(artifact: Artifact) -> frozenset[str]:
     """The names of the `[list]`s it uses."""
-    return _usage(artifact).lists
+    return usage_of(artifact).lists
 
 
-def _usage(artifact: Artifact) -> _Usage:
+def usage_of(artifact: Artifact) -> _Usage:
     if artifact._usage is None: artifact._usage = _Usage(artifact)
     return artifact._usage

@@ -56,8 +56,8 @@ _BUFFER_END_BITS = (
 )
 _PINNED_END_BIT = int(GL.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT)
 _IMAGE_END_BITS = int(IMAGE_WRITE_BARRIER_BITS)
-# what a kernel's dispatch takes by name and a graph's doesn't
-KERNEL_OPTIONS = {'barrier', 'allow_unbound'}
+# what a dispatch or a draw takes by name and a graph's doesn't
+RUN_OPTIONS = {'barrier', 'allow_unbound'}
 _IMAGE_ACCESS = {
     (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
 }
@@ -261,10 +261,6 @@ class Graph:
         if not isinstance(kernel, Kernel):
             raise TlangError(f'a graph dispatches kernels, not {kernel!r}')
         if threads := size.pop('threads', None): size['groups'] = kernel.groups_for(*threads)
-        # else ignored, as a binding the kernel doesn't use
-        if options := KERNEL_OPTIONS & bindings.keys() - kernel.resource_declarations.keys():
-            raise TlangError(
-                f"a graph's dispatch of '{kernel.name}' takes no '{min(options)}='")
         if (groups := size.get('groups')) is not None: kernel._check_groups(*groups)
         self._add_shaded(Dispatch(kernel.name, artifact=kernel, bindings=bindings, **size))
 
@@ -321,6 +317,10 @@ class Graph:
             options=dict(clear=clear, viewport=viewport, scissor=scissor), **draw))
 
     def _add_shaded(self, p: Shaded) -> None:
+        # else ignored, as a binding it doesn't use
+        if options := RUN_OPTIONS & p.bindings.keys() - p.artifact.resource_declarations.keys():
+            what = 'dispatch' if isinstance(p, Dispatch) else 'draw'
+            raise TlangError(f"a graph's {what} of '{p.name}' takes no '{min(options)}='")
         p.artifact._check_names(p.bindings)
         if p.artifact.atomic_counters or p.artifact.uniform_blocks:
             raise TlangError(

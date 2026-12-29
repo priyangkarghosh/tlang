@@ -156,8 +156,9 @@ pipelines need no mark. The rules are in `references/resources.md`.
   an error, and so is running a kernel without something it needs.
 - **Prefer `kernel.dispatch_for(n)`** to `dispatch(groups)`. It counts threads, so Python needn't know the kernel's
   `[compute(...)]`.
-- **A dispatch already has the right barrier** for buffers, images and atomic counters. Pass `barrier=` only for
-  another (indirect dispatches need `COMMAND_BARRIER_BIT`), or `False` for none.
+- **A dispatch or a draw already has the right barrier** for the buffers, images and atomic counters that it writes,
+  and an indirect one for its counts. Pass `barrier=` only for a buffer that is next read as a uniform block, vertices
+  or indices, or `False` for none.
 - **Size buffers with `shaders.layout('name')`**: `.size(n)` in bytes, `.offset('member')` and a numpy `.dtype`.
   An `[extern] struct`'s is `shaders.struct('Name')`. Don't count bytes by hand.
 - **Write items one at a time with `shaders.packer('Name').pack_into(data, offset, member=...)`**, not a

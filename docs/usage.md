@@ -55,12 +55,13 @@ A file is a module, named by its path in its folder:
 
 That name is what `[include(...)]` takes. Two files with the same one, in two folders say, are an error.
 
-Python reaches files, kernels and programs as attributes, so they can't have the name of one that tlang has there, such as
-`layout`, `struct` or `bind`. That fails the build. One that starts with an underscore isn't an attribute:
-`shaders['_util'].group` is the group of `_util.tlang`, as `shaders.demo` is that of `demo.tlang`. It works for any file.
+Python reaches files, kernels and programs as attributes, so they can't have the name of one that tlang has there,
+such as `layout`, `struct` or `bind`. That fails the build. One that starts with an underscore isn't an attribute:
+`shaders['_util'].group` is the group of `_util.tlang`, as `shaders.demo` is that of `demo.tlang`. It works for any
+file.
 
-A uniform or buffer may have the name of an argument, such as `clear` or `barrier`. Set it with `bind()`, as in a draw or a
-dispatch it is the argument. tlang warns of it.
+A uniform or buffer may have the name of an argument, such as `clear` or `barrier`. Set it with `bind()`, as in a draw
+or a dispatch it is the argument. tlang warns of it.
 
 A shader that fails raises, once the rest are built. With `strict=False` it is logged instead, and raises when it is
 first used. `shaders.failures` has the errors.
@@ -440,8 +441,13 @@ kernel.dispatch(8, barrier=False)               # no barrier after it
 Use `dispatch_for` unless you are counting work groups: with `[compute(256)]`, `dispatch(n)` runs
 256 × `n` threads.
 
-A dispatch is followed by a barrier for what the kernel uses, `kernel.default_barrier_bits`: shader
-storage, and images and atomic counters if it has them. `barrier=` takes other bits.
+A dispatch is followed by a barrier for what the kernel uses, `kernel.default_barrier_bits`: shader storage, and images
+and atomic counters if it has them. A draw is followed by one if it writes any of these. So what runs next may read them
+as buffers, images or textures, and `dispatch_indirect()` and `rasterize_indirect()` may read their counts.
+
+It doesn't cover a buffer that is next read as a uniform block, as vertices or as indices. Give those bits yourself,
+as in `barrier=moderngl.UNIFORM_BARRIER_BIT`, or `VERTEX_ATTRIB_ARRAY_BARRIER_BIT` or `ELEMENT_ARRAY_BARRIER_BIT`.
+They replace the default. `barrier=False` puts none. A `Graph` places its own.
 
 ## Textures and buffers
 

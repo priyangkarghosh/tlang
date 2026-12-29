@@ -95,6 +95,11 @@ def _storage_step() -> int:
     return gl_raw.get_integer('GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT') or 1
 
 
+@cache
+def _block_step() -> int:
+    return gl_raw.get_integer('GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT') or 1
+
+
 def _is_immutable(value: Any) -> bool:
     if type(value) is not tuple:
         return type(value) in _SCALARS or isinstance(value, np.generic)
@@ -406,6 +411,18 @@ class Artifact:
         raise self._error(f"can't bind {taken} bytes at {offset} of a buffer of {buffer.size} as "
                           f"'{name}': it must start within it, at a multiple of {step}")
 
+    def _check_block_range(
+        self, name: str, buffer: Any, offset: int, size: int, needed: int,
+    ) -> None:
+        # GL would leave what was there before, or read past the end
+        step, held = _block_step(), buffer.size - offset
+        taken = held if size < 0 else min(size, held)
+        if offset < 0 or offset % step:
+            raise self._error(f"can't bind '{name}' at {offset} of a buffer: a uniform block "
+                              f"starts at a multiple of {step}")
+        if taken >= needed: return
+        raise self._error(f"can't bind {max(taken, 0)} bytes as '{name}': the block has {needed}")
+
     def _hold_texture(self, name: str, texture: Texture | Sequence[Texture]) -> None:
         if self._texture_bindings.get(name) is texture: return
 
@@ -437,7 +454,9 @@ class Artifact:
         self, name: str, buffer: Buffer, offset: int = 0, size: int = -1,
     ) -> None:
         prev = self._ubo_bindings.get(name)
-        index = prev[3] if prev is not None else self._mglo[name].binding
+        block = self._mglo[name]
+        index = prev[3] if prev is not None else block.binding
+        self._check_block_range(name, buffer, offset, size, block.size)
 
         current = self._bound_ubo_generation in (-1, UNIFORM_BLOCKS.generation)
         buffer.bind_to_uniform_block(index, offset=offset, size=size)

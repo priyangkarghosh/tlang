@@ -92,6 +92,9 @@ line of the declaration, and the next four `KeyError`s. A packer's are a `TypeEr
 |---|---|
 | `'blur' was given '_scnee', which no shader mentions` | check the name |
 | `Kernel 'cs_go' dispatched with nothing bound for: B, gain` | bind them, or give `gain` a default in the GLSL |
+| `runs at most 65535 work groups in x on this driver, not 100000` | larger groups, `[compute(64)]`, or a second axis |
+| `can't bind 'Frame' at 16 of a buffer: a uniform block starts at a multiple of 256` | an offset of that multiple |
+| `can't bind 16 bytes as 'Frame': the block has 32` | a larger buffer: `shaders.layout('Frame').size()` |
 | `atomic counter 'hits' unbound` | `kernel.bind(hits=buffer)` |
 | `bind() got Buffer for 'gain', which this artifact declares as a uniform (float)` | two shaders use one name for different things: rename one |
 | `no texture format 'rgb8'` | GLSL's names: `rgba8`, `rg16f`, `r32ui` |
