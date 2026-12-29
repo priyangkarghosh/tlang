@@ -177,6 +177,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with none, and had no kernel.
 - Using the `[extern(precompile=[...])]` constant of an include raises an error that names both files and what to do. The
   driver said that the constant was undeclared.
+- A module, kernel or program that Python can't reach by its name, as tlang has one of that name, fails the build and
+  is named: a file `layout.tlang`, or a kernel `bind`. `shaders.layout` gave tlang's own, silently.
+- A uniform or buffer with the name of an argument, such as `clear` or `barrier`, is warned of. Passed in the call, it is
+  the argument.
+- A name that starts with an underscore says how to reach it: `shaders['_util'].group`.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]

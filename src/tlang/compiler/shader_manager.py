@@ -21,6 +21,7 @@ from OpenGL.raw.GL.KHR.shader_subgroup import GL_SUBGROUP_SIZE_KHR
 from tlang.compiler.binding_registry import context_limits
 from tlang.compiler.build_cache import BuildCache, LogCapture, TreeRecord, cache_enabled, tree_key
 from tlang.compiler.compile_ahead import compiled_ahead
+from tlang.compiler.own_names import OwnNames, clashing_arguments
 from tlang.compiler.plan import NAMED_LINES, BuildOptions, ShaderPlan
 from tlang.compiler.shader import Shader
 from tlang.compiler.shader_group import ShaderGroup
@@ -78,7 +79,8 @@ class ShaderManager(ShaderGroup):
         if self._stdout is not None: own(self._stdout)
         subgroup_size = gl_raw.get_integer(GL_SUBGROUP_SIZE_KHR)
         named_lines = NAMED_LINES in ctx.extensions
-        self._options = BuildOptions(version, strict, keep_sources, debug, table, log, subgroup_size, named_lines)
+        self._options = BuildOptions(version, strict, keep_sources, debug, table, log, subgroup_size, named_lines,
+                                     _OWN_NAMES)
         constants = dict(constants or {})
 
         t0 = time.perf_counter()
@@ -136,6 +138,9 @@ class ShaderManager(ShaderGroup):
         texts = [src for plan in plans.values() for a in plan.all_artifacts() for src in a.sources.values()]
         names = TreeNames(uses, [*texts, *sources.values()])
         for artifact in self._all(): artifact._names = names
+        for label, artifact in self._labelled():
+            for clash in clashing_arguments(label, artifact): logger.warning(clash)
+        for shader in self._shaders.values(): shader._tree = self._shaders, self._failures
 
         if self._strict and self._failures:
             named = [(name, err) for name, errs in self._failures.items() for err in errs]
@@ -291,3 +296,11 @@ class ShaderManager(ShaderGroup):
             shaders.stdout.stop()
         """
         return self._stdout
+
+
+def _public(cls: type) -> frozenset[str]:
+    return frozenset(name for name in dir(cls) if not name.startswith('_'))
+
+
+# `cache_status` is set on each manager
+_OWN_NAMES = OwnNames(_public(ShaderManager) | {'cache_status'}, _public(ShaderGroup))

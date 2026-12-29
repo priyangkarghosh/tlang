@@ -6,10 +6,12 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+from __future__ import annotations
+
 import logging
 from dataclasses import replace
 from functools import partial
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
 import regex as re
 from moderngl import Context
@@ -24,6 +26,8 @@ from tlang.runtime.kernel import Kernel
 from tlang.runtime.pipeline import Pipeline
 from tlang.runtime.printf_log import BUFFER_HANDLE as PRINTF_BUFFER_HANDLE
 from tlang.shader_stages import ShaderStage
+
+if TYPE_CHECKING: from tlang.compiler.shader_group import ShaderGroup
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +92,9 @@ class Shader:
         # what `ShaderGroup` reads for Python
         self._extern_enums, self._extern_structs = plan.enums, plan.structs
         self._hidden = plan.hidden
+        # the modules it was built with, and the errors of those that failed
+        self._group: ShaderGroup | None = None
+        self._tree: tuple[Mapping[str, Shader], Mapping[str, list[Exception]]] = {self._name: self}, {}
 
         self._kernels: dict[str, Kernel] = {}
         self._pipelines: dict[str, Pipeline] = {}
@@ -108,6 +115,13 @@ class Shader:
     def failures(self) -> list[Exception]:
         """The errors of its kernels and programs."""
         return self._failures
+
+    @property
+    def group(self) -> ShaderGroup:
+        """The module as a `ShaderGroup`, whatever its name: `shaders['_util'].group.bind(...)`."""
+        from tlang.compiler.shader_group import ShaderGroup
+        if self._group is None: self._group = ShaderGroup(self._name, *self._tree)
+        return self._group
 
     @property
     def kernels(self) -> dict[str, Kernel]:

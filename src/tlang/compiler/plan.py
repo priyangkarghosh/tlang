@@ -23,6 +23,7 @@ from tlang.compiler.glsl_scan import (
     macro_bodies, mask, redeclared, source_location, used_macros,
 )
 from tlang.compiler.list_counts import rewrite_list_counts
+from tlang.compiler.own_names import OwnNames
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
@@ -56,6 +57,7 @@ class BuildOptions:
     printf_log: PrintfLog | None = None
     subgroup_size: int | None = None  # the card's, if it has subgroups
     named_lines: bool = True  # whether a #line may name its module
+    own_names: OwnNames = OwnNames()
 
 
 @dataclass(frozen=True)

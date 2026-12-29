@@ -43,7 +43,8 @@ declared: `shaders.solver[True].solve`, or `shaders.solver[2, True].solve` for t
 
 `shaders['fx.blur']` is the module itself, to inspect: `kernels`, `pipelines`, `variants`, `interfaces`,
 `externs`, `sources`, `failures`, `ok`. `pipeline.stages` has the function of each stage, as
-`{'vertex': 'corner', 'fragment': 'shine'}`.
+`{'vertex': 'corner', 'fragment': 'shine'}`. Its `group` is what `shaders.fx.blur` gives, for a file whose name can't be an
+attribute: `shaders['_util'].group.bind(...)`.
 
 ## Binding
 

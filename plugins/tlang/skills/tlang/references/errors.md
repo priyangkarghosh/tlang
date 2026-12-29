@@ -42,6 +42,10 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `S(...): a positional argument can't follow a named one` | put those by position first |
 | `'mode' has no value here: it is precompiled at lib:1` | an include's `[extern(precompile=...)]` has values in its own variants only. Move the line to the file that includes it, or pass the value to a function |
 | `'main' is not an entry point, so this file has nothing to run` | a warning, for plain GLSL. `[compute(8)]` above `main` replaces `layout(local_size_x = 8) in;` |
+| `module 'layout' can't be reached, as shaders.layout is tlang's own` | rename the file, folder, kernel or program |
+| `shaders.failures is tlang's own, so get kernel 'failures' with shaders.demo.failures` | a warning. Do that |
+| `'clear' of demo:draw is also an argument of rasterize()` | a warning. Set it with `bind(clear=...)`, or rename it |
+| `'_util' starts with an underscore: get it with shaders['_util'].group` | that |
 | `Template syntax error while rendering 'demo'` | put a space in `{{` if it is GLSL's, as in `mat2({ {1, 0}, {0, 1} })` |
 | `tlang didn't find block 'X'` | write the block out: a macro can't declare one |
 | `compute stage references 17 SSBO blocks [...] but the driver allows only 16` | use fewer in one kernel: split it, or join buffers |

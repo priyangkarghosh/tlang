@@ -25,6 +25,7 @@ from tlang.compiler.shader_processor import ShaderProcessor, first_difference
 from tlang.errors import SourceLocation, TlangAttributeError, TlangDependencyError, TlangError
 from tlang.frontend.interface_registry import InterfaceTable, extern_literal
 from tlang.shader_source_line import source_text
+from tlang.shader_stages import ShaderStage
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class TreePlanner:
         self._parse(sources)
         self._drop_failed()
         self._link_programs()
+        self._check_names()
         self._drop_failed()
         # before the interfaces, as a member of one may be an enum
         self._resolve_enums()
@@ -129,6 +131,17 @@ class TreePlanner:
         used = {f for process in self._modules.values() for program in process.programs.values()
                 for f in program.stages.values()}
         for process in self._modules.values(): process.warn_unused_stages(used)
+
+    def _check_names(self) -> None:
+        own = self._options.own_names
+        for name, process in self._modules.items():
+            entries = [('kernel', f.name, f.line_start) for f in process.funcs.items if f.stage is ShaderStage.COMP]
+            entries += [('program', p.name, p.location.line) for p in process.programs.values()]
+            entries = [(kind, entry, SourceLocation(name, line)) for kind, entry, line in entries]
+            for entry in entries:
+                if (warning := own.half_hiding(*entry)): logger.warning(warning)
+            problems = [own.hiding_module(name), *(own.hiding(*entry) for entry in entries)]
+            self._fail_or_warn(name, [p for p in problems if p], 'checking its names')
 
     def _resolve_enums(self) -> None:
         # what each module declares, once a module that sees an enum needs it

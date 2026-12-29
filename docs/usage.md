@@ -55,6 +55,13 @@ A file is a module, named by its path in its folder:
 
 That name is what `[include(...)]` takes. Two files with the same one, in two folders say, are an error.
 
+Python reaches files, kernels and programs as attributes, so they can't have the name of one that tlang has there, such as
+`layout`, `struct` or `bind`. That fails the build. One that starts with an underscore isn't an attribute:
+`shaders['_util'].group` is the group of `_util.tlang`, as `shaders.demo` is that of `demo.tlang`. It works for any file.
+
+A uniform or buffer may have the name of an argument, such as `clear` or `barrier`. Set it with `bind()`, as in a draw or a
+dispatch it is the argument. tlang warns of it.
+
 A shader that fails raises, once the rest are built. With `strict=False` it is logged instead, and raises when it is
 first used. `shaders.failures` has the errors.
 

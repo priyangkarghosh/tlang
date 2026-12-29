@@ -243,8 +243,21 @@ class ShaderGroup:
         return (f"'{name}' is in both {' and '.join(repr(m) for m in self._shared[name])}: "
                 f"get it from one module")
 
+    def _underscored(self, name: str) -> str:
+        # Python and other libraries ask for names of their own, also before __init__ has run
+        if name.startswith('__') or '_children' not in self.__dict__: return name
+        if name in self._children:
+            path = f'{self._prefix}.{name}' if self._prefix else name
+            if path not in self._modules: return f"'{name}' starts with an underscore: rename the folder"
+            return f"'{name}' starts with an underscore: get it with shaders['{path}'].group"
+        for module, shader in self._modules.items():
+            if name not in shader.artifacts: continue
+            return (f"'{name}' starts with an underscore: get it with "
+                    f"shaders['{module}'].artifacts['{name}']")
+        return name
+
     def __getattr__(self, name: str) -> Any:
-        if name.startswith('_'): raise AttributeError(name)
+        if name.startswith('_'): raise AttributeError(self._underscored(name))
         if name in self._children:
             group = self._groups.get(name)
             if group is None:
