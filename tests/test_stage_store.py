@@ -12,11 +12,11 @@ import pytest
 from tlang import ShaderManager
 from tlang.compiler import plan
 from tlang.compiler.build_cache import BuildCache
-from tlang.compiler.entry_store import StageStore
-from tlang.compiler.texel_access import Texels
+from tlang.compiler.entry_store import Stage, StageStore
 from tlang.errors import TlangError
 
-MADE = Texels('void main() {}\n', 'vec4 f();\n', {'tlang_img_a': '_a'})
+MADE = Stage('void main() {}\n', 'vec4 f();\n', {'tlang_img_a': '_a'},
+             ({'Data': {'data': True, 'n': False}}, ['tlang_img_a']))
 
 
 @pytest.fixture

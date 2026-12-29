@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from functools import partial
 from typing import TYPE_CHECKING, Mapping, Sequence
 
 import regex as re
 from moderngl import ComputeShader, Context, Program
 
-from tlang.compiler.access_scan import scan_writes
 from tlang.compiler.binding_registry import finish_link
 from tlang.compiler.compile_ahead import Compiled
 from tlang.compiler.plan import ArtifactPlan, BuildOptions, ShaderPlan, VariantKey
@@ -205,7 +203,8 @@ class Shader:
         artifact._counter_bytes = bindings.counter_bytes
         artifact._image_names = {name: handle(name) for name in bindings.images if handle(name) != name}
         artifact._defaults = frozenset().union(*map(_uniform_defaults, sources.values()))
-        artifact._scan_writes = partial(scan_writes, *sources.values())
+        artifact._written_blocks, images = plan.writes
+        artifact._written_images = frozenset(map(handle, images))
         if plan.is_kernel: self._kernels[plan.name] = artifact
         else:
             artifact._stages = {stage.value: entry for stage, entry in plan.entries.items()}

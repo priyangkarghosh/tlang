@@ -12,7 +12,8 @@ from contextlib import AbstractContextManager
 from typing import Any, Mapping
 
 from moderngl import (
-    ATOMIC_COUNTER_BARRIER_BIT, COMMAND_BARRIER_BIT, SHADER_STORAGE_BARRIER_BIT, Buffer, VertexArray,
+    ATOMIC_COUNTER_BARRIER_BIT, COMMAND_BARRIER_BIT, SHADER_STORAGE_BARRIER_BIT, Buffer, StorageBlock,
+    VertexArray,
 )
 from OpenGL import GL
 
@@ -117,14 +118,23 @@ class Pipeline(Artifact):
     def _write_bits(self) -> int:
         """The barrier for what its stages write, which is found once."""
         if self._writes is None:
-            from tlang.runtime.graph_passes import usage_of
-            usage = usage_of(self)
             bits = ATOMIC_COUNTER_BARRIER_BIT if self._atomic_counters else 0
-            if usage.images: bits |= IMAGE_WRITE_BARRIER_BITS
-            if any(written for used in usage.blocks.values() for *_, written in used):
-                bits |= SHADER_STORAGE_BARRIER_BIT
+            if self._written_images: bits |= IMAGE_WRITE_BARRIER_BITS
+            if self._writes_a_buffer(): bits |= SHADER_STORAGE_BARRIER_BIT
             self._writes = bits
         return self._writes
+
+    def _writes_a_buffer(self) -> bool:
+        blocks = [b.name for b in map(self._mglo.__getitem__, self._mglo)
+                  if isinstance(b, StorageBlock)]
+        # a block that the scan didn't find may be written
+        if all(name in self._written_blocks and not any(self._written_blocks[name].values())
+               for name in blocks): return False
+
+        # the members written may be ones that the driver stripped
+        from tlang.runtime.graph_passes import usage_of
+        used = usage_of(self).blocks.values()
+        return any(is_written for ranges in used for *_, is_written in ranges)
 
     def _rects(
         self, bindings: dict[str, Any], viewport: Rect | None, scissor: Rect | None,

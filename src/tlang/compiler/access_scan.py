@@ -6,6 +6,7 @@
 # -------------------------------------------------------------
 
 import logging
+from collections.abc import Iterable
 
 import regex as re
 
@@ -16,6 +17,9 @@ from tlang.compiler.glsl_scan import (
 )
 
 logger = logging.getLogger(__name__)
+
+# per buffer block, whether each member may be written. then the images that may be
+Writes = tuple[dict[str, dict[str, bool]], list[str]]
 
 _ASSIGN = re.compile(r'\s*(?:(?:<<|>>|[-+*/%&|^])?=(?!=)|\+\+|--)')
 _WORD = re.compile(r'\s*[A-Za-z_]')
@@ -319,17 +323,20 @@ def _written_images(source: _Source) -> set[str]:
     return found
 
 
-def scan_writes(*sources: str) -> tuple[dict[str, dict[str, bool]], set[str]]:
-    """Per buffer block, whether each member may be written. Then the images that may be.
+def scan_writes(src: str) -> Writes:
+    """What the GLSL of a stage may write."""
+    source = _Source(src)
+    return _written_members(source), sorted(_written_images(source))
 
-    `sources` are the GLSL of each stage.
-    """
-    members: dict[str, dict[str, bool]] = {}
+
+def merge_writes(stages: Iterable[Writes]) -> Writes:
+    """What a program may write, from what each of its stages may."""
+    blocks: dict[str, dict[str, bool]] = {}
     images: set[str] = set()
-    for source in map(_Source, sources):
-        for block, written in _written_members(source).items():
-            held = members.setdefault(block, {})
-            for member, is_written in written.items():
+    for stage_blocks, stage_images in stages:
+        for block, members in stage_blocks.items():
+            held = blocks.setdefault(block, {})
+            for member, is_written in members.items():
                 held[member] = held.get(member, False) or is_written
-        images |= _written_images(source)
-    return members, images
+        images.update(stage_images)
+    return blocks, sorted(images)

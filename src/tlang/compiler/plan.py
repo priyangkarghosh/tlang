@@ -14,11 +14,12 @@ from typing import Any, Iterator, Mapping
 import regex as re
 from moderngl import Context
 
+from tlang.compiler.access_scan import Writes, merge_writes, scan_writes
 from tlang.compiler.binding_registry import Bindings, allocate
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_globals
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
-from tlang.compiler.entry_store import StageStore, hashed
+from tlang.compiler.entry_store import Stage, StageStore, hashed
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.extern_types import ExternEnum, ExternStruct
 from tlang.compiler.glsl_scan import (
@@ -29,7 +30,7 @@ from tlang.compiler.own_names import OwnNames
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
-from tlang.compiler.texel_access import Texels, rewrite_texels
+from tlang.compiler.texel_access import rewrite_texels
 from tlang.draw_state import DrawState
 from tlang.errors import TlangAttributeError, TlangDependencyError, TlangError
 from tlang.frontend.function_manager import FunctionDef
@@ -72,6 +73,7 @@ class ArtifactPlan:
     code: str  # a hash of its GLSL, the same if only comments or line numbers differ
     state: DrawState = DrawState()
     modules: tuple[str, ...] = ()  # those that a #line has the number of, from 1
+    writes: Writes = ({}, [])
 
     @property
     def is_kernel(self) -> bool:
@@ -124,6 +126,7 @@ class Planner:
         self._ctx, self._options, self._process = ctx, options, process
         self._rank, self._calls = rank, calls
         self._handles: dict[str, str] = {}
+        self._writes: dict[str, Writes] = {}  # by stage
         self._modules: list[str] = []  # those that a #line has the number of
 
         text, self._prints = rewrite_printf_calls(text, process.name, options.printf_table)
@@ -168,7 +171,9 @@ class Planner:
                 modules = tuple(self._modules)
                 texts = sorted((stage.value, code_only(src)) for stage, src in bound.items())
                 code = hashed(*(part for pair in texts for part in pair))
-                artifacts.append(ArtifactPlan(name, bound, entries, bindings, code, state, modules))
+                writes = merge_writes(self._writes[entry] for entry in entries.values())
+                artifacts.append(
+                    ArtifactPlan(name, bound, entries, bindings, code, state, modules, writes))
 
         used = {entry for artifact in artifacts for entry in artifact.entries.values()}
         module = describe_module(self._process, externs)
@@ -199,11 +204,12 @@ class Planner:
 
         lists = [d.name for d in self._process.resolved_interfaces if d.kind is InterfaceKind.LIST]
         reduce = partial(_reduced, src, name, lists, self._unpicked)
-        if self._stages is None: src, needed, written = reduce()
+        if self._stages is None: stage = reduce()
         else:
             key = hashed(src, name, *lists, 'unpicked', *sorted(self._unpicked))
-            src, needed, written = self._stages.reduced(key, reduce)
-        self._handles |= written
+            stage = self._stages.reduced(key, reduce)
+        src, needed, images, self._writes[func.name] = stage
+        self._handles |= images
 
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
         if self._options.named_lines: wanted.add(f'{NAMED_LINES} : enable')
@@ -217,7 +223,7 @@ class Planner:
 
 def _reduced(
     src: str, module: str, lists: list[str], unpicked: Mapping[str, ExternConst],
-) -> Texels:
+) -> Stage:
     """A stage as GLSL, without what it doesn't use. Only its arguments may decide it."""
     # before anything looks for blocks
     src = normalize_declarations(resolve_bindings(src, module))
@@ -230,10 +236,10 @@ def _reduced(
     src = remove_dead_blocks(src)
 
     # a sampler that is only written goes with the rest
-    src, needed, written = rewrite_texels(src, module)
+    src, needed, images = rewrite_texels(src, module)
     src = remove_dead_globals(src)
     _check_no_unpicked(src, module, unpicked)
-    return Texels(src, needed, written)
+    return Stage(src, needed, images, scan_writes(needed + src))
 
 
 def _check_no_subgroup_size(src: str, module: str) -> None:

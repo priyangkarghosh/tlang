@@ -5,7 +5,7 @@
 
 import pytest
 
-from tlang.compiler.access_scan import scan_writes
+from tlang.compiler.access_scan import merge_writes, scan_writes
 
 BLOCK = 'layout(std430, binding = 0) buffer Data { uint count; uint data[]; };\n'
 NAMED = 'layout(std430, binding = 0) buffer Args { uint count; uvec4 groups[]; } args;\n'
@@ -17,7 +17,7 @@ def writes(body: str, head: str = BLOCK, before: str = '') -> set[str]:
 
 
 def images(head: str, body: str) -> set[str]:
-    return scan_writes(f'#version 450\n{head}void main() {{ {body} }}')[1]
+    return set(scan_writes(f'#version 450\n{head}void main() {{ {body} }}')[1])
 
 
 @pytest.mark.parametrize('body', [
@@ -166,3 +166,10 @@ def test_struct_field_with_buffer_member_name_does_not_warn(caplog):
     with caplog.at_level('WARNING', logger='tlang.compiler.access_scan'):
         assert writes('Span s; s.data = 1; data[0] = 2u;', head) == {'data'}
     assert not caplog.records
+
+
+def test_a_program_writes_what_any_of_its_stages_does():
+    vertex = {'Data': {'a': True, 'b': False}}, ['seen']
+    fragment = {'Data': {'a': False, 'b': False}, 'More': {'c': True}}, ['lit']
+    assert merge_writes([vertex, fragment]) == (
+        {'Data': {'a': True, 'b': False}, 'More': {'c': True}}, ['lit', 'seen'])

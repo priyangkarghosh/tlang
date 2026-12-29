@@ -72,6 +72,7 @@ _UNIFORM_FAST = {
     int(GL.GL_UNSIGNED_INT_VEC3): ('glProgramUniform3ui', 3, 'u'),
     int(GL.GL_UNSIGNED_INT_VEC4): ('glProgramUniform4ui', 4, 'u'),
 }
+_LIMITS = {'i': (-0x80000000, 0x7FFFFFFF), 'u': (0, 0xFFFFFFFF)}
 _INT_TYPES = (int, bool)
 _FLOAT_TYPES = (int, float, bool)
 
@@ -85,56 +86,32 @@ def uniform_writer(program_glo: int, uniform: Any) -> UniformWriter | None:
     spec = _UNIFORM_FAST.get(uniform.gl_type)
     if spec is None: return None
     fn_name, arity, kind = spec
-    fn = gl_function(fn_name)
-    loc = uniform.location
+    limits = _LIMITS.get(kind)  # ctypes would wrap an int past them
+    fn, loc = gl_function(fn_name), uniform.location
 
-    if arity == 1:
-        if kind == 'f':
-            def write_1f(v: Any) -> bool:
-                if type(v) in _FLOAT_TYPES:
-                    fn(program_glo, loc, v)
-                    return True
-                return False
-            return write_1f
-        if kind == 'i':
-            def write_1i(v: Any) -> bool:
-                if type(v) in _INT_TYPES and -0x80000000 <= v <= 0x7FFFFFFF:
-                    fn(program_glo, loc, v)
-                    return True
-                return False
-            return write_1i
-        def write_1u(v: Any) -> bool:
-            if type(v) in _INT_TYPES and 0 <= v <= 0xFFFFFFFF:
-                fn(program_glo, loc, v)
-                return True
-            return False
-        return write_1u
-
-    if kind == 'f':
-        def write_nf(v: Any) -> bool:
-            if type(v) is tuple and len(v) == arity:
-                try: fn(program_glo, loc, *v)
-                except (TypeError, ctypes.ArgumentError): return False
-                return True
-            return False
-        return write_nf
-    if kind == 'i':
-        def write_ni(v: Any) -> bool:
-            if type(v) is tuple and len(v) == arity and all(
-                type(x) in _INT_TYPES and -0x80000000 <= x <= 0x7FFFFFFF for x in v
-            ):
+    if arity > 1:
+        def write_several(v: Any) -> bool:
+            if type(v) is not tuple or len(v) != arity: return False
+            try:
+                if limits and not (limits[0] <= min(v) and max(v) <= limits[1]): return False
                 fn(program_glo, loc, *v)
-                return True
-            return False
-        return write_ni
-    def write_nu(v: Any) -> bool:
-        if type(v) is tuple and len(v) == arity and all(
-            type(x) in _INT_TYPES and 0 <= x <= 0xFFFFFFFF for x in v
-        ):
-            fn(program_glo, loc, *v)
+            except (TypeError, ValueError, ctypes.ArgumentError): return False
             return True
-        return False
-    return write_nu
+        return write_several
+
+    if limits is None:
+        def write_float(v: Any) -> bool:
+            if type(v) not in _FLOAT_TYPES: return False
+            fn(program_glo, loc, v)
+            return True
+        return write_float
+
+    least, most = limits
+    def write_int(v: Any) -> bool:
+        if type(v) not in _INT_TYPES or not least <= v <= most: return False
+        fn(program_glo, loc, v)
+        return True
+    return write_int
 
 
 @cache

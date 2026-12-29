@@ -253,8 +253,8 @@ class _Usage:
     """What a kernel or pipeline reads and writes."""
 
     def __init__(self, artifact: Artifact) -> None:
-        writes, images = artifact._scan_writes()
-        self.images = {artifact._image_names.get(name, name) for name in images}
+        writes = artifact._written_blocks
+        self.images = artifact._written_images
         # per block, the byte ranges used and whether each may be written
         self.blocks: dict[str, list[tuple[float, float, bool]]] = {}
         self.lists: frozenset[str] = frozenset()

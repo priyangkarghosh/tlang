@@ -8,7 +8,7 @@
 import ctypes
 import difflib
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from typing import Any, NamedTuple
@@ -118,7 +118,7 @@ class Artifact:
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
         '_sourced', '_declarations', '_plan', '_uniform_writers',
         '_defaults', '_complete', '_doubles', '_image_names',
-        '_scan_writes', '_usage', '_counter_bytes',
+        '_written_blocks', '_written_images', '_usage', '_counter_bytes',
     )
 
     # for error messages
@@ -170,10 +170,10 @@ class Artifact:
         self._defaults: frozenset[str] = frozenset()  # the uniforms that need no value
         self._complete = False  # whether everything it uses was bound
 
-        # for a Graph: finds what its GLSL writes, then keeps what it reads and writes
-        self._scan_writes: Callable[[], tuple[dict[str, dict[str, bool]], set[str]]] = \
-            lambda: ({}, set())
-        self._usage: Any = None
+        # what its GLSL may write: each block's members, and images
+        self._written_blocks: Mapping[str, Mapping[str, bool]] = {}
+        self._written_images: frozenset[str] = frozenset()
+        self._usage: Any = None  # what it reads and writes, found on first use
 
         # found on first use
         self._declarations: dict[str, Declaration] | None = None
@@ -273,7 +273,7 @@ class Artifact:
         if self._names is not None: self._names.check(given, self)
         if self._buffer_source is not None: given = self._with_sourced(given)
 
-        changed: list[tuple[str, str, Uniform | None, Any]] | None = None
+        changed: list[tuple[str, str, Uniform | None, Any]] = []
         imm = self._immutable_uniforms
         ssbos = self._ssbo_bindings
         textures = self._texture_bindings
@@ -284,18 +284,11 @@ class Artifact:
             kind, uniform = entry
             if kind == UNIFORM:
                 t = type(value)
-                if t in _SCALARS:
-                    prev = imm.get(name, _NOT_SET)
-                    same = prev is not _NOT_SET and type(prev) in _SCALARS and prev == value
-                elif t is tuple:
-                    prev = imm.get(name, _NOT_SET)
-                    if prev is not _NOT_SET and type(prev) is tuple:
-                        try:
-                            hash(value)
-                            same = prev == value
-                        except TypeError: same = False
-                    else: same = False
-                else: same = self._is_set(name, value)
+                if t in _SCALARS or t is tuple and _SCALARS.issuperset(map(type, value)):
+                    # it can't have changed in place, and numbers fit without a check
+                    if imm.get(name) != value: changed.append((name, kind, uniform, value))
+                    continue
+                same = self._is_set(name, value)
             elif kind == BUFFER:
                 held = ssbos.get(name)
                 same = held is not None and held[0] is value and held[1] == 0 and held[2] == -1
@@ -308,10 +301,8 @@ class Artifact:
             if same: continue
             if not fits_declared(declared[name], value):
                 raise mismatch_error(self._KIND, self._name, name, declared[name], value)
-            if changed is None: changed = []
             changed.append((name, kind, uniform, value))
 
-        if changed is None: return
         # every value fits, so none is left half bound
         for name, kind, uniform, value in changed:
             if uniform is not None: self._write_uniform(name, uniform, value)

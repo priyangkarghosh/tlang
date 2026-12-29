@@ -13,13 +13,14 @@ import struct
 import zlib
 from collections.abc import Callable, Iterable, Mapping, Sized
 from pathlib import Path
+from typing import NamedTuple
 
+from tlang.compiler.access_scan import Writes
 from tlang.compiler.build_cache import (
     MAX_DECOMPRESSED, default_cache_dir, dependency_versions, prune_directory, tlang_fingerprint,
     write_whole,
 )
 from tlang.compiler.program_binary import ProgramBinary
-from tlang.compiler.texel_access import Texels
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +91,16 @@ class BinaryStore(EntryStore):
         self._save({key: _FORMAT.pack(kind) + data for key, (kind, data) in binaries.items()})
 
 
+class Stage(NamedTuple):
+    """A stage's GLSL, without what it doesn't use."""
+    src: str
+    needed: str  # functions to put above it
+    images: dict[str, str]  # the image made for each sampler written, and the sampler
+    writes: Writes
+
+
 class StageStore(EntryStore):
-    """The GLSL of stages, without what they don't use."""
+    """Stages, as they were made."""
 
     suffix = '.stage'
 
@@ -101,10 +110,12 @@ class StageStore(EntryStore):
         self._warnings = warnings
         self._made: dict[str, bytes] = {}
 
-    def reduced(self, key: str, make: Callable[[], Texels]) -> Texels:
+    def reduced(self, key: str, make: Callable[[], Stage]) -> Stage:
         """What `make` gives, or gave for the same `key`."""
         key = hashed(tlang_fingerprint(), repr(dependency_versions()), key)
-        if (blob := self._load(key)) is not None: return Texels(*json.loads(blob))
+        if (blob := self._load(key)) is not None:
+            src, needed, images, writes = json.loads(blob)
+            return Stage(src, needed, images, tuple(writes))
         before = len(self._warnings)
         made = make()
         if len(self._warnings) == before: self._made[key] = json.dumps(made).encode()

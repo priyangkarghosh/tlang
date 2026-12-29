@@ -11,7 +11,7 @@ from OpenGL import GL
 import tlang
 from tlang import Buffer, Double, Graph, Texture
 from tlang.errors import TlangAttributeError, TlangBindingError, TlangError
-from tlang.runtime import draw_targets, gl_raw, late_copies, texture
+from tlang.runtime import draw_targets, gl_raw, graph_passes, late_copies, texture
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.gl_raw import drain_errors, get_integer
 from tlang.runtime.pinned_buffer import create_pinned_buffer
@@ -935,3 +935,32 @@ def test_integers_floats_and_depth_are_cleared_together(k):
     assert (np.frombuffer(depth.read(), np.float32) == 1).all()
     k.farthest.rasterize(0, to=[ids, colour, depth], clear=True)
     assert not any(depth.read())
+
+
+def test_a_first_draw_that_writes_nothing_asks_the_driver_nothing(
+    gl_ctx, make_shader_dir, build_manager, monkeypatch,
+):
+    source = """
+[program('reads', vertex='corner', fragment='shows', shape='triangle_strip')]
+[program('writes', vertex='corner', fragment='counts', shape='triangle_strip')]
+[buffer] float shown[];
+[buffer] uint counted[];
+layout(location = 0) out vec4 colour;
+[vertex] void corner() {
+    gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0, 0.0, 1.0);
+}
+[fragment] void shows() { colour = vec4(shown[0]); }
+[fragment] void counts() { atomicAdd(counted[0], 1u); colour = vec4(1.0); }
+"""
+    shader = build_manager(make_shader_dir({'first.tlang': source})).first
+    asked, real = [], graph_passes.usage_of
+    monkeypatch.setattr(graph_passes, 'usage_of', lambda a: (asked.append(a.name), real(a))[1])
+    target = Texture((4, 4), 'rgba8')
+
+    shader.reads.rasterize(4, to=target, shown=Buffer(np.ones(1, 'f4')))
+    assert not asked and shader.reads._write_bits() == 0
+
+    counted = Buffer(np.zeros(1, 'u4'))
+    shader.writes.rasterize(4, to=target, counted=counted)
+    assert shader.writes._write_bits() & mgl.SHADER_STORAGE_BARRIER_BIT
+    assert np.frombuffer(counted.read(), 'u4')[0] == 16

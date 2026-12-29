@@ -111,6 +111,10 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
 - A pipeline binds its resources when it draws, so draw with `pipeline.render(vao)` and not `vao.render()`.
 - `buffer_source` is looked in each time a kernel runs, with no need for a `bind()`.
 - A cold build compiles every shader at once, on the driver's threads.
+- What each kernel and pipeline writes is found when it is built, and kept in the cache. It was found when a pipeline
+  first drew or a graph was first launched, which could hold up a frame by some 10 ms for each. So the warning about a
+  local variable with a buffer member's name comes at the build.
+- Changing a vector uniform costs about a third less.
 - `PinnedBuffer(size)` needs no context, and belongs to the `Arena` it is made in. Python no longer frees one when it
   collects it, as that may be on a thread with no context, so call `release()`.
 
