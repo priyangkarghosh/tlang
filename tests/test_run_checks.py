@@ -119,7 +119,7 @@ def test_the_driver_gives_the_most_work_groups(gl_ctx, k):
 
 
 @pytest.mark.parametrize('given, says', [
-    ((16, 32), 'starts at a multiple of'), ((-256, 32), 'starts at a multiple of'),
+    ((4, 32), 'starts at a multiple of'), ((-256, 32), 'starts at a multiple of'),
     ((0, 16), "can't bind 16 bytes as 'Frame': the block has 32"),
     ((512, 32), "can't bind 0 bytes as 'Frame'"), ((512,), "can't bind 0 bytes as 'Frame'"),
 ])

@@ -13,6 +13,7 @@ from tlang import Double, Graph, ShaderManager, Texture, alias
 from tlang.errors import TlangBindingError, TlangError
 from tlang.runtime.graph import _swapped_in
 from tlang.runtime.graph_ops import gl_function
+from tlang.runtime.graph_passes import _reports_all
 
 pytestmark = pytest.mark.gl
 
@@ -635,9 +636,14 @@ def test_a_write_through_a_macro_conflicts(gl_ctx, k, buf):
     assert epochs(g) == [['put'], ['mix3']]
 
 
+@pytest.fixture
+def exact(gl_ctx):
+    if not _reports_all(gl_ctx): pytest.skip("the driver doesn't say which parts of a buffer are used")
+
+
 def test_a_member_the_scan_misses_counts_as_written(gl_ctx, make_shader_dir, build_manager, buf):
     sm = build_manager(make_shader_dir({'c.tlang': """
-layout(std430) buffer Padded { uint head; layout(offset = 64) uint items[]; } padded;
+layout(std430) buffer Padded { uint head; layout(offset = 64) uint items[16]; } padded;
 [buffer] uint dst[];
 [compute(1)]
 void put() { padded.items[0] = 1u; }
@@ -650,7 +656,7 @@ void get() { dst[0] = padded.items[0]; }
     assert epochs(g) == [['put'], ['get']]
 
 
-def test_members_of_a_buffer_are_apart(gl_ctx, k, buf):
+def test_members_of_a_buffer_are_apart(exact, gl_ctx, k, buf):
     a, b, args, g = buf(), buf(), buf(), Graph(gl_ctx)
     g.dispatch(k.args_a, args=args)
     g.dispatch(k.args_b, args=args)
@@ -754,7 +760,7 @@ def test_a_swap_that_leaves_a_framebuffer_behind(gl_ctx, k, buf, both):
     assert len(epochs(g)) == (1 if both else 2)
 
 
-def test_a_block_whose_name_a_local_takes_is_not_used(gl_ctx, k, buf):
+def test_a_block_whose_name_a_local_takes_is_not_used(exact, gl_ctx, k, buf):
     # the text mentions `other` and assigns it, but the kernel never touches the buffer
     a, b, c, d, g = buf(), buf(), buf(), buf(), Graph(gl_ctx)
     g.dispatch_for(k.mix3, N, src=a, dst=c, amount=1)
@@ -932,7 +938,7 @@ def test_barrier_skips_unwritten_read_only_resources(gl_ctx, k, buf, tex):
 
 
 def test_fixed_struct_buffer_fields_overlap_and_local_shadow_is_not_a_write(
-    gl_ctx, make_shader_dir, build_manager, buf,
+    exact, gl_ctx, make_shader_dir, build_manager, buf,
 ):
     src = """
 struct Fixed { uvec4 a; uvec4 b; };

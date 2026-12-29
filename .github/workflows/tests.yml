@@ -60,7 +60,17 @@ jobs:
           import moderngl
           from tlang.runtime import graph_passes
           ctx = moderngl.create_context(standalone=True, require=450)
-          print('::notice title=Driver::', ctx.info['GL_RENDERER'], ctx.info['GL_VERSION'], graph_passes._probe(ctx))"
+          print('::notice title=Driver::', ctx.info['GL_RENDERER'], ctx.info['GL_VERSION'], graph_passes._probe(ctx))
+          from OpenGL import GL
+          from tlang.runtime.reflection import block_variables, program_resources
+          k = ctx.compute_shader('''#version 450
+          layout(local_size_x = 1) in;
+          struct Pair { vec2 a; float b; };
+          struct Mixed { Pair pairs[2]; float end; };
+          layout(std430) buffer M { Mixed mixed; };
+          void main() { mixed.pairs[0].b = 0.0; mixed.pairs[1].b = 4.0; mixed.end = 1.0; }''')
+          found = program_resources(k.glo, GL.GL_BUFFER_VARIABLE, GL.GL_BLOCK_INDEX, GL.GL_OFFSET)
+          print('::notice title=Layout::', found, block_variables(k.glo, GL.GL_SHADER_STORAGE_BLOCK, 0))"
       - run: xvfb-run -a python -m pytest -m gl 2>&1 | tee tests.log
         shell: bash
         env:
@@ -68,7 +78,7 @@ jobs:
       # says what failed to those who aren't signed in, as they can't see a log
       - if: failure()
         run: |
-          grep -E '^(FAILED|ERROR|Fatal|=+ .*(passed|failed))|File ".*/tests/|[0-9]: error' tests.log | awk '!seen[$0]++' | head -c 27000 | split -b 3000 - part.
+          grep -E '^(FAILED|ERROR|Fatal|=+ .*(passed|failed))|File ".*/tests/|: error: ' tests.log | awk '!seen[$0]++' | head -c 27000 | split -b 3000 - part.
           for part in part.*; do
             echo "::error title=Failed tests::$(sed 's/%/%25/g' "$part" | sed ':a;N;$!ba;s/\n/%0A/g')"
           done
