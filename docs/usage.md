@@ -318,6 +318,9 @@ With `[extern(precompile=[...])]` the module is built once for each value, and P
 shaders.demo[True].cs_go.dispatch()
 ```
 
+A file that includes such a module has none of its values, so it may use only what doesn't need the constant. To build
+the other file for each value, move the `[extern(...)]` line there, or pass the constant to a function as an argument.
+
 `{{ TILE }}` is replaced by the constant's value anywhere in a file, attributes included. It's Jinja, so GLSL with two
 braces in a row, such as `mat2({{1.0, 0.0}, {0.0, 1.0}})`, needs a space between them.
 

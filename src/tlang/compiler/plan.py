@@ -19,14 +19,16 @@ from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, 
 from tlang.compiler.declarations import normalize_declarations, resolve_bindings
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.extern_types import ExternEnum, ExternStruct
-from tlang.compiler.glsl_scan import macro_bodies, mask, source_location, used_macros
+from tlang.compiler.glsl_scan import (
+    macro_bodies, mask, redeclared, source_location, used_macros,
+)
 from tlang.compiler.list_counts import rewrite_list_counts
 from tlang.compiler.printf_glsl import render_printf_module, rewrite_printf_calls
 from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.compiler.struct_blocks import expand_struct_buffers
 from tlang.compiler.texel_access import rewrite_texels
 from tlang.draw_state import DrawState
-from tlang.errors import TlangAttributeError, TlangError
+from tlang.errors import TlangAttributeError, TlangDependencyError, TlangError
 from tlang.frontend.function_manager import FunctionDef
 from tlang.frontend.interface_registry import BLOCK_KINDS, ExternConst, InterfaceDecl, InterfaceKind
 from tlang.runtime.printf_log import DEFAULT_LOG_CAPACITY, PrintfLog, PrintfTable
@@ -109,9 +111,10 @@ class Planner:
 
     def __init__(
         self, ctx: Context, options: BuildOptions, process: ShaderProcessor, text: str,
-        rank: dict[str, int], calls: CallGraph,
+        rank: dict[str, int], calls: CallGraph, unpicked: Mapping[str, ExternConst],
     ) -> None:
-        """`text` is the module's, with its includes'."""
+        """`text` is the module's, with its includes'. `unpicked` are their precompiled constants."""
+        self._unpicked = unpicked
         self._ctx, self._options, self._process = ctx, options, process
         self._rank, self._calls = rank, calls
         self._handles: dict[str, str] = {}
@@ -201,6 +204,7 @@ class Planner:
         src, needed, written = rewrite_texels(src, name)
         self._handles |= written
         src = remove_dead_globals(src)
+        _check_no_unpicked(src, name, self._unpicked)
 
         wanted = self._process.ext | {f'{ext} : enable' for ext in subgroup_extensions(src)}
         if self._options.named_lines: wanted.add(f'{NAMED_LINES} : enable')
@@ -221,6 +225,22 @@ def _check_no_subgroup_size(src: str, module: str) -> None:
         "this driver has no subgroups, so there is no SUBGROUP_SIZE: use an [extern] int of your own",
         source_location(src, use.start(), module),
     )
+
+
+def _check_no_unpicked(src: str, module: str, unpicked: Mapping[str, ExternConst]) -> None:
+    """Raises on a precompiled constant of an include, which only the variants of its module have."""
+    if not unpicked: return
+    masked = mask(src)
+    declared = {name for name, _ in redeclared(masked, unpicked)} | macro_bodies(src).keys()
+    for name in unpicked.keys() - declared:
+        used = re.compile(rf'(?<![\w.]){name}\b')
+        if not used.search(masked + used_macros(src, masked)): continue
+        extern, use = unpicked[name], used.search(mask_comments_and_strings(src))
+        raise TlangDependencyError(
+            f"'{name}' has no value here: it is precompiled at {extern.location}, and only the variants of "
+            f"that module have one. Move its [extern] line to '{module}', or pass it to a function",
+            source_location(src, use.start(), module),
+        )
 
 
 def _text(func: FunctionDef) -> str:

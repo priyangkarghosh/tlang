@@ -173,6 +173,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `printf("done 50%\n")` fails the build and says to write `%%`. It built, and reading the line raised.
 - `shaders.stdout` loses no other line to one that can't be formatted, and `stream()` goes on after its `sink` raises. It
   logs both. The thread ended, and nothing more was printed.
+- A file of plain GLSL, with a `main` and no entry point, gets a warning that says to put `[compute(8)]` above it. It built
+  with none, and had no kernel.
+- Using the `[extern(precompile=[...])]` constant of an include raises an error that names both files and what to do. The
+  driver said that the constant was undeclared.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]

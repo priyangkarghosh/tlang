@@ -265,8 +265,10 @@ class TreePlanner:
         *included, name = self._includes.resolve_dependencies(process.name)
         for dep in included: process.ext.update(self._modules[dep].ext)
 
+        unpicked = {n: e for dep in included for n, e in self._modules[dep].externs.items() if e.precompile}
+
         def plan(text: str, externs: Mapping) -> ShaderPlan:
-            return Planner(self._ctx, self._options, process, text, rank, calls).plan(externs)
+            return Planner(self._ctx, self._options, process, text, rank, calls, unpicked).plan(externs)
 
         axes = [e for e in process.externs.values() if e.precompile]
         if not axes: return plan(text, process.externs)

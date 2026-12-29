@@ -8,6 +8,7 @@ import pytest
 
 import tlang
 from tlang import Buffer, Double, Graph, Texture, invalidate_bindings
+from tlang.compiler.shader_processor import ShaderProcessor
 from tlang.errors import TlangBindingError, TlangError
 
 pytestmark = pytest.mark.gl
@@ -228,3 +229,20 @@ def test_a_doubles_or_a_levels_format_is_checked(gl_ctx, make_shader_dir, build_
         with pytest.raises(TlangError): kernel.bind(_out=wrong)
     kernel.dispatch(_out=Double(lambda: Texture((4, 4), 'r32f')))
     kernel.dispatch(_out=Texture((4, 4), 'r32f').level(0))
+
+
+PLAIN_GLSL = 'layout(local_size_x = 8) in;\nvoid main() {}\n'
+
+
+def test_a_main_that_is_no_entry_point_is_warned_of(caplog):
+    ShaderProcessor('ported', PLAIN_GLSL)
+    assert 'ported:2' in caplog.text and 'Put [compute(8)] above it' in caplog.text
+
+
+@pytest.mark.parametrize('src', [
+    '[compute(8)] void main() {}', '[compute(8)] void k() {}\nvoid main() {}', 'void domain() {}',
+    '// void main() {}\nvoid f() {}',
+])
+def test_no_other_main_is_warned_of(caplog, src):
+    ShaderProcessor('fine', src)
+    assert 'entry point' not in caplog.text

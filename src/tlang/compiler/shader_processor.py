@@ -348,6 +348,16 @@ class ShaderProcessor:
             first, second = (SourceLocation(self.name, f.line_start) for f in (other, func))
             self.diagnostics.fail(f"'{func.name}' is two stages, at {first} and at {second}. Rename one, or put any "
                                   f"#if inside it.", second)
+        if not stages: self._warn_of_main()
+
+    def _warn_of_main(self) -> None:
+        main = next((f for f in self.funcs.items if f.name == 'main'), None)
+        if main is None: return
+        logger.warning(
+            "%s: 'main' is not an entry point, so this file has nothing to run. Put [compute(8)] above it, in place "
+            "of a layout(local_size_x = 8) in; or [vertex] or [fragment] for a stage that draws",
+            SourceLocation(self.name, main.line_start),
+        )
 
     def _resolve_func(self, func: FunctionDef) -> None:
         if not func.attrs: return

@@ -34,7 +34,7 @@ import struct
 
 import pytest
 
-from tlang.errors import TlangAttributeError
+from tlang.errors import TlangAttributeError, TlangError
 from tlang.compiler.shader_processor import ShaderProcessor
 
 
@@ -332,3 +332,55 @@ def test_two_axis_module_requires_both_values_together(gl_ctx, two_axis_shader):
     kernel_off.bind(Out=buf_off)
     kernel_off.dispatch(1, 1, 1)
     assert _read_u32(buf_off) == 0
+
+
+# ---------------------------------------------------------------------------
+# including a module that is precompiled
+# ---------------------------------------------------------------------------
+
+LIB_SRC = '''\
+[extern(precompile=[1, 2])] int mode;
+int scaled(int x) { return x * mode; }
+int plain(int x) { return x + 1; }
+'''
+USER_SRC = '''\
+[include(lib)]
+[buffer] int got[];
+[compute(1)] void k() { got[0] = %s; }
+'''
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('use, at', [('mode', 'user:3'), ('scaled(3)', 'lib:2')])
+def test_a_precompiled_constant_of_an_include_is_refused_where_it_is_used(
+    build_manager, make_shader_dir, use, at,
+):
+    with pytest.raises(TlangError) as raised:
+        build_manager(make_shader_dir({'lib.tlang': LIB_SRC, 'user.tlang': USER_SRC % use}))
+    message = str(raised.value)
+    assert at in message and "'mode' has no value here: it is precompiled at lib:1" in message
+    assert "Move its [extern] line to 'user'" in message
+
+
+@pytest.mark.gl
+@pytest.mark.parametrize('use, value', [('plain(3)', 4), ('0; int mode = 5; got[0] = mode', 5)])
+def test_an_include_is_fine_where_its_precompiled_constant_isnt_used(
+    gl_ctx, build_manager, make_shader_dir, use, value,
+):
+    shaders = build_manager(make_shader_dir({'lib.tlang': LIB_SRC, 'user.tlang': USER_SRC % use}))
+    got = gl_ctx.buffer(reserve=4)
+    shaders.user.k.dispatch(got=got)
+    assert struct.unpack('i', got.read()) == (value,)
+
+
+@pytest.mark.gl
+def test_a_function_of_an_include_may_use_the_constant_of_the_file_that_includes_it(
+    gl_ctx, build_manager, make_shader_dir,
+):
+    constant, functions = LIB_SRC.split('\n', 1)
+    user = f"{constant}\n{USER_SRC % 'scaled(3)'}"
+    shaders = build_manager(make_shader_dir({'lib.tlang': functions, 'user.tlang': user}))
+    got = gl_ctx.buffer(reserve=4)
+    for mode in (1, 2):
+        shaders.user[mode].k.dispatch(got=got)
+        assert struct.unpack('i', got.read()) == (3 * mode,)
