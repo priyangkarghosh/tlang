@@ -165,6 +165,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counter overlapped it, and only its first element counted.
 - An array of images, `uniform writeonly image2D _out[3];`, has a unit for each and takes a tuple of textures, in a
   `Graph` too. Every element wrote to the first texture, or the tuple was refused.
+- A `Graph` orders passes that use a buffer of which the driver says that no member is used, as Mesa does of an
+  unsized array with a variable index. It put them side by side, with no barrier.
+- A plain uniform is no array of one in errors and in `shaders.name_conflicts` on Mesa.
+- `shaders.layout('name').dtype` raises a `TlangError` where the driver lists only part of a nested array of structs,
+  not numpy's `ValueError`.
 - The hints about a wrong texel or index come with Mesa's messages too, not only with NVIDIA's.
 
 ## [1.3.26]

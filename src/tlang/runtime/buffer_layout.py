@@ -166,6 +166,11 @@ def _dtype(variables: list[_Variable], start: int, size: int = 0) -> np.dtype:
     for v in variables: groups.setdefault(v.path[0], []).append(v._replace(path=v.path[1:]))
     starts = [group[0].offset for group in groups.values()]
 
+    elements = [key for key in groups if isinstance(key, int)]
+    if elements and elements != list(range(len(groups))):
+        raise TlangError(
+            f"the driver lists only elements {elements} of an array of structs, so the dtype can't "
+            f"be read. Mark the struct [extern], and get it from shaders.struct('Name')")
     if 0 in groups:  # an array of structs, or of arrays
         first = groups[0]
         count, stride = len(groups), starts[1] - starts[0] if len(groups) > 1 else 0

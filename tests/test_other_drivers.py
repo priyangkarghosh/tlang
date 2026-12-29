@@ -8,10 +8,15 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from OpenGL import GL
 
+import tlang
 from tlang.compiler.plan import BuildOptions
 from tlang.compiler.tree import TreePlanner
-from tlang.errors import TlangAttributeError
+from tlang.errors import TlangAttributeError, TlangError
+from tlang.runtime import graph_passes
+from tlang.runtime.buffer_layout import BufferLayout, _Variable
+from tlang.runtime.resource_kinds import UNIFORM
 from tlang.shader_stages import ShaderStage
 
 # for a build that never links
@@ -66,3 +71,61 @@ uniform sampler2D field;
 }
 ''', debug=True)
     assert not re.findall(r'\w*__\w*', source)
+
+
+# what Mesa answers where NVIDIA says otherwise
+
+@pytest.fixture
+def unused_arrays(monkeypatch):
+    """The driver says that nothing uses an unsized array."""
+    ask = graph_passes.program_resources
+
+    def answer(program, interface, *props, **kwargs):
+        return [(name, *values[:2], *[0] * (len(values) - 2)) if name.endswith('[0]') else (name, *values)
+                for name, *values in ask(program, interface, *props, **kwargs)]
+
+    monkeypatch.setattr(graph_passes, 'program_resources', answer)
+
+
+@pytest.mark.gl
+def test_a_graph_orders_passes_whose_buffers_the_driver_calls_unused(
+    unused_arrays, build_manager, make_shader_dir,
+):
+    shaders = build_manager(make_shader_dir({'m.tlang': '''
+[buffer] uint src[];
+[buffer] uint dst[];
+[compute(1)] void fill() { src[gl_GlobalInvocationID.x] = 7u; }
+[compute(1)] void copy() { dst[gl_GlobalInvocationID.x] = src[gl_GlobalInvocationID.x]; }
+[compute(1)] void peek() { dst[gl_GlobalInvocationID.x + 4u] = src[gl_GlobalInvocationID.x]; }
+'''}))
+    graph, src = tlang.Graph(), tlang.Buffer(16)
+    graph.dispatch(shaders.fill, 4, src=src)
+    graph.dispatch(shaders.copy, 4, src=src, dst=tlang.Buffer(16))
+    graph.dispatch(shaders.peek, 4, src=src, dst=tlang.Buffer(32))
+    fill, reads = str(graph).splitlines()[:2]
+    assert 'fill' in fill and 'copy' not in fill and 'peek' not in fill
+    assert 'copy' in reads and 'peek' in reads  # reads still overlap
+
+
+@pytest.mark.gl
+def test_only_a_uniform_declared_as_an_array_is_one(monkeypatch, build_manager, make_shader_dir):
+    monkeypatch.setattr(GL, 'glGetUniformLocation', lambda *_: 0)
+    monkeypatch.setattr('tlang.runtime.resource_kinds.glGetUniformLocation', lambda *_: 0, raising=False)
+    kernel = build_manager(make_shader_dir({'m.tlang': '''
+struct Light { vec2 at; float power[1]; };
+uniform float gain, one[1], many[3];
+uniform Light light;
+[buffer] float xs[];
+[compute(1)] void k() { xs[0] = gain + one[0] + many[2] + light.at.x + light.power[0]; }
+'''})).m.k
+    assert {n: t for n, (kind, t) in kernel.resource_declarations.items() if kind == UNIFORM} == {
+        'gain': 'float', 'one': 'float[1]', 'many': 'float[3]', 'light.at': 'vec2',
+        'light.power': 'float[1]'}
+
+
+@pytest.mark.parametrize('listed', [(1, 2), (0, 2)])
+def test_a_layout_of_which_the_driver_lists_a_part_has_no_dtype(listed):
+    variables = [_Variable(('cells', 0, 'inner', i, 'x'), int(GL.GL_FLOAT), 4 * i, 1, 0, 0, 0, 1, 12)
+                 for i in listed]
+    with pytest.raises(TlangError, match=r'lists only elements .* shaders\.struct'):
+        BufferLayout('cells', 12, variables).dtype

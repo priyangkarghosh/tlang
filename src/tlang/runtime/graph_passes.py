@@ -183,15 +183,19 @@ class _Usage:
             member = name.removeprefix(blocks[index].name + '.').split('[')[0]
             held = members[index].setdefault(member, [offset, 0])
             held[0], held[1] = min(held[0], offset), held[1] | any(stages)
+        referenced = [any(stages) for _, *stages in program_resources(
+            artifact.glo, GL.GL_SHADER_STORAGE_BLOCK, *_REFERENCED)]
         lists = set()
         for index, held in members.items():
             if (handle := handles.get(blocks[index].binding)) is None: continue
             if list_count(handle) in held: lists.add(handle)
+            # Mesa calls an unsized array with a variable index unused, though its block is used
+            unsure = referenced[index] and not any(used for _, used in held.values())
             starts = sorted(lo for lo, _ in held.values())
             block_writes = writes.get(blocks[index].name)
             self.blocks[handle] = [
                 (lo, next((s for s in starts if s > lo), inf), _is_written(block_writes, member))
-                for member, (lo, used) in held.items() if used
+                for member, (lo, used) in held.items() if used or unsure
             ]
         self.lists = frozenset(lists)
 

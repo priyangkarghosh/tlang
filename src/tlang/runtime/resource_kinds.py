@@ -4,6 +4,7 @@
 # @license       MIT
 # -------------------------------------------------------------
 
+import ctypes
 from collections.abc import Mapping
 from functools import cache
 from typing import Any
@@ -13,7 +14,7 @@ from moderngl import (
     Texture3D, TextureArray, TextureCube, Uniform, UniformBlock, VertexArray,
 )
 from OpenGL import GL
-from OpenGL.GL import glGetUniformLocation
+from OpenGL.GL import glGetProgramResourceIndex, glGetProgramResourceName
 
 from tlang.errors import SourceLocation, TlangBindingError
 from tlang.runtime import gl_raw
@@ -79,9 +80,12 @@ def type_name(gl_type: int) -> str:
 def is_array(uniform: Uniform) -> bool:
     """Whether the uniform is declared as an array."""
     if uniform.array_length > 1: return True
-    # moderngl doesn't tell an array of one apart, but only an array has elements in GL
-    element = f'{uniform.name}[0]'.encode()
-    return gl_raw.call(glGetUniformLocation, uniform.program_obj, element) != -1
+    # moderngl doesn't tell an array of one apart, but GL's name of an array ends in [0]
+    program, name = uniform.program_obj, uniform.name.encode()
+    index = gl_raw.call(glGetProgramResourceIndex, program, GL.GL_UNIFORM, name)
+    listed = ctypes.create_string_buffer(len(name) + 4)
+    gl_raw.call(glGetProgramResourceName, program, GL.GL_UNIFORM, index, len(listed), None, listed)
+    return listed.value.endswith(b'[0]')
 
 
 def glsl_type(uniform: Uniform) -> str:
