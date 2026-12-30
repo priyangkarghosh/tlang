@@ -21,8 +21,8 @@ from tlang.draw_state import DrawState
 from tlang.errors import TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.arena import own
-from tlang.runtime.binding_shadow import IMAGES, TEXTURES, Released, is_released
-from tlang.runtime.draw_targets import drawing, forget_target
+from tlang.runtime.binding_shadow import IMAGES, NAMES, TEXTURES, Released, is_released
+from tlang.runtime.draw_targets import drawing, forget_target, resolve_state, target_of
 from tlang.runtime.graph_ops import gl_function
 from tlang.runtime.late_copies import LateCopies
 from tlang.runtime.pinned_buffer import create_pinned_buffer, is_busy
@@ -342,7 +342,8 @@ class Texture:
         values = self._clear_values(value)
         if any(values) or not self._clears_as_target: return self._clear_image(values)
         # takes a tenth of the CPU time of glClearTexImage, but may round other values its own way
-        with drawing(self, DrawState(), (0.0,) * 4, None): pass
+        ctx, plain = self._gl.ctx, resolve_state(DrawState())
+        with drawing(ctx) as state: state.set(target_of(self, ctx, plain, ''), plain, (0.0,) * 4)
 
     def _clear_values(self, value: float | Sequence[float]) -> tuple[float, ...]:
         form = FORMATS[self._format]
@@ -380,7 +381,7 @@ class Texture:
         if self._immutable: GL.glDeleteTextures([self.glo])
         self._gl.release()
         self._gl = Released(str(self))
-        for table in (TEXTURES, IMAGES): table.bump()
+        for table in (TEXTURES, IMAGES, NAMES): table.bump()
 
     # what binds one calls these
     def use(self, unit: int) -> None: self._gl.use(unit)

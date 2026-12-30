@@ -8,8 +8,9 @@
 
 import ctypes
 import warnings
-from contextlib import AbstractContextManager
-from typing import Any, Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any
 
 from moderngl import (
     ATOMIC_COUNTER_BARRIER_BIT, COMMAND_BARRIER_BIT, SHADER_STORAGE_BARRIER_BIT, Buffer, StorageBlock,
@@ -23,9 +24,11 @@ from tlang.runtime.arena import own
 from tlang.runtime.artifact import Artifact
 from tlang.runtime.binding_shadow import is_released
 from tlang.runtime.draw_targets import (
-    SHAPES, Colour, Rect, ResolvedDrawState, checked_rect, drawing, rasterize_into, resolve_state,
+    SHAPES, Colour, Rect, ResolvedDrawState, Target, checked_rect, drawing, pause_batch,
+    resolve_state, target_of,
 )
 from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS
+from tlang.runtime.prepared_draw import PreparedDraw
 
 COMMAND_UINTS = 5  # of an indirect draw, as moderngl steps through them
 
@@ -62,6 +65,9 @@ class Pipeline(Artifact):
         """The function of each stage, as `[program(...)]` names them."""
         return self._stages
 
+    def _target_of(self, to: Any) -> Target:
+        return target_of(to, self._ctx, self._draw_state(), self._name)
+
     def _draw_state(self) -> ResolvedDrawState:
         if self._resolved_for is not self._state:
             self._resolved = resolve_state(self._state)
@@ -82,10 +88,26 @@ class Pipeline(Artifact):
         """
         if not (viewport is scissor is area is None):
             viewport, scissor = self._rects(bindings, viewport, scissor, area)
-        vao = self._prepared(bindings)
-        rasterize_into(self._ctx, to, self._draw_state(), clear, viewport, scissor, vao.mglo,
-                       vertices, instances, self._name)
+        vao, resolved = self._prepared(bindings), self._draw_state()
+        with drawing(self._ctx) as state:
+            state.set(self._target_of(to), resolved, clear, viewport, scissor)
+            vao.mglo.render(resolved.mode, vertices, 0, instances)
         if barrier: self._end(barrier)
+
+    def prepare(self, *, to: Any, **bindings: Any) -> PreparedDraw:
+        """Binds `bindings`, then looks up once all that a draw to `to` needs.
+
+        The draw keeps what is bound now, whatever the pipeline is given later. It takes a fraction
+        of the CPU time of `rasterize()`, so prepare one for what is drawn many times a frame.
+
+        Example:
+            spark = shaders.sparks.prepare(to=picture, sparks=sparks)
+            with tlang.batch():
+                for first, count, tint in groups:
+                    spark.rasterize(4, instances=count, first_instance=first, tint=tint)
+        """
+        self._prepare(bindings)
+        return PreparedDraw(self, to)
 
     def rasterize_indirect(
         self, buffer: Any, offset: int = 0, /, *, to: Any, clear: bool | Colour = False,
@@ -102,7 +124,8 @@ class Pipeline(Artifact):
             viewport, scissor = self._rects(bindings, viewport, scissor, area)
         vao = self._prepared(bindings)
         if barrier: self._ctx.memory_barrier(COMMAND_BARRIER_BIT)
-        with drawing(to, self._state, clear, scissor, self._ctx, viewport, self._name):
+        with drawing(self._ctx) as state:
+            state.set(self._target_of(to), self._draw_state(), clear, viewport, scissor)
             # moderngl draws with index counts
             gl_raw.clear_stale_errors('draw')
             GL.glUseProgram(self.glo)
@@ -166,6 +189,7 @@ class Pipeline(Artifact):
             if not (clear is viewport is scissor is None):
                 bindings = _with_given(bindings, clear=clear, viewport=viewport, scissor=scissor)
             self._prepare(bindings)
+            pause_batch(self._ctx)
             vao.render(mode, vertices, first, instances)
             if barrier: self._end(barrier)
             return
@@ -187,6 +211,7 @@ class Pipeline(Artifact):
                 bindings = _with_given(bindings, clear=clear, viewport=viewport, scissor=scissor)
             self._prepare(bindings)
             if barrier: self._ctx.memory_barrier(COMMAND_BARRIER_BIT)
+            pause_batch(self._ctx)
             vao.render_indirect(buffer, mode, count, first)
             if barrier: self._end(barrier)
             return
@@ -198,14 +223,17 @@ class Pipeline(Artifact):
             vao.mglo.render_indirect(buffer.mglo, self._mode(mode), count, first)
         if barrier: self._end(barrier)
 
+    @contextmanager
     def _drawing_vertices(
         self, bindings: dict[str, Any], to: Any, clear: bool | Colour | None,
         viewport: Rect | None, scissor: Rect | None,
-    ) -> AbstractContextManager[None]:
+    ) -> Iterator[None]:
         viewport, scissor = self._rects(bindings, viewport, scissor)
         self._prepare(bindings)
         clear = False if clear is None else clear
-        return drawing(to, self._state, clear, scissor, self._ctx, viewport, self._name)
+        with drawing(self._ctx) as state:
+            state.set(self._target_of(to), self._draw_state(), clear, viewport, scissor)
+            yield
 
     def _mode(self, mode: int | None) -> int:
         return SHAPES[self._state.shape] if mode is None else mode

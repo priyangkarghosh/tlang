@@ -35,6 +35,8 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
   the driver's own cache, which all apps share: a start could take as long as the first one when that had dropped them.
 - An edit compiles only the programs whose code it changes. A comment, or lines that only moved, compile nothing, even
   in a file that many include. The stages it didn't change aren't generated again either.
+- `pipeline.prepare(to=...)`: a draw that looks up its target and resources once, for what is drawn many times a frame.
+  Its `rasterize()` takes `first_instance=`. `with tlang.batch():` keeps GL's draw state from one draw to the next.
 - `viewport=(x, y, w, h)` on a draw, which fits the whole picture into part of the target, for a split screen, a
   minimap or a letterbox.
 - `pipeline.render()` and `render_indirect()` take `to=`, `clear=`, `viewport=` and `scissor=`. With `to=` they use the

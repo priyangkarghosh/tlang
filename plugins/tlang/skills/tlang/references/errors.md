@@ -45,6 +45,9 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `module 'layout' can't be reached, as shaders.layout is tlang's own` | rename the file, folder, kernel or program |
 | `shaders.failures is tlang's own, so get kernel 'failures' with shaders.demo.failures` | a warning. Do that |
 | `'clear' of demo:draw is also an argument of rasterize()` | a warning. Set it with `bind(clear=...)`, or rename it |
+| `takes '_tex' when a draw is prepared, not after` | a prepared draw keeps its textures and buffers: prepare another with that one |
+| `can't prepare a draw with the Double '_tex'` | prepare one with its `now` and one with its `last` |
+| `has a prepared draw with a resource that was released` | prepare another after making the new texture or buffer |
 | `'_util' starts with an underscore: get it with shaders['_util'].group` | that |
 | `Template syntax error while rendering 'demo'` | put a space in `{{` if it is GLSL's, as in `mat2({ {1, 0}, {0, 1} })` |
 | `tlang didn't find block 'X'` | write the block out: a macro can't declare one |

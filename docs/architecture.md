@@ -288,6 +288,7 @@ first asked for.
   read and write, and `graph_ops.py` the GL calls it replays. `graph_transfers.py` has its clears, copies
   and uploads, and `graph_times.py` the timestamps that it reads some frames later.
 - `texture.py`, `buffer.py` and `draw_targets.py`: `Texture`, `Buffer`, and what pipelines draw to.
+- `prepared_draw.py`: a pipeline's draw whose GL calls are found once.
 - `pinned_buffer.py`: `PinnedBuffer`, memory that the CPU and GPU share. Uploads and late reads use it.
 - `late_copies.py`: the copies that a late read takes, a queue for each part read.
 

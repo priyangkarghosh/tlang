@@ -22,21 +22,21 @@ from tlang.runtime.arena import own
 from tlang.runtime.artifact import (
     _NOT_SET, _SCALARS, Artifact, image_record, uniform_writes, values_equal,
 )
-from tlang.runtime.binding_shadow import is_released
+from tlang.runtime.binding_shadow import forget_all, is_released
 from tlang.runtime.buffer import Buffer
 from tlang.runtime.double import Double
 from tlang.runtime.draw_targets import (
-    Colour, Rect, clear_target, framebuffers_without_fbo, target_of, targets_of,
+    Colour, Rect, clear_target, framebuffers_without_fbo, pause_batch, target_of, targets_of,
 )
 from tlang.runtime.graph_ops import (
-    Op, SharedOps, UniformWriter, gl_function, replayed, texture_runs, uniform_writer,
+    IMAGE_ACCESS, Op, SharedOps, UniformWriter, gl_function, replayed, texture_runs, uniform_writer,
 )
 from tlang.runtime.graph_passes import (
     Access, Call, Dispatch, Draw, Pass, Resource, Shaded, VertexDraw, lists_of, resources_of,
 )
 from tlang.runtime.graph_times import PassTimes
 from tlang.runtime.graph_transfers import TEXTURE_BITS, Clear, Copy, Transfer, Upload, clear_of
-from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel, invalidate_bindings
+from tlang.runtime.kernel import IMAGE_WRITE_BARRIER_BITS, Kernel
 from tlang.runtime.list import _COMMANDS_COMPLETE, UPDATE_BARRIER, List, _SharedFence
 from tlang.runtime.pinned_buffer import PinnedBuffer
 from tlang.runtime.pipeline import Pipeline
@@ -62,9 +62,6 @@ _IMAGE_END_BITS = int(IMAGE_WRITE_BARRIER_BITS)
 _COUNTER_BIT = int(mgl.ATOMIC_COUNTER_BARRIER_BIT)
 # what a dispatch or a draw takes by name and a graph's doesn't
 RUN_OPTIONS = {'barrier', 'allow_unbound'}
-_IMAGE_ACCESS = {
-    (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
-}
 _BARRIER_LABELS = (
     (int(mgl.SHADER_STORAGE_BARRIER_BIT), 'SSBO'),
     (int(mgl.SHADER_IMAGE_ACCESS_BARRIER_BIT), 'IMG'),
@@ -740,7 +737,7 @@ class Graph:
                 for (_, unit), (tex, read, write, level, form) in p.images.items():
                     tex = take(tex)
                     form = form or made.image_format(tex, level)
-                    args = (tex.glo, level, 1, 0, _IMAGE_ACCESS[read, write], form)
+                    args = (tex.glo, level, 1, 0, IMAGE_ACCESS[read, write], form)
                     put(('image', unit), args, 'glBindImageTexture', unit, *args)
                 for buffer, offset, size, index in p.buffers.values():
                     buffer = take(buffer)
@@ -835,6 +832,7 @@ class Graph:
 
     def _begin_draws(self) -> None:
         ctx = self.ctx
+        pause_batch(ctx)
         before = ctx.fbo
         is_gone = before is None or before.mglo.__class__ is InvalidObject
         self._draw_saved = framebuffers_without_fbo(ctx) if is_gone else (before, ctx.mglo.fbo)
@@ -1005,7 +1003,7 @@ class Graph:
 
     def _done(self) -> None:
         self._end_draws()
-        invalidate_bindings(self.ctx)
+        forget_all(self.ctx)
 
     def launch(self, **values: Any) -> None:
         """Runs the passes with these uniforms."""

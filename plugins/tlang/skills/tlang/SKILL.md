@@ -171,6 +171,8 @@ pipelines need no mark. The rules are in `references/resources.md`.
 - **Draw with `pipeline.rasterize(3, to=texture)`**. With vertex attributes it's
   `pipeline.render(vao, to=texture)`. Without `to=` that ignores the program's `shape`, `blend` and `depth`, and
   `vao.render()` draws with whatever is bound.
+- **What is drawn many times a frame is prepared once**: `draw = pipeline.prepare(to=texture, items=buf)`, then
+  `draw.rasterize(4, instances=n, first_instance=i, tint=t)` within `with tlang.batch():`.
 - **`viewport=(x, y, w, h)` fits the whole picture into part of the target, and `scissor=` crops it.** Set
   `tlang.screen.size` when the window is resized, or draws keep covering its first size.
 - **For a frame of many passes, use a `Graph`**: no barriers to place, and little CPU time.

@@ -6,7 +6,8 @@
 
 import ctypes
 import weakref
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from typing import Any, NamedTuple
@@ -255,113 +256,121 @@ def framebuffers_without_fbo(ctx: mgl.Context) -> tuple[mgl.Framebuffer, Any]:
     return default, held if is_live else default.mglo
 
 
-def rasterize_into(
-    ctx: mgl.Context, to: Any, resolved: ResolvedDrawState, clear: bool | Colour,
-    viewport: Rect | None, scissor: Rect | None, vao_mglo: Any, vertices: int, instances: int,
-    program: str,
-) -> None:
-    """Sets target and draw state, renders `vao_mglo`, and restores previous FBO and GL defaults."""
-    target = target_of(to, ctx, resolved, program)
-    fb, srgb = target.fb, target.srgb
-    before = ctx.fbo
-    # else this one would stay in use, and moderngl would use it once it's released
-    if gone := before is None or before.mglo.__class__ is InvalidObject:
-        before, used = framebuffers_without_fbo(ctx)
-    else: used = ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
-    fb_mglo = fb.mglo
-    same_fb = not gone and used is fb_mglo
-    blend, depth = resolved.blend, resolved.depth
-    whole = None if viewport is None else fb_mglo.viewport
-    try:
-        if not same_fb:
-            ctx.fbo = fb
-            fb_mglo.use()
-        if viewport is not None: fb_mglo.viewport = viewport
-        if fb_mglo.scissor is not None: fb_mglo.scissor = None
-        if clear is not False: clear_target(target, clear, resolved.farthest)
-        if scissor is not None: fb_mglo.scissor = scissor
+class DrawingState:
+    """What tlang's draws have set in GL, which a draw changes only where its own differs."""
+    __slots__ = ('_ctx', '_before', '_used', '_target', '_resolved', '_enabled', '_srgb', '_whole',
+                 '_viewport', '_scissor')
+
+    def __init__(self, ctx: mgl.Context) -> None:
+        self._ctx = ctx
+        self._forget()
+
+    def _forget(self) -> None:
+        self._before: Any = None  # what was drawn to before the first draw
+        self._used: Any = None  # and moderngl's framebuffer in use then. None without a draw
+        self._target: Any = None  # moderngl's framebuffer in use
+        self._resolved: ResolvedDrawState | None = None
+        self._enabled = 0
+        self._srgb = False
+        self._whole: Any = None  # the target's own viewport, while a draw has another
+        self._viewport: Rect | None = None
+        self._scissor: Rect | None = None
+
+    def set(self, target: Target, resolved: ResolvedDrawState, clear: bool | Colour = False,
+            viewport: Rect | None = None, scissor: Rect | None = None) -> None:
+        """Sets what is drawn to and how."""
+        ctx, fb = self._ctx, target.fb.mglo
+        if fb is self._target and resolved is self._resolved and clear is False \
+                and viewport == self._viewport and scissor == self._scissor: return
+        if self._used is None: self._begin()
+        if fb is not self._target:
+            self._free_target()
+            if fb is not ctx.mglo.fbo or ctx.fbo is not target.fb:
+                ctx.fbo = target.fb
+                fb.use()
+            if fb.scissor is not None: fb.scissor = None
+            self._target = fb
+
+        if viewport != self._viewport:
+            if self._viewport is None: self._whole = fb.viewport
+            fb.viewport = self._whole if viewport is None else viewport
+            self._viewport = viewport
+        if clear is not False:
+            if self._scissor is not None: fb.scissor = self._scissor = None
+            clear_target(target, clear, resolved.farthest)
+        if scissor != self._scissor: fb.scissor = self._scissor = scissor
+
         # GL's own aren't kept, as reading them makes the driver finish its work
-        if resolved.disable_mask: ctx.disable(resolved.disable_mask)
-        if resolved.enable_mask: ctx.enable(resolved.enable_mask)
-        if blend: ctx.blend_func, ctx.blend_equation = blend, mgl.FUNC_ADD
-        if depth: ctx.depth_func = depth
-        if srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        vao_mglo.render(resolved.mode, vertices, 0, instances)
-    finally:
-        if resolved.enable_mask: ctx.disable(resolved.enable_mask)
-        if blend: ctx.blend_func = mgl.DEFAULT_BLENDING
-        if depth: ctx.depth_func = '<'
-        if srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        if scissor is not None: fb_mglo.scissor = None
-        if viewport is not None: fb_mglo.viewport = whole
-        if not same_fb:
-            ctx.fbo = before
-            used.use()
-
-
-class _Drawing:
-    """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    __slots__ = ('_ctx', '_target', '_before', '_used', '_same_fb', '_resolved', '_viewport',
-                 '_whole', '_scissor', '_clear')
-
-    def __init__(self, to: Any, state: DrawState, clear: bool | Colour, scissor: Rect | None,
-                 ctx: mgl.Context | None = None, viewport: Rect | None = None,
-                 program: str = '') -> None:
-        self._ctx = ctx or mgl.get_context()
-        self._resolved = resolve_state(state)
-        self._target = target_of(to, self._ctx, self._resolved, program)
-        self._clear = clear
-        self._scissor = scissor
-        self._viewport = viewport
-        self._whole = None if viewport is None else self._target.fb.mglo.viewport
-        self._before: Any = None
-        self._used: Any = None
-        self._same_fb = False
-
-    def __enter__(self) -> None:
-        ctx, fb, resolved = self._ctx, self._target.fb, self._resolved
-        before = ctx.fbo
-        # else this one would stay in use, and moderngl would use it once it's released
-        if gone := before is None or before.mglo.__class__ is InvalidObject:
-            before, used = framebuffers_without_fbo(ctx)
-        else: used = ctx.mglo.fbo  # a Scope uses one without setting ctx.fbo
-        self._before, self._used = before, used
-        fb_mglo = fb.mglo
-        self._same_fb = not gone and self._used is fb_mglo
-        try:
-            if not self._same_fb:
-                ctx.fbo = fb
-                fb_mglo.use()
-            if self._viewport is not None: fb_mglo.viewport = self._viewport
-            if fb_mglo.scissor is not None: fb_mglo.scissor = None
-            if self._clear is not False:
-                clear_target(self._target, self._clear, resolved.farthest)
-            if self._scissor is not None: fb_mglo.scissor = self._scissor
-            # GL's own aren't kept, as reading them makes the driver finish its work
+        if resolved is not self._resolved:
             if resolved.disable_mask: ctx.disable(resolved.disable_mask)
             if resolved.enable_mask: ctx.enable(resolved.enable_mask)
             if resolved.blend: ctx.blend_func, ctx.blend_equation = resolved.blend, mgl.FUNC_ADD
             if resolved.depth: ctx.depth_func = resolved.depth
-            if self._target.srgb: ctx.enable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        except BaseException:
-            self.__exit__()
-            raise
+            self._enabled |= resolved.enable_mask
+            self._resolved = resolved
+        if target.srgb is not self._srgb:
+            (ctx.enable_direct if target.srgb else ctx.disable_direct)(GL.GL_FRAMEBUFFER_SRGB)
+            self._srgb = target.srgb
+
+    def put_back(self) -> None:
+        """Uses what was drawn to before the first draw, and GL's defaults."""
+        if self._used is None: return
+        ctx, before, used, enabled = self._ctx, self._before, self._used, self._enabled
+        if enabled: ctx.disable(enabled)
+        if enabled & mgl.BLEND: ctx.blend_func = mgl.DEFAULT_BLENDING
+        if enabled & mgl.DEPTH_TEST: ctx.depth_func = '<'
+        if self._srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
+        self._free_target()
+        if ctx.fbo is not before or ctx.mglo.fbo is not used:
+            ctx.fbo = before
+            used.use()
+        self._forget()
+
+    def _begin(self) -> None:
+        ctx, before = self._ctx, self._ctx.fbo
+        # else this one would stay in use, and moderngl would use it once it's released
+        if before is None or before.mglo.__class__ is InvalidObject:
+            self._before, self._used = framebuffers_without_fbo(ctx)
+        # a Scope uses one without setting ctx.fbo
+        else: self._before, self._used = before, ctx.mglo.fbo
+
+    def _free_target(self) -> None:
+        if self._scissor is not None: self._target.scissor = self._scissor = None
+        if self._viewport is not None: self._target.viewport, self._viewport = self._whole, None
+
+
+_batches: dict[mgl.Context, DrawingState] = {}  # of the contexts within a batch()
+
+
+@contextmanager
+def batch() -> Iterator[None]:
+    """Keeps the target and state of each draw inside for the next, which makes many draws faster.
+
+    GL is as it was before once it ends. Inside, draw and clear only with tlang, not moderngl.
+    """
+    ctx = mgl.get_context()
+    if ctx in _batches:
+        yield
+        return
+    _batches[ctx] = DrawingState(ctx)
+    try: yield
+    finally: _batches.pop(ctx).put_back()
+
+
+def pause_batch(ctx: mgl.Context) -> None:
+    """Puts GL back within a batch, for what sets its state another way."""
+    if (state := _batches.get(ctx)) is not None: state.put_back()
+
+
+class drawing:
+    """The state to draw with. It puts GL back after the draw, unless that is in a batch."""
+    __slots__ = ('_state', '_is_own')
+
+    def __init__(self, ctx: mgl.Context) -> None:
+        batched = _batches.get(ctx)
+        self._state, self._is_own = batched or DrawingState(ctx), batched is None
+
+    def __enter__(self) -> DrawingState: return self._state
 
     def __exit__(self, *_: Any) -> None:
-        ctx, resolved = self._ctx, self._resolved
-        if resolved.enable_mask: ctx.disable(resolved.enable_mask)
-        if resolved.blend: ctx.blend_func = mgl.DEFAULT_BLENDING
-        if resolved.depth: ctx.depth_func = '<'
-        if self._target.srgb: ctx.disable_direct(GL.GL_FRAMEBUFFER_SRGB)
-        if self._scissor is not None: self._target.fb.mglo.scissor = None
-        if self._viewport is not None: self._target.fb.mglo.viewport = self._whole
-        if not self._same_fb:
-            ctx.fbo = self._before
-            self._used.use()
-
-
-def drawing(to: Any, state: DrawState, clear: bool | Colour, scissor: Rect | None,
-            ctx: mgl.Context | None = None, viewport: Rect | None = None,
-            program: str = '') -> _Drawing:
-    """Sets what is drawn to and how. Then uses what was drawn to before, and GL's defaults."""
-    return _Drawing(to, state, clear, scissor, ctx, viewport, program)
+        if self._is_own: self._state.put_back()

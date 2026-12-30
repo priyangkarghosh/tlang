@@ -239,6 +239,28 @@ program that sets GL itself. `pipeline.transform(vao, buffer)` is for transform 
 
 Don't call `vao.render()`, which draws with whatever is bound.
 
+### Many draws a frame
+
+`rasterize()` looks up its target and everything it binds each time. For what is drawn many times a frame, do that once:
+
+```python
+spark = k.sparks.prepare(to=light, sparks=sparks, _noise=noise)     # binds these, and keeps all that is bound
+
+with tlang.batch():
+    for first, count, tint in groups:
+        spark.rasterize(4, instances=count, first_instance=first, tint=tint)
+```
+
+- A prepared draw has its own target, resources and uniforms. Binding others to the pipeline doesn't change it, and
+  several of one pipeline don't change each other. A uniform it is given stays until it is given another.
+- Its textures and buffers are set when it is prepared. `fit()` and `write()` on them are fine. For others, prepare
+  another draw.
+- `first_instance=` is the shader's `gl_BaseInstance`, which `gl_InstanceID` doesn't include.
+- `spark.bind(clear=0.5)` sets a uniform that shares its name with an argument.
+- `tlang.batch()` keeps the target, blending and depth test of each draw for the next, and puts GL back at its end.
+  Every draw inside gains from it, prepared or not. Dispatches and graphs work inside. Draw and clear only with tlang
+  there, as moderngl's own would find GL as the last draw left it.
+
 ## Graph
 
 For a frame of many passes. It is laid out once, and launched every frame:

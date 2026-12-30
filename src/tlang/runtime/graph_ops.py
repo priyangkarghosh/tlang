@@ -18,7 +18,7 @@ _U, _I, _F, _P, _V = ctypes.c_uint, ctypes.c_int, ctypes.c_float, ctypes.c_ssize
 _SIGNATURES = {
     'glUseProgram': (_U,), 'glDispatchCompute': (_U, _U, _U), 'glDispatchComputeIndirect': (_P,),
     'glBindVertexArray': (_U,), 'glDrawArraysInstanced': (_U, _I, _I, _I),
-    'glDrawArraysIndirect': (_U, _P),
+    'glDrawArraysInstancedBaseInstance': (_U, _I, _I, _I, _U), 'glDrawArraysIndirect': (_U, _P),
     'glMemoryBarrier': (_U,), 'glBindBuffer': (_U, _U), 'glBindBufferRange': (_U, _U, _U, _P, _P),
     'glBindTextureUnit': (_U, _U), 'glBindTextures': (_U, _I, _V),
     'glBindImageTexture': (_U, _U, _I, ctypes.c_ubyte, _I, _U, _U),
@@ -71,6 +71,10 @@ _UNIFORM_FAST = {
     int(GL.GL_UNSIGNED_INT_VEC2): ('glProgramUniform2ui', 2, 'u'),
     int(GL.GL_UNSIGNED_INT_VEC3): ('glProgramUniform3ui', 3, 'u'),
     int(GL.GL_UNSIGNED_INT_VEC4): ('glProgramUniform4ui', 4, 'u'),
+}
+# how an image is bound, by whether the shader reads and writes it
+IMAGE_ACCESS = {
+    (True, True): GL.GL_READ_WRITE, (True, False): GL.GL_READ_ONLY, (False, True): GL.GL_WRITE_ONLY,
 }
 _LIMITS = {'i': (-0x80000000, 0x7FFFFFFF), 'u': (0, 0xFFFFFFFF)}
 _INT_TYPES = (int, bool)

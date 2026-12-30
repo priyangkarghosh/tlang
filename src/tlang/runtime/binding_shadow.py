@@ -31,6 +31,9 @@ COUNTERS = BindingTable()
 UNIFORM_BLOCKS = BindingTable()
 TABLES = BUFFERS, TEXTURES, IMAGES, COUNTERS, UNIFORM_BLOCKS
 
+# moves when a texture, buffer or program is released, or a buffer gets another name or size
+NAMES = BindingTable()
+
 
 class BindingShadow:
     """What one context's binding tables hold. Stale once a table's gen moves ahead."""
@@ -59,6 +62,7 @@ def shadow_for(ctx: Any) -> BindingShadow:
 
 def forget_buffer(buffer: Any) -> None:
     """Forgets a buffer that tlang is about to release."""
+    NAMES.bump()
     dropped = False
     for shadow in _shadows.values():
         stale = [i for i, entry in shadow.slots.items() if entry[0] is buffer]
@@ -94,8 +98,10 @@ def is_released(raw: Any) -> bool:
 
 
 def forget_all(ctx: Any = None) -> None:
+    """Has every program bind its resources again, as something else was bound."""
     for key, shadow in _shadows.items():
         if ctx is None or key == id(ctx):
             shadow.slots.clear()
             shadow.textures.clear()
             shadow.images.clear()
+    for table in TABLES: table.bump()

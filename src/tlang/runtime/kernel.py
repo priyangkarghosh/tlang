@@ -21,7 +21,7 @@ from OpenGL.GL import (
 
 from tlang.runtime import gl_raw
 from tlang.runtime.artifact import NOTHING, Artifact
-from tlang.runtime.binding_shadow import TABLES, forget_all
+from tlang.runtime.binding_shadow import NAMES, forget_all
 
 # what may read an image after a kernel wrote it: imageLoad, texture(), Texture.read(), drawing
 IMAGE_WRITE_BARRIER_BITS = (
@@ -39,7 +39,7 @@ def invalidate_bindings(ctx: Context | None = None) -> None:
     Call it after binding, resizing or releasing anything outside tlang.
     """
     forget_all(ctx)
-    for table in TABLES: table.bump()
+    NAMES.bump()
 
 
 class Kernel(Artifact):

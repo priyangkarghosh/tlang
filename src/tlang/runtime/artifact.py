@@ -25,7 +25,8 @@ from OpenGL.GL import (
 from tlang.errors import SourceLocation, TlangBindingError, TlangError
 from tlang.runtime import gl_raw
 from tlang.runtime.binding_shadow import (
-    BUFFERS, COUNTERS, IMAGES, TEXTURES, UNIFORM_BLOCKS, Released, is_released, shadow_for,
+    BUFFERS, COUNTERS, IMAGES, NAMES, TEXTURES, UNIFORM_BLOCKS, Released, is_released,
+    shadow_for,
 )
 from tlang.runtime.double import Double
 from tlang.runtime.graph_ops import UniformWriter, uniform_writer
@@ -119,7 +120,7 @@ class Artifact:
         '_bound_counter_generation', '_bound_ubo_generation', '_shadow',
         '_sourced', '_declarations', '_plan', '_uniform_writers',
         '_defaults', '_complete', '_doubles', '_image_names',
-        '_written_blocks', '_written_images', '_usage', '_counter_bytes',
+        '_written_blocks', '_written_images', '_usage', '_counter_bytes', '_uniforms_of',
     )
 
     # for error messages
@@ -156,6 +157,7 @@ class Artifact:
         self._ubo_bindings: dict[str, tuple[Buffer, int, int, int]] = {}  # ends with its index
         self._uniform_cache: dict[str, Any] = {}
         self._immutable_uniforms: dict[str, Any] = {}
+        self._uniforms_of: Any = None  # the prepared draw whose uniforms are all set
 
         # each table's generation when this last bound its resources there
         self._bound_generation = -1
@@ -376,9 +378,15 @@ class Artifact:
         return values_equal(self._immutable_uniforms.get(name, _NOT_SET), value)
 
     def _record_uniform(self, name: str, value: Any) -> None:
-        self._uniform_cache[name] = value
+        self._uniform_cache[name], self._uniforms_of = value, None
         if _is_immutable(value): self._immutable_uniforms[name] = value
         else: self._immutable_uniforms.pop(name, None)
+
+    def _uniform_values(self) -> dict[str, Any]:
+        """What each uniform is, which asks GL about those never set."""
+        held = self._uniform_cache
+        return {name: held[name] if name in held else uniform.value
+                for name, (kind, uniform) in self._plan.items() if kind == UNIFORM}
 
     def _write_uniform(self, name: str, uniform: Uniform, value: Any) -> None:
         fast = self._uniform_writers.get(name)
@@ -470,6 +478,7 @@ class Artifact:
         # what runs or binds next asks for its declarations, which raises
         self._mglo = Released(f"{self._KIND.lower()} '{self._name}'")
         self._declarations, self._complete = None, False
+        NAMES.bump()
 
     def _error(self, message: str) -> TlangBindingError:
         location = SourceLocation(module=self._name)
