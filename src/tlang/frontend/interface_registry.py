@@ -75,6 +75,14 @@ class InterfaceDecl:
         return '; '.join(parts)
 
 
+@dataclass(frozen=True, slots=True)
+class UniformDecl:
+    """A uniform outside a block, whether or not a kernel or program reads it."""
+    name: str
+    type_name: str  # as GLSL writes it, such as 'vec3' or 'float[4]'
+    default: Any = None  # its value until it is bound. None if nothing reads it, or for a texture
+
+
 EXTERN_TYPES = frozenset({'int', 'uint', 'float', 'bool'})
 
 

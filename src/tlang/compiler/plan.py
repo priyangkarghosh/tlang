@@ -18,7 +18,7 @@ from tlang.compiler.access_scan import Writes, merge_writes, scan_writes
 from tlang.compiler.binding_registry import Bindings, allocate
 from tlang.compiler.call_graph import CallGraph
 from tlang.compiler.dead_code import remove_dead_blocks, remove_dead_functions, remove_dead_globals
-from tlang.compiler.declarations import normalize_declarations, resolve_bindings
+from tlang.compiler.declarations import list_uniforms, normalize_declarations, resolve_bindings
 from tlang.compiler.entry_store import Stage, StageStore, hashed
 from tlang.compiler.extern_structs import inline_extern_structs
 from tlang.compiler.extern_types import ExternEnum, ExternStruct
@@ -95,6 +95,7 @@ class ShaderPlan:
     enums: dict[str, ExternEnum] = field(default_factory=dict)  # its `[extern] enum`s
     structs: dict[str, ExternStruct] = field(default_factory=dict)  # its `[extern] struct`s
     hidden: dict[str, dict[str, int]] = field(default_factory=dict)  # see `ShaderProcessor.hidden`
+    uniforms: dict[str, str] = field(default_factory=dict)  # their types
 
     def all_artifacts(self) -> Iterator[ArtifactPlan]:
         yield from self.artifacts
@@ -182,7 +183,7 @@ class Planner:
         return replace(
             module, handles=module.handles | self._handles, artifacts=tuple(artifacts),
             sources={e: s for e, s in sources.items() if e in unbound or keep and e not in used},
-            errors=tuple(errors),
+            errors=tuple(errors), uniforms=list_uniforms(self._shared),
         )
 
     def _printf_module(self) -> str:

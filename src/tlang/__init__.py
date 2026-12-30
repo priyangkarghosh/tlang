@@ -53,6 +53,7 @@ from .frontend.interface_registry import (
     InterfaceDecl,
     InterfaceKind,
     InterfaceMember,
+    UniformDecl,
     location_span,
     member_locations,
 )
@@ -97,6 +98,7 @@ __all__ = [
     "InterfaceDecl",
     "InterfaceKind",
     "InterfaceMember",
+    "UniformDecl",
     "location_span",
     "member_locations",
     "SourceLocation",
