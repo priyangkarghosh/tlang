@@ -361,7 +361,7 @@ def test_debug_flag_is_part_of_the_key(gl_ctx, make_shader_dir):
 def test_disk_store_prunes_oldest_entries_over_the_size_cap(tmp_path, monkeypatch):
     monkeypatch.setenv('TLANG_CACHE_MAX_MB', '0.001')
     store = BuildCache(tmp_path)
-    record = build_cache.TreeRecord(shaders={}, printf_formats=[os.urandom(400).hex()], printf_callsites=[])
+    record = build_cache.TreeRecord(shaders={}, printf_formats=[os.urandom(200).hex()], printf_callsites=[])
     for i in range(5):
         store.put(f'{i:064x}', record)
         os.utime(tmp_path / f'{i:064x}.tree', (i + 1, i + 1))
