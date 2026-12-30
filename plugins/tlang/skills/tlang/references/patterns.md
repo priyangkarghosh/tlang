@@ -84,6 +84,32 @@ void evaluate() {
 }
 ```
 
+## A stage that calls what its includer defines
+
+```glsl
+// shaders/effect.tlang
+[abstract] vec4 shown(vec4 before);
+
+[vertex]
+void box() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }
+
+[fragment] [glsl(out vec4 light;)]
+void paint() { light = shown(vec4(0.25)); }
+```
+
+```glsl
+// shaders/dust.tlang
+[include(effect)]
+uniform float amount = 0.5;
+[program('surface', vertex='box', fragment='paint')]
+
+vec4 shown(vec4 before) { return before * amount; }
+```
+
+Another file may include `effect` with a `shown` of its own. The definition needs no attribute, and has the declared
+return type and parameter types. A kernel isn't taken from an include: share a helper that calls `shown`, and write the
+`[compute]` function in the file that defines it.
+
 ## A geometry stage
 
 ```glsl

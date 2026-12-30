@@ -105,6 +105,38 @@ they are written. A call takes the function of its own file before an include's.
 different files that one entry point calls can't have the same name and parameter types. A function named like
 one of GLSL's own, such as `mix`, replaces it and gives a warning.
 
+### Functions that the including file defines
+
+`[abstract]` declares a function without a body. Each file that includes the declaration defines its own:
+
+```glsl
+// shaders/effect.tlang
+[abstract] vec4 shown(vec4 before);
+
+[vertex]
+void box() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }
+
+[fragment] [glsl(out vec4 light;)]
+void paint() { light = shown(vec4(0.25)); }
+```
+
+```glsl
+// shaders/dust.tlang
+[include(effect)]
+uniform float amount = 0.5;
+[program('surface', vertex='box', fragment='paint')]
+
+vec4 shown(vec4 before) { return before * amount; }
+```
+
+- The stages that `dust` takes from `effect`, and the functions of `effect` that `dust` calls, use the `shown` of `dust`
+  and what that needs: its uniforms, buffers, functions and includes.
+- The definition has the declaration's return type and parameter types. The names of its parameters may differ.
+- It may also be in another file that `dust` includes, or further down: if `scene` includes `dust`, it has its `shown`,
+  or may define another for the stages it takes from `effect`. A stage of `dust` keeps the one that `dust` sees.
+- `effect` builds by itself as long as none of its own programs or kernels needs `shown`. No file takes a kernel from
+  one it includes, so put what kernels share in a function of `effect`, and each kernel beside its `shown`.
+
 ## Programs and kernels
 
 A `[compute]` function is a **kernel**. Vertex and fragment functions, and the rest, are made into a **pipeline** by

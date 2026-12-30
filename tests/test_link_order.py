@@ -48,7 +48,7 @@ def _linked(sources: dict[str, str], entry: str) -> list[FunctionDef]:
         {name: source_text(p.src_map) for name, p in modules.items()},
         lambda name: names[:names.index(name) + 1],
     )
-    return calls.linked(modules[names[-1]].funcs.keyed_items[entry][0])
+    return calls.linked(modules[names[-1]].funcs.keyed_items[entry][0], names[-1])
 
 
 # ---------------------------------------------------------------------------

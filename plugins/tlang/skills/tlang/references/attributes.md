@@ -7,6 +7,7 @@ Attributes are written at file level. One for a function attaches to the **next*
 
 | Name | Params | Summary | Example |
 |---|---|---|---|
+| `abstract` | — | Declares a function without a body, which each file that includes this one defines. | `[abstract] vec4 shown(vec4 before);` |
 | `buffer` | layout: str ∈ {std430,std140} = 'std430'; name: str = None | Declares a buffer: the following struct, or a single member, that Python binds by its name, or by name='...'. | `[buffer(std430)]`<br>`struct Particles { vec4 pos[]; };`<br>`[buffer] vec2 positions[];` |
 | `compute` | x: str = '1'; y: str = '1'; z: str = '1' | Makes the next function a compute kernel, with work groups of this size. | `[compute(16, 16)]` |
 | `extend` | — | Enables a GLSL extension, or one of tlang's groups of them. | `[extend(int64)]` |

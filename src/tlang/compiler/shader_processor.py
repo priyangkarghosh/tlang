@@ -151,7 +151,7 @@ class ShaderProcessor:
     def lower_enums(self, scope: EnumScope) -> None:
         """Writes the enums the module sees as GLSL: in its text, functions, interfaces and defaults."""
         self._keeping_externs(lambda: scope.lower_lines(self.src_map))
-        for func in self.funcs.items: scope.lower_function(func)
+        for func in (*self.funcs.items, *self.funcs.abstracts): scope.lower_function(func)
         for decl in list(self.interfaces):
             members = tuple(replace(m, type_name=scope.type_of(m.type_name)) for m in decl.members)
             if members != decl.members: self.interfaces.replace(replace(decl, members=members))

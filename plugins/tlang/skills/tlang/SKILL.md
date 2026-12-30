@@ -138,6 +138,8 @@ pipelines need no mark. The rules are in `references/resources.md`.
   `[glsl(out vec4 colour;)]`.
 - **Geometry and tessellation stages array their inputs by themselves**: index `color[i]`, and declare no `[]`.
 - **A helper function needs no attribute.** Its file and every file that `[include]`s it can call it.
+- **`[abstract] vec4 shown(vec4 before);`** declares a function that each file which includes this one defines, so that
+  several share a stage or a helper that calls it. See `references/patterns.md`.
 - **`[glsl(...)]` is the way out** to raw GLSL above one stage. Don't rewrite existing ones unasked.
 
 **Texels**

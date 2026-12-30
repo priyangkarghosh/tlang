@@ -44,14 +44,15 @@ class TopLevelDecl:
     line: int    # 1-based
 
 
-# a function up to its brace
-_HEADER = r'''
+# a function up to its brace, or its semicolon if it has no body
+_SIGNATURE = r'''
     [ \t]*  # not \s*, which would take in a comment above
     (?P<ret_type>\w[\w\s\*]*(?:\[[^\]{};]*\])*)\s+
     (?P<name>\w+)\s*
     \((?P<params>[^\)]*)\)\s*
-    \{
 '''
+_HEADER = rf'{_SIGNATURE}\{{'
+PROTOTYPE_PATTERN = re.compile(f'{_SIGNATURE};', re.VERBOSE)
 FUNC_PATTERN = re.compile(f'^{_HEADER}', re.MULTILINE | re.VERBOSE)
 _NEXT_FUNC = re.compile(rf'(?<=\}}){_HEADER}', re.VERBOSE)
 
@@ -136,6 +137,7 @@ class FunctionDef:
     line_end: int
     line_body: dict[int, ShaderSourceLine]
 
+    abstract: bool = False  # has no body, as a file that includes this one defines it
     guard: str = ''  # if under an #if, a macro that is defined where the function is
 
     attrs: list[Attribute] = field(default_factory=list)
@@ -151,6 +153,7 @@ class FunctionList:
     decls: list[TopLevelDecl] = field(default_factory=list)
     externs: list[ExternConst] = field(default_factory=list)
     extern_types: list[TopLevelDecl] = field(default_factory=list)  # `[extern] enum` and `struct`
+    abstracts: list[FunctionDef] = field(default_factory=list)
 
     def __post_init__(self):
         self.starts: list[int] = [fn.line_start for fn in self.items]

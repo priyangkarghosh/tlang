@@ -61,6 +61,9 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
 - A folder of shaders may have a namespace, `ShaderManager({'engine': engine_folder, '': 'shaders'})`. Its modules are
   then `[include(engine.blur)]` and `shaders.engine.blur`, so they can't clash with those of another folder.
 - A `[program(...)]` may use a stage of a module that its file includes, so that several share a vertex stage.
+- `[abstract] vec4 shown(vec4 before);` declares a function that the files which include this one define, each its own.
+  The stages that they take from it, and its helpers, call theirs. A missing definition, or one with other types, is
+  an error when the tree builds.
 - A struct's constructor takes arguments by name, as Python's calls do: `CellHeader(interior, shapeCount=n,
   shapeStart=s)`. A member may have a default, `uint _pad0 = 0u;`, which a call may leave out. Each call becomes
   GLSL's, with every member in order, and the default doesn't change the struct's layout. In such a constructor,

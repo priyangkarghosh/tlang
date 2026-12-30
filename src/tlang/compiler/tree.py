@@ -269,7 +269,8 @@ class TreePlanner:
         # ranked over the whole tree, so that a block has the same binding in every kernel
         rank = rank_buffers(texts.values())
         calls = CallGraph(
-            {name: process.funcs.items for name, process in self._modules.items()},
+            {name: [*process.funcs.items, *process.funcs.abstracts]
+             for name, process in self._modules.items()},
             {name: self._includes.text(name) for name in self._modules}, self._includes.resolve_dependencies,
         )
 

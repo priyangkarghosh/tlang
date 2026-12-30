@@ -262,7 +262,9 @@ of blocks per stage.
 It reads text, not a syntax tree, and keeps whatever may be used: a block kept for nothing costs one
 binding, while one removed by mistake is a confusing compile error.
 
-`call_graph.py` finds the functions of other files that an entry point calls.
+`call_graph.py` finds the functions of other files that an entry point calls. A call of an `[abstract]` function finds
+its declaration, and `_definitions` puts the definition in its place, which depends on the module that is built. The
+declaration stays in the module's text as a prototype, so what calls it may come before the definition.
 
 ## Errors
 

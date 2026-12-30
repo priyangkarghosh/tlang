@@ -19,7 +19,9 @@ from tlang.frontend.attribute_registry import (
     parse_glsl_block,
 )
 from tlang.errors import SourceLocation, TlangAttributeError, TlangError
-from tlang.frontend.function_manager import InterfaceRef, TopLevelDecl
+from tlang.frontend.function_manager import (
+    PROTOTYPE_PATTERN, FunctionDef, InterfaceRef, TopLevelDecl, param_type_signature,
+)
 from tlang.frontend.interface_registry import (
     BLOCK_KINDS,
     EXTERN_TYPES,
@@ -38,6 +40,7 @@ from tlang.shader_utils import mask_comments_and_strings
 
 # what each of these goes before
 _DECLARATIONS = {
+    'abstract': "a function with no body, 'Type name(...);',",
     'varyings': "'struct Name { ... };'",
     'buffer': "'struct Name { ... };' or 'Type name[...];'",
     'list': "'Type name[];'",
@@ -193,6 +196,31 @@ def _extern(ctx: AttrCtx, args: dict[str, Any]) -> None:
     ctx.funcs.decls.append(TopLevelDecl(kind='const', name=name, line=decl.line))
 
 
+def _abstract(ctx: AttrCtx, args: dict[str, Any]) -> None:
+    same_line = bool(mask_comments_and_strings(ctx.line_tail).strip())
+    if not same_line and (fn := ctx.funcs.find_within(ctx.end_index)):
+        raise _expected(ctx, fn.line_body[fn.line_start].data)
+    line = ctx.end_index if same_line else _next_line(ctx)
+    text = ctx.line_tail if same_line else ''
+    text += ''.join(ctx.src_map[n].data for n in sorted(ctx.src_map) if n >= line + same_line)
+    if (found := PROTOTYPE_PATTERN.match(mask_comments_and_strings(text))) is None:
+        raise _expected(ctx, text)
+
+    # the text keeps it, as GLSL wants it before the calls that come above its definition
+    name, params = found['name'], found['params'].strip()
+    ctx.funcs.abstracts.append(FunctionDef(
+        module=ctx.shader_name, name=name, return_type=found['ret_type'].strip(), params=params,
+        stage=None, body='', line_start=line, line_end=line + found.group().count('\n'),
+        line_body={}, abstract=True,
+    ))
+    for fn in ctx.funcs.keyed_items.get(name, ()):
+        if param_type_signature(fn.params) != param_type_signature(params): continue
+        raise TlangAttributeError(
+            f"[abstract]: '{name}' is defined in this file too, at "
+            f"{SourceLocation(ctx.shader_name, fn.line_start)}. Remove one: the files that include "
+            f"this one define an abstract function", ctx.attr.location)
+
+
 def _reference(ctx: FuncCtx, args: dict[str, Any]) -> None:
     ctx.func.iface_refs.append(InterfaceRef(args['name'], ctx.attr.name, ctx.attr.location))
 
@@ -276,6 +304,12 @@ SPECS: list[AttrSpec] = [
         name='include', variadic=True,
         summary="Pulls another module's declarations and functions into this one.",
         example="[include(math)]",
+    ),
+    AttrSpec(
+        name='abstract', handler=_abstract,
+        summary="Declares a function without a body, which each file that includes this one "
+                "defines.",
+        example="[abstract] vec4 shown(vec4 before);",
     ),
     AttrSpec(
         name='extend', variadic=True,

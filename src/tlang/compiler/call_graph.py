@@ -7,7 +7,8 @@
 # -------------------------------------------------------------
 
 import logging
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterator, Mapping
 
 from tlang.compiler.dead_code import CALL_SITE_PATTERN
 from tlang.compiler.glsl_scan import macro_bodies, mask, words
@@ -18,9 +19,32 @@ from tlang.shader_utils import GLSL_FUNCTIONS
 
 logger = logging.getLogger(__name__)
 
+_OUT = re.compile(r'\b(?:in)?out\b|,')
+
 
 def _location(func: FunctionDef) -> SourceLocation:
     return SourceLocation(func.module, func.line_start)
+
+
+def _header(func: FunctionDef) -> str:
+    return ' '.join(f'{func.return_type} {func.name}({func.params})'.split())
+
+
+def _fits(func: FunctionDef, abstract: FunctionDef) -> bool:
+    """Whether `func` has the parameter types of `abstract`, as far as can be told."""
+    ours, theirs = param_type_signature(func.params), param_type_signature(abstract.params)
+    return ours == theirs or None in (ours, theirs)
+
+
+def _passing(func: FunctionDef) -> tuple[list[str], list[str]]:
+    """What `func` returns, and which of its parameters it writes."""
+    return func.return_type.split(), _OUT.findall(func.params)
+
+
+def _mismatch(func: FunctionDef, abstract: FunctionDef) -> TlangAttributeError:
+    return TlangAttributeError(
+        f"'{_header(func)}' isn't the '{_header(abstract)}' that {_location(abstract)} declares as "
+        f"[abstract]. Give it that return type and those parameters", _location(func))
 
 
 class CallGraph:
@@ -35,6 +59,7 @@ class CallGraph:
         self._helpers: dict[str, dict[str, list[FunctionDef]]] = {}
         self._stages: dict[str, dict[str, FunctionDef]] = {}
         self._macros: dict[str, dict[str, set[str]]] = {}
+        self._abstracts = [f for found in funcs.values() for f in found if f.abstract]
         for module, found in funcs.items():
             helpers = self._helpers[module] = {}
             self._stages[module] = {f.name: f for f in found if f.stage is not None}
@@ -47,13 +72,23 @@ class CallGraph:
         self._callees: dict[FunctionDef, list[FunctionDef]] = {}
         self._warned: set[FunctionDef] = set()
 
-    def linked(self, entry: FunctionDef) -> list[FunctionDef]:
-        """The functions `entry` needs, each after those it calls, as GLSL wants."""
+    def linked(
+        self, entry: FunctionDef, module: str, *, complete: bool = True,
+    ) -> list[FunctionDef]:
+        """The functions `entry` needs in `module`, each after those it calls, as GLSL wants.
+
+        Unless `complete`, an abstract one may have no definition.
+        """
         ordered: list[FunctionDef] = []
         seen: set[FunctionDef] = set()
 
+        def defined(called: list[FunctionDef]) -> Iterator[FunctionDef]:
+            for f in called:
+                if f.abstract: yield from self._definitions(f, entry, module, complete)
+                else: yield f
+
         def add(caller: FunctionDef) -> None:
-            for callee in self._called_by(caller):
+            for callee in defined(self._called_by(caller)):
                 if callee in seen: continue
                 seen.add(callee)
                 add(callee)
@@ -61,22 +96,53 @@ class CallGraph:
         add(entry)
 
         # a module's calls to a GLSL function come before another's function of that name
-        order = self._includes(entry.module)
+        order = list(dict.fromkeys([*self._includes(entry.module), *self._includes(module)]))
         ordered.sort(key=lambda f: order.index(f.module))
-        self._check(ordered)
+        self._check(ordered, [f for f in self._abstracts if f.module in order])
         return ordered
+
+    def _definitions(
+        self, abstract: FunctionDef, entry: FunctionDef, module: str, complete: bool,
+    ) -> list[FunctionDef]:
+        """The definition of `abstract` that `entry`'s own file sees, or else the one `module` does.
+
+        More than one if several includes of the file define it.
+        """
+        name, declarer = abstract.name, abstract.module
+        others: list[FunctionDef] = []
+        for scope in (entry.module, module):
+            # one that the declaring file sees itself would hide those of all that include it
+            seen = [f for f in self._visible(scope, name)
+                    if not f.abstract and f.module not in self._includes(declarer)]
+            if found := [f for f in seen if _fits(f, abstract)]: return found
+            others += seen
+
+        if not complete: return []
+        if others: raise _mismatch(others[0], abstract)
+        if module == declarer:
+            raise TlangAttributeError(
+                f"'{entry.name}' needs '{name}', which is [abstract]. Move its [program(...)] or "
+                f"kernel to a file that includes '{declarer}' and defines '{name}'",
+                _location(abstract))
+        raise TlangAttributeError(
+            f"'{module}' includes '{declarer}' but doesn't define '{name}', which '{entry.name}' "
+            f"needs. Add '{_header(abstract)} {{ ... }}', as {_location(abstract)} declares it",
+            SourceLocation(module))
 
     def _called_by(self, func: FunctionDef) -> list[FunctionDef]:
         if (found := self._callees.get(func)) is not None: return found
         found = self._callees[func] = []
-        *included, own = self._includes(func.module)
-        for name in sorted(self._names(func)):
-            found += (mine := self._helpers[own].get(name, []))
-            # an include's is hidden by one of the module's own
-            hidden = {param_type_signature(f.params) for f in mine} - {None}
-            found += (f for module in included for f in self._helpers[module].get(name, ())
-                      if param_type_signature(f.params) not in hidden)
+        for name in sorted(self._names(func)): found += self._visible(func.module, name)
         return found
+
+    def _visible(self, module: str, name: str) -> list[FunctionDef]:
+        """The functions that `name` is in `module`, its own first."""
+        *included, own = self._includes(module)
+        mine = self._helpers[own].get(name, [])
+        # an include's is hidden by one of the module's own
+        hidden = {param_type_signature(f.params) for f in mine} - {None}
+        return [*mine, *(f for dep in included for f in self._helpers[dep].get(name, ())
+                         if param_type_signature(f.params) not in hidden)]
 
     def _names(self, func: FunctionDef) -> set[str]:
         """What `func` calls, itself or in a macro."""
@@ -99,7 +165,13 @@ class CallGraph:
         raise TlangAttributeError(f"'{caller.name}' calls '{name}', which is a stage. Move what they share to a "
                                   f"function of its own.", _location(caller))
 
-    def _check(self, funcs: list[FunctionDef]) -> None:
+    def _check(self, funcs: list[FunctionDef], abstracts: list[FunctionDef]) -> None:
+        for abstract in abstracts:
+            types = param_type_signature(abstract.params)
+            for f in funcs:
+                if f.name != abstract.name or param_type_signature(f.params) != types: continue
+                if _passing(f) != _passing(abstract): raise _mismatch(f, abstract)
+
         first: dict[tuple[str, tuple[str, ...]], FunctionDef] = {}
         for f in funcs:
             # under an #if, another may take its place

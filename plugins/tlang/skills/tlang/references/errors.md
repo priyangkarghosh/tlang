@@ -25,6 +25,10 @@ With `ShaderManager(..., strict=False)` a module that fails is logged and left o
 | `function 'fs' has stage 'fragment' but is not referenced by any [program(...)]` | a warning. Name it in one, or delete it |
 | `vertex='quad' is ambiguous, as there is one at a:2 and b:2` | two includes have a stage of that name. Rename one |
 | `'f(float)' is defined twice: at a:2 and at b:2` | rename one: an entry point calls both |
+| `'dust' includes 'effect' but doesn't define 'shown', which 'paint' needs` | define the `[abstract]` function in `dust`, as the message writes it |
+| `'vec3 shown(vec4 v)' isn't the 'vec4 shown(vec4 before)' that effect:1 declares` | the same return type, parameter types and `out`s |
+| `'paint' needs 'shown', which is [abstract]` | move the program or kernel to a file that includes this one and defines `shown` |
+| `[abstract]: expected a function with no body` | end the declaration with a `;`. Its body goes in the files that include it |
 | `'mix' is used instead of GLSL's own function` | a warning. Rename yours unless that's meant |
 | `[extern] int SIZE is required but 'SIZE' was not supplied` | `ShaderManager('shaders', {'SIZE': 64})` |
 | `[include(lib)] failed to build, so 'demo' cannot either` | fix `lib` |

@@ -197,10 +197,11 @@ class AttributeManager:
                 attr.args_line = index + text.count('\n', 0, text.find(attr.raw_args, start))
                 attrs.append(attr)
 
-        if attrs and _PROTOTYPE.match(masked, run_end):
+        of_definitions = [attr.name for attr in attrs if attr.name != 'abstract']
+        if of_definitions and _PROTOTYPE.match(masked, run_end):
             diagnostics.fail(
-                f"[{attrs[-1].name}] goes on a function's definition, not on a declaration of it "
-                f"('{tail.strip().splitlines()[0]}')", location, TlangSyntaxError,
+                f"[{of_definitions[-1]}] goes on a function's definition, not on a declaration of "
+                f"it ('{tail.strip().splitlines()[0]}')", location, TlangSyntaxError,
             )
 
         for attr in attrs:

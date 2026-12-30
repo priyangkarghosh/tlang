@@ -146,10 +146,12 @@ class Planner:
         # every stage's source first, without what it doesn't use
         sources: dict[str, str] = {}
         stages = [f for f in self._process.funcs.items if f.stage is not None]
-        theirs = {f: None for program in self._process.programs.values() for f in program.stages.values()
-                  if f.module != self._process.name}
+        drawn = {f: None for program in self._process.programs.values()
+                 for f in program.stages.values()}
+        theirs = [f for f in drawn if f.module != self._process.name]
         for func in (*stages, *theirs):
-            try: sources[func.name] = self._source(func)
+            linked = func.stage is ShaderStage.COMP or func in drawn
+            try: sources[func.name] = self._source(func, linked)
             except TlangError as e: failed(f"'{func.name}' failed to build", e)
 
         to_link = [(f.name, {f.stage: f.name}, DrawState()) for f in stages if f.stage == ShaderStage.COMP]
@@ -188,13 +190,13 @@ class Planner:
         capacity = log.capacity if log is not None else DEFAULT_LOG_CAPACITY
         return render_printf_module(debug=self._options.debug, capacity=capacity, used=True)
 
-    def _source(self, func: FunctionDef) -> str:
-        """The GLSL of a stage, but for its bindings."""
+    def _source(self, func: FunctionDef, linked: bool) -> str:
+        """The GLSL of a stage, but for its bindings. `linked` is whether an artifact has it."""
         name = self._process.name
         src = self._shared + ''.join(f'{line}\n' for line in func.config)
 
         # `line_body`, as `body` still has its attributes
-        body = ''.join(map(_text, self._calls.linked(func)))
+        body = ''.join(map(_text, self._calls.linked(func, name, complete=linked)))
         body += _header(func).sub('void main(', source_text(func.line_body), count=1)
 
         # above the body, as GLSL wants a function before its calls
