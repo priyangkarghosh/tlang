@@ -189,6 +189,7 @@ Subgroup functions need none: tlang sees them.
 ```python
 shader = shaders['fx.blur']
 shader.interfaces['VertexOut'].members
+shader.uniforms['strength'].default   # and .type_name. None if nothing reads it, or for a texture
 shader.externs['SIZE'].value
 kernel.bindings, kernel.uniform_blocks     # the buffers and uniform blocks a kernel uses, by name
 ```

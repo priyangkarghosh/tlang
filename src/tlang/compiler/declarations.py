@@ -63,6 +63,10 @@ _BEFORE = re.compile(rf'(?<!\w)(?:layout\s*\([^)]*\)\s*|{_QUALIFIER}\s+)+$')
 _LAYOUT = re.compile(r'layout\s*\(([^)]*)\)')
 _BINDING = re.compile(r'\blayout\s*\([^)]*\bbinding\s*=\s*+(?!\d+\s*[,)])([^,)]+)')
 _CONSTANT = r'(?m)^[ \t]*(?:#[ \t]*define[ \t]+{0}[ \t]+|const\s+u?int\s+{0}\s*=\s*)(\d+)u?\s*(?:;|$)'
+_LISTED = re.compile(
+    rf'\buniform\s+(?:{_QUALIFIER}\s+)*(\w+)\s*((?:\[[^\]]*\]\s*)*)(?<!\w)(\w[^;{{}}=]*(?:=[^;]*)?);')
+_NAME = re.compile(r'\s*(\w+)\s*((?:\[[^\]]*\]\s*)*)(?:=|$)')
+_IN_BRACKETS = re.compile(r'\((?:[^()]|(?R))*\)|\{(?:[^{}]|(?R))*\}')
 _WINDOW = 300  # how far back a declaration's qualifiers may start
 
 
@@ -97,6 +101,23 @@ def counter_lengths(src: str, artifact: str) -> dict[str, int]:
                                     f"name defined as one", SourceLocation(artifact))
         lengths[m[1]] = int(size)
     return lengths
+
+
+def list_uniforms(src: str) -> dict[str, str]:
+    """The GLSL type of each uniform that `src` declares outside blocks, used or not."""
+    found: dict[str, str] = {}
+    for m in _LISTED.finditer(mask(src)):
+        kind, sizes, names = m.groups()
+        # a default's own commas are in brackets
+        for name in _IN_BRACKETS.sub('', names).split(','):
+            if (one := _NAME.match(name)) is None: continue
+            found[one[1]] = kind + ''.join((sizes + one[2]).split())
+    return found
+
+
+def is_opaque(type_name: str) -> bool:
+    """Whether a uniform of the type is a texture, an image or a counter, and not a value."""
+    return re.match(rf'(?:{_SAMPLER_TYPES}|{_IMAGE_TYPES}|atomic_uint)\b', type_name) is not None
 
 
 def normalize_declarations(src: str) -> str:

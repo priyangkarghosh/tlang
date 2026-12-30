@@ -11,6 +11,8 @@ it doesn't say whether shaders or calls must change: that is under Changed and R
 ## [Unreleased]
 
 ### Added
+- `shader.uniforms`: the name, type and default of each uniform that a module declares or includes, also of those that
+  nothing reads, which the driver drops. So a tool can offer a shader's settings.
 - Plain 2D colour textures support compatible format views with `Texture.view()`, integer mip levels
   and the `rgb9_e5` format. Graphs track their shared storage automatically.
 - `Graph`: a frame's dispatches, draws and other calls, added once and launched every frame. It finds which may

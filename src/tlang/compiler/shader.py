@@ -17,9 +17,10 @@ from moderngl import ComputeShader, Context, Program
 
 from tlang.compiler.binding_registry import finish_link
 from tlang.compiler.compile_ahead import Compiled
+from tlang.compiler.declarations import is_opaque
 from tlang.compiler.plan import ArtifactPlan, BuildOptions, ShaderPlan, VariantKey
 from tlang.errors import SourceLocation, TlangCompileError, TlangError, TlangLinkError
-from tlang.frontend.interface_registry import ExternConst, InterfaceDecl
+from tlang.frontend.interface_registry import ExternConst, InterfaceDecl, UniformDecl
 from tlang.runtime.arena import own
 from tlang.runtime.kernel import Kernel
 from tlang.runtime.pipeline import Pipeline
@@ -90,6 +91,7 @@ class Shader:
         self._interfaces = dict(plan.interfaces)
         # copies, as managers may share a plan
         self._externs = {name: replace(extern) for name, extern in plan.externs.items()}
+        self._uniforms = {name: UniformDecl(name, kind) for name, kind in plan.uniforms.items()}
         self._handles = plan.handles
         # what `ShaderGroup` reads for Python
         self._extern_enums, self._extern_structs = plan.enums, plan.structs
@@ -154,6 +156,18 @@ class Shader:
         """The `[extern]` constants it declares, and their values."""
         return self._externs
 
+    @property
+    def uniforms(self) -> Mapping[str, UniformDecl]:
+        """The uniforms it declares or includes outside blocks, by name, also those that nothing reads."""
+        return self._uniforms
+
+    def _read_defaults(self, linked: Program | ComputeShader) -> None:
+        """Reads the defaults of the uniforms that a program has, before anything is bound to it."""
+        for name, uniform in self._uniforms.items():
+            if uniform.default is not None or is_opaque(uniform.type_name): continue
+            member = linked.get(name, None)
+            if member is not None: self._uniforms[name] = replace(uniform, default=member.value)
+
     def _attach_printf_log(self, artifact: Kernel | Pipeline) -> None:
         """Binds the log of `printf` to an artifact that prints."""
         if (log := self._options.printf_log) is None or PRINTF_BUFFER_HANDLE not in artifact.bindings: return
@@ -192,6 +206,7 @@ class Shader:
         sources = plan.sources
         linked = self._compiled and self._compiled.program(plan) or self._compile(plan)
         own(linked)
+        self._read_defaults(linked)
         bindings = finish_link(linked, f'{self._name}.{plan.name}', plan.bindings)
         handle = lambda name: self._handles.get(name, name)
         artifact = (Kernel if plan.is_kernel else Pipeline)(

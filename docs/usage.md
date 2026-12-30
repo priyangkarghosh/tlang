@@ -302,6 +302,9 @@ The members have locations in order, from 0, and `tlang.member_locations(shaders
 them. A type whose size tlang can't tell, such as a struct or an array whose size isn't a number, needs
 `[varyings(locations=false)]`: GL then matches the members by name.
 
+`shaders['demo'].uniforms` has the name, type and default of each uniform that the module declares or includes, outside
+blocks. Those that nothing reads are in it too, with a default of None, though the driver drops them.
+
 Where GLSL wants an array, an input of a geometry or a tessellation stage or an output of `[tess_control]`, it is one:
 
 ```glsl
